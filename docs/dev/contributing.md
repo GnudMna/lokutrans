@@ -75,7 +75,7 @@ git branch -m <prefix>/<kebab-case>
 
 - 作成前に [品質チェック](quality.md) を通す。通せなかった項目は本文に書く
 - 向き先は `develop`。リリースのときだけ [ブランチの流れ](#ブランチの流れ) の向きに従う
-- タイトルはコミットメッセージと同じ `<Type>: <日本語の要約>` にする。`develop` への Squash で、タイトルとその参照番号がコミットの件名、本文がコミットの本文になる (`.gitea/default_merge_message/SQUASH_TEMPLATE.md`)
+- タイトルはコミットメッセージと同じ `<Type>: <日本語の要約>` にする。`develop` への Squash で、タイトルとその参照番号がコミットの件名、本文がコミットの本文になる。テンプレート (`.gitea/default_merge_message/SQUASH_TEMPLATE.md`) は件名だけを定める。本文は Gitea が Pull Request の本文と `Co-authored-by:` から組み立てるため、テンプレートに `${PullRequestDescription}` を入れると本文が二重になる
 - 本文は [テンプレート](../../.github/PULL_REQUEST_TEMPLATE.md) に沿って書く。項目は次のとおり
 
 | 項目 | 内容 |

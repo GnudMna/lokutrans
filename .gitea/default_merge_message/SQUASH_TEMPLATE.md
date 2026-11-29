@@ -1,3 +1,1 @@
 ${PullRequestTitle} (${PullRequestReference})
-
-${PullRequestDescription}
