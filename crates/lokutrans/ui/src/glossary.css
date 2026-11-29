@@ -1,0 +1,75 @@
+/* 用語集の画面 */
+
+.glossary-editor {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 12px;
+  background: var(--card);
+  border: 1px solid var(--stroke-card);
+  border-radius: var(--radius-card);
+  background-clip: padding-box;
+}
+
+.glossary-editor .text-box {
+  flex: 1 1 0;
+  min-width: 120px;
+}
+
+.glossary-editor .select {
+  flex: none;
+}
+
+.glossary-editor select {
+  min-width: 108px;
+}
+
+.glossary-arrow {
+  flex: none;
+  color: var(--text-tertiary);
+  font-size: 12px;
+}
+
+/* 一覧は表のように、語句・訳・方向の列を揃える */
+.glossary-list {
+  gap: 0;
+  background: var(--card);
+  border: 1px solid var(--stroke-card);
+  border-radius: var(--radius-card);
+  background-clip: padding-box;
+  overflow: hidden;
+}
+
+.glossary-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto 32px;
+  align-items: center;
+  gap: 12px;
+  min-height: 42px;
+  padding: 4px 8px 4px 16px;
+}
+
+.glossary-item + .glossary-item {
+  border-top: 1px solid var(--stroke);
+}
+
+.glossary-item:hover {
+  background: var(--subtle-hover);
+}
+
+.glossary-source,
+.glossary-target {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.glossary-target {
+  color: var(--text-secondary);
+}
+
+.glossary-item .icon-button {
+  opacity: 0;
+  transition: opacity 120ms var(--ease);
+}

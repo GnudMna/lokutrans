@@ -1,0 +1,52 @@
+[package]
+name = "lokutrans-updater"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Lokutrans の更新の確認・検証・適用と更新プログラム"
+license.workspace = true
+publish = false
+build = "build.rs"
+
+[lib]
+name = "lokutrans_updater"
+path = "src/lib.rs"
+
+# 本体から `%TEMP%` へコピーして起動する。翻訳エンジンなど本体の依存を持たない
+[[bin]]
+name = "lokutrans-updater"
+path = "src/main.rs"
+
+[dependencies]
+env_logger.workspace = true
+log.workspace = true
+minisign-verify.workspace = true
+semver.workspace = true
+serde.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_ApplicationInstallationAndServicing",
+    "Win32_System_LibraryLoader",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Controls",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+zip.workspace = true
+
+[build-dependencies]
+winresource.workspace = true
+
+[dev-dependencies]
+minisign.workspace = true
+serde_json.workspace = true
+
+[lints]
+workspace = true

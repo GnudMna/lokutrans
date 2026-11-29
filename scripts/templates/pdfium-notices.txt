@@ -1,0 +1,14 @@
+================================================================================
+3. PDF の処理に使うライブラリ (pdfium.dll)
+================================================================================
+
+PDF の翻訳では、実行ファイルと同じフォルダの pdfium.dll を読み込みます。
+pdfium.dll は bblanchon/pdfium-binaries の chromium/7881 を改変せずに同梱したもので、
+Google の PDFium と、それに組み込まれた以下のライブラリを含みます。
+
+ソースコード:
+  - PDFium: https://pdfium.googlesource.com/pdfium/
+  - pdfium-binaries: https://github.com/bblanchon/pdfium-binaries
+
+FreeType は FreeType License (FTL) と GPLv2 の二重ライセンスで、本製品は FTL に従って利用します。
+以下は配布物に含まれるライセンス本文をそのまま転記したものです。

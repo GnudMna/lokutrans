@@ -1,0 +1,355 @@
+# 構成とアーキテクチャ
+
+## ディレクトリ構成
+
+```
+crates/
+  lokutrans/           本体
+    Cargo.toml         本体のパッケージ (依存は `workspace = true` で参照。MSI の設定 `[package.metadata.wix]`)
+    build.rs           Windows リソース・画面 (`ui/dist`) の埋め込み・静的 CRT が外れた場合の警告
+    src/
+      main.rs          バイナリ。単一インスタンス、ログ、UI の起動
+      lib.rs           ライブラリ。設定・パス・ログ・ホットキー・自動起動
+                       ・同梱文書・用語集・履歴・エンジンの公開 API (`persist` は非公開)。
+                       更新は `crates/lokutrans-updater` を `update` として再公開する
+      config.rs        config.toml (表示・起動・通知・beam 幅 (1〜8。読み込み時に範囲へ収める) / 履歴のプライバシー・ホットキー・ファイル翻訳の出力形式と保存先・ウィンドウ位置。TOML として壊れ時は .bak、不正な項目だけなら該当項目のみ既定へ戻す)
+      glossary.rs      用語集の読み書きと翻訳前後の退避 / 戻し (最大 200 件)
+      history.rs       翻訳履歴の読み書き (最大 80 件。記録ごとに DPAPI で暗号化した追記形式で保存)
+      persist/         原子的差し替え・壊れた TOML の退避・記録ごとに暗号化する追記形式 (`sealed_log`。履歴と途中経過が使う) (クレート非公開)
+        mod.rs         一時ファイル + `fs::rename` による原子的差し替え
+        dpapi.rs       DPAPI による暗号化・復号
+        toml.rs        読み書き (暗号化版を含む)・破損回復・ポータブル初回コピー
+        sealed_log.rs  記録ごとに DPAPI で暗号化した「長さ + 暗号文」の並びの追記と読み込み (末尾が欠けても手前までは読む)
+      autostart.rs     Windows ログイン時起動 (`Run` キー)
+      documents.rs     同梱文書 (docs / LICENSE / THIRD_PARTY_NOTICES) の場所の解決と表示 (MSI は `bin` の一つ上、ポータブルは exe 隣)、訳したファイルを開く / エクスプローラーで表示、https のページをブラウザで開く
+      hotkey.rs        グローバルホットキーの設定表現
+      logging.rs       ログのサイズ上限と世代ローテーション、panic の記録
+      paths.rs         通常インストール / ポータブルの配置 (debug ビルドは lokutrans-dev に分離)
+      num.rs           数値変換の補助 (`as f32` の `cast_precision_loss` 許可をここだけに置く)
+      error.rs         クレート共通エラー (設定・モデル・翻訳など種類ごとに分岐)
+      test_support.rs  ユニットテスト共通の一時ディレクトリ (テスト時のみ)
+      desktop/         デスクトップ統合 (画面に依存せず、起床は呼び出し側のコールバックで受ける)
+        tray.rs        トレイアイコンとメニュー (選択・有効状態・項目の出し入れは `TrayState` からまとめて揃える)
+        foreground.rs  キー入力を偽装しないウィンドウの前面化 (`SetForegroundWindow`)
+        file.rs        ファイル翻訳 (PDF・テキスト・Markdown・字幕・HTML・Word) の型と進行状態 (ファイルごとの結果)
+          inputs.rs    ファイルの選択 (複数可)・保存先のフォルダ・保存するパスの計画
+          job.rs       別スレッドでの順次実行・取り消し・進み具合と結果の反映・終了時の確認
+          labels.rs    選択肢の説明・対応形式の案内・一覧の状況・結果の一言と注意の文言
+        update.rs      更新確認 / 適用の進行状態とワーカースレッド、結果ごとのステータス・トーストの文言
+        hotkey.rs      グローバルホットキーの登録
+        hotkey_change.rs  設定画面からの割り当て変更 (検証・登録し直し・登録できなかった枠を元へ戻す)
+        events.rs      トレイ / ホットキーの受信と起床
+        clipboard.rs   クリップボード読み書きと世代照合
+        notify.rs      トースト (訳文の出し分け)
+        wakeup.rs      多重起動の検出と表示依頼
+        restart.rs     UI スレッドの panic 後のプロセス再起動 (起動直後に続けて落ちたら打ち切る)
+        history_writer.rs  履歴の書き込みスレッド (溜まった変更を重ねて 1 回にまとめて保存。破棄時に書き切る)
+        message_box.rs  起動を続けられないときの警告 (`MessageBoxW`)
+        messages.rs    ステータス・トースト・入力欄ヒント・訳し先・beam 幅・モデル説明・途中経過の一覧の文言
+        status.rs      ステータス行の色分け (`StatusTone`)
+        geometry.rs    ウィンドウ位置 (物理ピクセル) とサイズ (論理ポイント) の丸め
+        icon.rs        トレイ / ウィンドウアイコン
+      webui/           UI。wry + tao (WebView2) の上で `ui/` の画面を出す
+        mod.rs         イベントループ。画面の操作・トレイ・ホットキー・翻訳スレッドの通知をループへ積んで処理する
+        controller.rs  状態と操作 (ウィンドウの開閉、画面からの操作、クリップボード往復、トレイ・ホットキー)
+          translate.rs  テキスト翻訳の依頼・取り消し・差し替えとクリップボード翻訳の書き戻し、モデルの再取得、翻訳スレッドの通知
+          page.rs      翻訳ウィンドウの中の画面 (テキスト・ファイル・履歴・用語集・設定) の切り替えと経過時間の数え直し
+          history.rs   履歴の画面 (戻す・消す)
+          glossary.rs  用語集の画面 (追加・削除・保存)
+          file.rs      ファイル翻訳の画面 (ドロップ・ダイアログ・ジョブの開始と取り消し・保存したファイルを開く)
+          settings.rs  設定画面 (項目の変更と保存、途中経過、ホットキーのキー入力待ち、同梱文書と外部ページを開く)
+          update.rs    更新確認 / 適用をステータス・トレイ・終了へつなぐ (起動時の自動確認を含む)
+          persist.rs   設定・履歴の保存と、保存失敗のステータス・通知・各画面への報告
+          startup.rs   起動時の準備 (翻訳スレッド・トレイ・ホットキー・履歴の書き込みスレッド)
+        view.rs        画面へ送る状態のスナップショット (`ViewState` / `WorkspaceMode` / `HistoryView` / `GlossaryView`)
+          file.rs      ファイル翻訳の画面へ送る状態 (`FileView`)
+          settings.rs  設定画面へ送る状態 (`SettingsView`)、オン・オフの項目と外部ページの名前
+        ipc.rs         画面から届く操作 (`UiMessage`)。埋め込んだ画面以外からのものは捨てる
+        assets.rs      埋め込んだ `ui/dist` の配信 (独自プロトコル `http://lokutrans.localhost/`、CSP 付き) と、移ってよい URL の判定
+        window.rs      翻訳ウィンドウ (tao) と WebView2 (wry)、位置とサイズ
+      engine/          言語判定・文分割・取得 / 推論スレッド・PDF・テキスト・HTML・Word ファイルの翻訳
+        detect.rs      日英の自動判定と翻訳方向 (`TranslationDirection` / `DirectionMode`) の解決
+        detect/
+          languages.rs   訳せる 30 言語 (`Language`) と言語の組。保存と画面には言語コードを使う
+          multilingual.rs  Hy-MT3 向けの多言語の原文推定 (whatlang と仮名・ハングル・簡体字と繁体字の字)
+        hyphen.rs      行末ハイフンが単語の分割か複合語かの判定 (PDF 抽出と折り返し結合で共用)
+        layout.rs      改行・空行・行頭記号を保つ行構成 (行の本文だけを文分割へ渡す)
+        sentence.rs    文分割・節分割 (読点・カンマ・セミコロン) と方向別の結合
+        output.rs      PDF・テキスト・HTML・Word 共通の保存先と出力形式 (`OutputSpec`)・保存するパスの決定・同名を避ける番号付け
+        pipeline.rs    テキスト・HTML・Word の翻訳の共通の流れ (`run`: 読み込んだ内容の解析 → 翻訳 → 書き戻し → 保存)。形式ごとの違いは `FileHandler` / `LoadedFile` を実装して差し込み、書き戻しの結果は `Outcome` / `Tally` で数える。形式を足すときはこのトレイトを実装する
+        placeholder.rs  HTML と Word の段落が共有する、退避した並びのプレースホルダへの割り付け (`Pieces`) と、訳文からの照合 (`scan`。1 文字だけ崩れた綴りも当てる)
+        source.rs      翻訳するファイルの内容 (`SourceFile`)。1 度だけ読み、途中経過の識別子と翻訳の両方に同じ内容を渡す (読んだ後の書き換えで食い違わない)
+        filesize.rs    ファイルの大きさが形式ごとの目安を超えていないかの確認 (`size_warning`。超えても翻訳は止めない)
+        resume.rs      ファイル翻訳の途中経過 (`ResumeStore`)。訳した断片を方向と原文で引けるよう覚え、DPAPI で暗号化して `resume/` へ保存する。2 回目からは前回から増えた訳だけを、長さ付きの暗号化した記録として末尾へ追記する (最初・読み直した後・記録が 256 個に達したとき・保存に失敗した後は全件を原子的に書き直す。追記の途中で落ちて欠けた末尾は読み飛ばす)。入力ファイルと条件の SHA-256 が前回と違えば使わない
+        property_tests.rs  文分割・行構成・言語判定の入力耐性テスト (proptest。テスト時のみ)
+        pdf/           PDF を見た目のまま翻訳 (`translate_pdf`)
+          extract.rs   テキスト片 → 行 → 段落ブロック、行頭記号・節番号の分離、訳さないブロックの判定
+          typeset.rs   訳文の折り返し (英単語・禁則) と、行間を詰める / 縮小して枠へ収める
+          compose.rs   訳文を置く位置と枠 (右・下へ広げる範囲)、消すオブジェクト、描き直すブロック
+          font.rs      訳文の書体の選択 (BIZ UDPゴシック → 游ゴシック → メイリオを基本に、グリフが無い文字は Segoe UI・Segoe UI Symbol などで補う)・計測・サブセット化 (allsorts)
+          document.rs  `pdfium.dll` の読み込みと PDF の読み取り・書き換え・保存・左右並べ (pdfium-render)
+          outline.rs   左右に並べた PDF へ、元のしおりを付け直す (lopdf。PDFium にしおりを作る API が無いため)
+        textfile/      テキスト・Markdown・字幕 (SRT・WebVTT) を翻訳 (`translate_text_file`)
+          encoding.rs  文字コードの判定 (BOM・UTF-8・Shift_JIS) と UTF-8 での書き出し
+          document.rs  本文を訳す段落と訳さない部分に分け、訳を元の行構成へ戻す (フロントマター・コードブロック・HTML ブロック・表のセル・対訳)
+          document/subtitle.rs  字幕のキューの本文だけを訳す単位にし、番号・タイムコード・設定と両端のタグを残す
+          inline.rs    インラインコード・リンクの宛先・URL・字幕のタグなどをプレースホルダへ退避し、訳したあとに戻す
+          property_tests.rs  文字コード・段落分割・記法の退避と復元の入力耐性テスト (proptest。テスト時のみ)
+        htmlfile/      HTML・XHTML・MHTML を翻訳 (`translate_html_file`)
+          charset.rs   文字コードの判定 (BOM・MHTML の charset・XML 宣言・`<meta>`、無ければテキストと同じ判定)
+          dom.rs       html5ever / xml5ever での読み込みと直列化 (`<template>`・DOCTYPE・XML の名前空間を保つ)、charset・lang・base の書き換え
+          segment.rs   訳す単位 (`Unit`) と、タグの退避・訳文からの書き戻し (プレースホルダの割り付けと照合は `placeholder.rs`)
+            scan.rs    本文のインラインの並びと属性を訳す単位として集める (要素の扱いの分類を含む)
+            rebuild.rs  退避した並びから木を組み直す (入れ子の確認・端の空白をタグの外へ出す)
+            text.rs    空白・文字種の判定と空白の詰め込み
+          mhtml.rs     MHTML の部分の読み取り (quoted-printable / base64) と、ルートの HTML の入れ替え・左右の枠の追加
+          frames.rs    原文と訳文を左右の `<iframe>` に並べるページ
+          property_tests.rs  HTML・MHTML の読み込みと訳文の書き戻しの入力耐性テスト (proptest。テスト時のみ)
+        wordfile/      Word 文書 (`.docx`) を翻訳 (`translate_word_file`)
+          xml.rs       元の綴りを保つ XML の木 (読み込み・差し替えを当てた書き出し・文字参照)
+          paragraph.rs  段落 (`w:p`) を訳す単位にし、書式・囲み・文字でない部分の退避と訳文からの段落の組み直し (対訳の段落を含む。プレースホルダの割り付けと照合は `placeholder.rs`)
+          property_tests.rs  XML の読み込みと段落の書き戻しの入力耐性テスト (proptest。テスト時のみ)
+        translator/    `TranslatorService` (hub / mt スレッド)
+          fetch.rs     Hugging Face 取得ワーカー
+          infer/       推論ワーカー (読み込み・int8 量子化・メモリ保持)
+            pipeline.rs  判定・分割・バッチ推論・結合の推論経路 (モデル読み込みと 1 バッチの推論は `InferenceBackend` に任せ、モックでテストする)
+            cpu.rs     推論スレッド数 (P コアの物理コア数) と、ファイル翻訳で複製するときの並列構成
+            llama/     Hy-MT3 の推論。同梱の `llama-server.exe` を子プロセスで起動し、ループバックの HTTP と起動ごとの API キーで 1 件ずつ訳させる
+              prompt.rs  依頼文 (モデルカードの翻訳指示) と推奨のサンプリング設定、応答からの訳文の取り出し
+              job.rs     本体が異常終了しても子プロセスを止めるジョブオブジェクト
+            tokenizer.rs  系統ごとのトークナイザ (`TokenizerSpec` に従って読み込み、入力末尾の `</s>` の有無を合わせる)
+          segment.rs   長い文を節に分けた断片づくり、断片の訳の再結合と切り捨て判定
+          token.rs     トークン見積もり (読み込み前の長文注意)
+        models/
+          spec.rs      モデルの系統 (`ModelFamily`) と方向ごとの Hugging Face 固定 revision・ピンしたファイル・トークナイザの読み込み方
+          hub/         Hugging Face からの取得 (ピンしたサイズ・SHA-256 との照合)
+            local.rs   ローカルにある取得途中のファイルの判定 (完了 / 途中 / 使えない) と続きからの再開
+            transfer.rs  取り消しと再試行待ち。コピー本体は `lokutrans_updater::digest` に委ねる
+          disk.rs      配置先の空き容量確認
+          manifest.rs  `lokutrans-manifest.toml`
+    tests/             公開 API の結合テスト
+                       integration_test.rs は判定・分割・設定・ポータブル配置・モデル固定版の整合と、
+                       固定応答による判定 → 用語集 → 分割 → 結合 → 戻しの推論経路を確かめる
+                       file_translation.rs はテキスト・Markdown・字幕・HTML・MHTML・Word を固定応答の翻訳器で読み込みから保存まで通す
+                       robustness.rs は任意の入力ファイル・段落を流しても panic せず、型付きのエラーで終わることを確かめる (proptest)
+                       glossary_model.rs は実モデルで用語集を確かめる (#[ignore])
+    ui/                画面 (Vite + TypeScript。`npm run build` で `ui/dist` を作り、本体の build.rs が exe へ埋め込む。ESLint の設定は `eslint.config.js`、Stylelint の設定は `stylelint.config.js`、Prettier の設定は `.prettierrc.json`、Node の版は `.node-version` と `.npmrc` の `engine-strict`)
+      index.html       翻訳ウィンドウのページ (左端のナビゲーションと、テキスト・ファイル・履歴・用語集・設定の各画面)
+      src/             外枠とテキストの画面 (`main.ts`。状態に依存する判定は `main-logic.ts` / `file-logic.ts` / `settings-logic.ts`)・画面ごとの描画と操作 (`file.ts` / `history.ts` / `glossary.ts` / `settings.ts`)・バックエンドとのやり取りと共通の部品 (`bridge.ts`)・右クリックのメニュー (`context-menu.ts`)・状態の型 (`state.ts` が公開する、Rust から生成した `generated/`)・見た目 (Fluent に寄せた共通の `style.css`、画面ごとの `file.css` / `history.css` / `glossary.css` / `settings.css`)
+      scripts/        npm 依存のライセンス確認 (`check-licenses.mjs`)
+      test/           画面の判定のテスト (`node --test`。`*.test.ts`)
+  lokutrans-updater/   更新の確認・検証・適用と更新プログラム (`lokutrans-updater.exe`)。
+                       更新プログラムは単体で `%TEMP%` へコピーして動かすため、翻訳エンジンなど本体の依存を持たない
+    Cargo.toml         更新処理のパッケージ (ライブラリ `lokutrans_updater` とバイナリ `lokutrans-updater`)
+    build.rs           署名公開鍵の埋め込みと、更新プログラムの Windows リソース (アイコン・版・マニフェスト)
+    lokutrans-updater.manifest  更新プログラムのマニフェスト (Common Controls v6・`asInvoker`)
+    src/
+      lib.rs           公開 API (確認・更新プログラムの起動と待機・起動完了の通知・ポータブル判定)
+      main.rs          更新プログラムのエントリポイント
+      types.rs         更新情報・アセット・配布形態 (MSI / ポータブル)・準備済みの配布物の型
+      error.rs         更新の型付きエラー
+      check/           GitHub API による更新確認
+        asset.rs       配布形態 (MSI / ポータブル) とアーキテクチャに合うアセットの選択
+        evaluate.rs    レスポンスから更新の有無を判定 (タグ・アセット名・ダイジェスト・宣言サイズの検証)
+        version.rs     タグ文字列の正規化 (先頭の `v` の除去) と SemVer の解釈
+      net.rs           HTTP 通信の補助 (無通信の上限を読み取りごとに測る `Agent`。本体のモデル取得も使う)
+      http.rs          タイムアウト付きの HTTP クライアント (リダイレクト先を HTTPS に限定)
+      digest.rs        サイズ上限付きコピー (読みながら SHA-256 を計算) と 16 進化 (本体のモデル取得も使う)
+      verify.rs        ダウンロードのサイズ上限と SHA-256 検証
+      signature.rs     minisign 署名と信頼コメントの検証
+      validate.rs      サーバー由来のタグ・バージョン・アセット名のパス要素検証
+      prepare.rs       ダウンロード・検証・展開 (インストール先には触れない) と作業先の掃除
+      msi.rs           導入先 (`APPLICATIONFOLDER`) の確認と `msiexec /qn` によるインストール
+      installed.rs     インストール後の `lokutrans.exe` の版の読み取り
+      session.rs       本体から更新プログラムを `%TEMP%` へコピーして起動し、終了の依頼を待つ。起動完了の通知
+      named_event.rs   本体と更新プログラムの間の名前付きイベント
+      resident.rs      常駐アプリの終了の依頼・終了待ちと、起動・起動完了の確認
+      app/             更新プログラムの本体
+        mod.rs         多重起動の防止・ログ・画面の表示
+        args.rs        本体から渡される引数の解釈
+        flow.rs        確認 → ダウンロード → 終了待ち → インストール → 起動確認 → 結果の進行と成否の判定
+        ops.rs         進行の副作用 (確認・準備・終了・インストール・起動) の実装
+        page.rs        画面の各ページの文言・ボタン・閉じ方
+        dialog.rs      `TaskDialog` による画面
+        logging.rs     `updater.log` への出力
+      replace.rs       ポータブルの差し替え (更新プログラムからの適用。差し替え中の名前付きミューテックス・一時フォルダの削除予約) と、中断された更新の起動時の復元
+        payload.rs     退避付きのファイル差し替えと巻き戻し、中断された更新の退避の収め方、更新の記録 (`.update-manifest`)
+      system_exe.rs    `msiexec` などシステムフォルダ配下の実行ファイルのフルパス解決
+      paths.rs         ポータブル判定 (マーカーとデータフォルダの名前) と実行ファイル検出
+      test_support.rs  ユニットテスト共通の一時ディレクトリ (テスト時のみ)
+      mock.rs          GitHub API / GitHub Releases 互換のローカル HTTP モック (テスト時のみ)
+      flow_tests.rs    確認 → 検証 → 準備の通しテスト
+scripts/
+  windows/             開発者向けエントリポイント (build / check / release など)
+  common/              共通ヘルパー (バージョン更新、WiX 検証、target 解決、更新署名、同梱文書の生成、PDFium・llama.cpp・OpenMP ランタイムの取得など)
+  templates/           THIRD_PARTY_NOTICES の雛形と、cargo-about が扱わない素材の表示
+  convert-models.py    元 FuguMT を CTranslate2 形式へ変換してローカルへ配置
+  make-icon.py         アプリアイコンと MSI 用ビットマップの再生成
+docs/user/             利用者向けドキュメント (mdBook の原稿。MSI / ポータブル ZIP に HTML で同梱)
+docs/dev/              開発者向けドキュメント (このガイド。配布物には同梱しない)
+keys/update-signing/   更新署名の minisign 公開鍵 (`*.pub`。`crates/lokutrans-updater/build.rs` が埋め込む)
+assets/                アイコンと MSI 用ビットマップ
+wix/                   MSI テンプレートと日本語文字列 (docs\ の断片は生成して追加する。bin\lokutrans-updater.exe・bin\pdfium.dll・bin\vcomp140.dll・bin\llama\ を同梱する)
+about.toml             cargo-about の設定 (THIRD_PARTY_NOTICES の生成)
+Cargo.toml             ワークスペース (パッケージを持たない。版・依存の版・Lint 方針・プロファイルを共有)
+deny.toml              cargo-deny の設定 (脆弱性・ライセンス・取得元)
+rust-toolchain.toml    Rust の版 (1.100) と rustfmt / clippy / rust-src
+rustfmt.toml           整形設定 (edition 2024、行幅 100)
+clippy.toml            Clippy の設定 (`doc_markdown` で識別子とみなさない製品名)
+.cargo/config.toml     静的 CRT と `rust-lld` の指定
+.gitea/                Gitea のマージメッセージのテンプレート (default_merge_message/。Squash 時のコミット本文)
+.github/               Pull Request のテンプレート
+scripts/git/hooks/     Git フック (pre-commit で cargo fmt --check、pre-push で check.ps1。install-hooks.ps1 で有効化)
+.editorconfig          文字コード (UTF-8)・改行 (LF)・字下げの共通設定
+.gitattributes         テキストと判定したファイルの改行を LF にそろえ (`text=auto`)、画像・PDF・Office 文書・DLL・フォントをバイナリとして扱う
+.vscode/               推奨拡張・保存時フォーマット / Clippy・デバッグ構成 (`launch.json`)
+.claude/               Claude Code の設定 (settings.json)・規約 (rules/)・スキル (skills/)
+```
+
+各モジュールの単体テストは、大きくなったものを `<モジュール>/tests.rs` (`mod.rs` なら同じフォルダの `tests.rs`) へ置く。上の一覧には載せていない。1 ファイルは 800 行以内を目安にし、超えそうなときは責務ごとに子モジュールへ分ける。
+
+コメント規約 (日本語・常体、`pub fn` の `# Arguments` / `# Returns` など) は [`.claude/rules/comments.md`](../../.claude/rules/comments.md) です。画面 (TypeScript) の規約は [`.claude/rules/typescript.md`](../../.claude/rules/typescript.md) です。Rust の整形は [`rustfmt.toml`](../../rustfmt.toml) (edition 2024、行幅 100) です。
+
+## アーキテクチャ
+
+### 起動
+
+- 単一インスタンスを確認し、非表示のウィンドウとトレイを起こす。開発ビルド (`debug`) はインストール済み版と別インスタンスになる。ログは単一インスタンスを確保したプロセスだけが初期化する (2 つ目のプロセスがローテーションすると、先に動いているプロセスの書き込み先がずれるため)
+- UI は WebView2 で開く ([UI](#ui))
+- 単一インスタンスを確保したあと、一時ファイル・途中経過・更新の作業先の掃除と、中断されたポータブル更新の復元 ([更新](#更新)) をしてから設定を読む
+- モデルは起動時には取得しない
+- 前回の位置とサイズがあれば復元し、画面外なら作業領域へ戻す
+- ログイン時起動は `HKCU\...\Run` へ実行ファイルを登録する。設定 ON なら起動のたびにパスを書き直し、OFF なら値が自分の実行ファイルを指すときだけ消す (MSI 版とポータブル版は同じ値名を使うため、別形態の登録は消さない)。タスク マネージャーでの無効化 (`StartupApproved\Run`) は利用者の選択として触らず、設定を OFF から ON に切り替えたときだけ解除する。開発ビルドは別の値名を使う
+
+### UI
+
+翻訳ウィンドウ (テキスト翻訳・ファイル翻訳)・トレイ・ホットキー・クリップボード翻訳・履歴・用語集・設定の画面・更新の確認と適用を受け持ちます。以前の egui (eframe) の画面は WebView2 の画面に置き換えました。更新の適用は更新プログラムへ任せ、更新プログラムから終了を依頼されたら位置とサイズを保存して終了し、猶予 (5 秒) を過ぎても残っていれば強制終了します。
+
+- **構成:** ウィンドウとイベントループは tao、画面は wry (WebView2) で出す。Tauri 本体は MPL-2.0 の依存 (cssparser など) を持ち、`deny.toml` の方針に合わないため使わない。トレイ・ホットキー・クリップボード・通知・多重起動・再起動は `desktop/` に置く。WebView2 ランタイムは OS 標準のもの (Windows 11 と更新済みの Windows 10 には入っている) を使い、同梱しない
+- **状態:** 状態と操作はメインスレッドの `webui::Controller` が持つ。画面からの操作 (`window.ipc.postMessage` の JSON)、トレイ・ホットキー・表示依頼・翻訳スレッドの通知はすべてイベントループへ積み、処理のたびに変わった状態 (`ViewState`) を `evaluate_script` で画面へ渡す。画面は届いた状態を描くだけで、文言から状態を推測しない
+- **入力欄:** 画面は入力欄の内容を打鍵ごとには送らず、打鍵が止まって 150 ミリ秒 (`INPUT_SEND_MS`) 経ってから送る。入力欄を読む操作 (入れ替え・クリアなど) の前には待っている送信を先に送り切り (`act`)、翻訳は本文を直接送るので待っている送信を捨てる。バックエンドが入力欄を書き換えたとき (貼り付け・入れ替え・クリア・クリップボード翻訳) だけ `inputRev` を進め、`ViewState` の `input` に全文を載せる (それ以外は `null` で、打鍵のたびに全文を送り返さない)。画面はそのときだけ上書きする。出力欄も同じく、書き換えたときだけ `outputRev` を進めて `output` に全文を載せ (進捗のたびに全文を送らない)、画面は最後に受け取った内容を持っておく。訳し先・自動判定・長い文の注意は、打鍵が止まって 250 ミリ秒 (`HINT_DEBOUNCE`) 経ってから作り直す。翻訳中は入れ替えとクリアを断る (結果が空の欄へ戻るため)
+- **画面の配信:** `ui/dist` は build.rs が exe へ埋め込み、独自プロトコル (`http://lokutrans.localhost/`) で CSP を付けて配信する。外部への通信は無い。WebView2 のデータはデータフォルダの `webview\` に置く
+- **移動の制限:** WebView は埋め込んだ画面 (`http://lokutrans.localhost/`) の外へ移らず (落としたファイルやリンク先を開かない)、新しいウィンドウも開かない。外部のページは画面から名前 (`ExternalLink`) だけを送り、バックエンドが決めた https の URL をブラウザで開く。同梱文書も名前 (`BundledDocument`) だけを受け取り、場所はバックエンドが探す
+- **ブラウザの操作:** 再読み込み (F5)・印刷 (Ctrl+P) などのブラウザのキー操作は無効にする。右クリックの既定メニューは貼り付けのある編集欄だけで使い、それ以外は画面 (`ui/src/context-menu.ts`) が「コピー」「すべて選択」だけの自前のメニューを出す。開発者ツール (F12) は debug ビルドでだけ開く
+- **画面の切り替え:** ウィンドウは翻訳ウィンドウ 1 つで、テキスト・ファイル・履歴・用語集・設定は左端のナビゲーションで切り替える画面 (`WorkspaceMode`) とする。開いている画面はバックエンドが持ち (`SetWorkspace`。トレイの「履歴」などは画面を切り替えてからウィンドウを前面へ出す)、`ViewState` には開いている画面の状態 (`history` / `glossary` / `settings`) だけを載せる。設定画面を開くたびに途中経過を読み直し、離れるとホットキーのキー入力待ちをやめる。翻訳ウィンドウで履歴か設定の画面を開いている間は経過時間 (`N分前`) を 30 秒ごとに数え直す。履歴と用語集の検索は届いた一覧を画面で絞るだけで、操作には絞る前の位置を送る
+- **一覧の食い違い:** 履歴を戻す・消す操作には行の位置に加えて記録の時刻を、用語を消す操作には語句と方向を添え、操作のあいだに一覧が変わっていれば行わない
+- **用語の追加:** 画面は入力欄の語句をそのまま送り、検証と上書きの判断 (同じ方向で、ASCII の大文字小文字だけ違う語句も同じ語句とする) は `Glossary::add` に任せる。足せたときだけ `addedCount` を進め、画面はそのときだけ入力欄を空にする (入力の誤りでは入力を残す)
+- **設定:** 全項目を 1 つの画面に並べ、値をまとめて送る (`SettingsView`)。ホットキーのキー入力待ちはバックエンドが持ち (待つ間はグローバルホットキーを処理しない)、画面は押されたキーを `KeyboardEvent.code` のまま送る (`Ctrl+Alt+KeyT` など)。割り当ての検証と登録し直しは `desktop/hotkey_change.rs` が行う
+- **ファイル翻訳:** 選択・ジョブ・文言は `desktop/file/` に置く。WebView2 はドロップしたファイルのパスをページへ渡さないため、翻訳ウィンドウの WebView に wry のドラッグ&ドロップの受け口を付け、重ねた・落としたをイベントループへ積む。ファイルとフォルダの選択はバックエンドがダイアログで行う。保存したファイルを開く・表示する操作は、画面が示したパスが今回の結果に載っているときだけ行う
+- **前面化:** tao の `set_focus` は Alt キーの押下を偽装し、続けて押した修飾キー付きのホットキーが効かなくなるため使わず、`desktop/foreground.rs` の `bring_to_foreground` (`SetForegroundWindow`) を使う
+
+### 翻訳エンジン
+
+`TranslatorService` が取得スレッド (`lokutrans-hub`) と推論スレッド (`lokutrans-mt`) を起こす。スレッドを作れなければパニックせず、翻訳不可としてバナーと通知を出す。
+
+- **モデルの系統:** 取得元・ファイル構成・トークナイザの扱いは系統 (`ModelFamily`) と方向ごとの固定版 (`models::spec`) にまとめ、取得と読み込みはそれに従う。系統は `FuguMT` (既定)・`quickmt`・Hy-MT3 で、設定 (`model`) で英日・日英まとめて選ぶ。`FuguMT` は入力末尾に `</s>` を付け、`quickmt` は入出力別の `SentencePiece` で `</s>` を付けない。`quickmt` は `models/quickmt/{en-ja,ja-en}` に置く。Hy-MT3 は両方向で同じ GGUF 1 ファイル (トークナイザを含む) を `models/hy-mt3` に置き (`ModelFamily::shares_directions`)、再取得も 1 回で済ませる
+- **Hy-MT3 (`infer::llama`):** CTranslate2 と同じプロセスへ別の OpenMP (`libomp.dll`) と ggml を読み込まないよう、実行ファイルの隣の `llama\` にある `llama-server.exe` を子プロセスで起動する。待ち受けは `127.0.0.1` の空きポートで、起動ごとの API キーを環境変数で渡し (コマンドラインは他のプロセスから見えるため)、本体が異常終了しても止まるようジョブオブジェクトへ入れる。依頼は OpenAI 互換の HTTP で 1 件ずつ送り、依頼文とサンプリング設定はモデルカードの推奨に従う (`llama::prompt`。beam 幅は使わない)。訳す単位は文ではなく行 (段落) で (`Granularity::Paragraph`)、英日・日英以外の言語の組も扱う (`InferenceBackend::multilingual`。原文の推定は `detect::multilingual`)。常駐 OFF なら訳し終えるたびにサーバーを止める。デバッグビルドは環境変数 `LOKUTRANS_LLAMA` で `llama-server.exe` の場所を上書きできる
+- **系統の切り替え:** テキストの画面の上端と設定の「モデル」から変える。`SetModel` で推論スレッドへ送り、載っているモデルを外して次の依頼から切り替えた系統を取得・読み込みする。UI は再取得・ファイル翻訳・更新の最中は切り替えさせず、テキスト翻訳中なら取り消す。途中経過の識別子には系統ごとの固定 revision を含める (`FuguMT` の値は系統を足す前と同じ)
+- **取得:** 翻訳する方向だけを取得する。取得前に配置先の空き容量を確認し、空き不足または空き確認失敗なら書き込み前に止める。取得は接続・無通信タイムアウト付きで、設定またはトレイからチャンクの合間に中断できる
+- **読み込み:** 常駐 ON なら読み込んだ方向をメモリに残す。方向を切り替えても、前の方向は外さない。読み込み時は保存形式 (英日 float16 / 日英 float32) に依らず `ComputeType::INT8` で量子化し、CPU で推論する (`infer` の `cpu_config`)。CTranslate2 は oneDNN (行列演算) と MSVC の OpenMP (並列化) でビルドし、ruy より約 5 倍速い
+- **スレッド数:** P コアの物理コア数に合わせる (ハイブリッドでない CPU は物理コア数。CTranslate2 の既定 `min(4, 論理コア数)` は下回らない)。E コアや SMT の論理コアまで使うと遅くなるため数えない。環境変数 `OMP_NUM_THREADS` があるとき、またはコア構成を取れないときは CTranslate2 の自動選択に任せる (`infer::cpu`)
+- **モデルの複製:** 段落翻訳 (`TranslateSegments`、ファイル翻訳) のときだけ、総スレッド数が 8 以上ならモデルを 2 つに複製してスレッドを等分する (`Config::device_indices` に CPU の番号 0 を重ねて指定し、複製ごとに重みを持つので常駐メモリがほぼ倍になる)。複製数の違うモデルが載っていれば、旧を外してから読み直す (`InferWorker::is_loaded`)。複製したモデルが載っているあいだに依頼が 5 秒途絶えたら、推論スレッドが対話用の 1 つへ読み直してメモリを戻す (`InferWorker::next_command` / `revert_replicas`)。ファイルを続けて訳すときの読み直しを避け、ファイル直後以外の対話翻訳を待たせない
+- **トークン数:** 長文の分割と入力上限は入力側、訳の出力上限は出力側の `SentencePiece` で数える (`InferenceBackend::count_output_tokens`)
+- **beam 幅:** 設定 (`beam_size`、既定 4) で、設定画面の「モデル」から変える。`SetBeamSize` で推論スレッドへ送り、次の依頼のバッチ推論から効く (実行中の翻訳は変えない)。ファイル翻訳中と、beam 探索を使わない Hy-MT3 を選んでいる間は変えさせない (`view::beam_blocker`)。Hy-MT3 では途中経過の識別子にも beam 幅を含めない
+
+#### 翻訳の流れ
+
+1. GUI / `Ctrl+Alt+T` からの要求はチャネル経由で推論スレッドへ送る。未読み込みなら取得完了を待ってから訳す。翻訳中の再依頼は最新 1 件へ差し替える
+2. `TextLayout` で行構成 (改行・空行・字下げ・行頭記号) を取り出し、行の本文だけを文分割する
+3. 自動方向は仮名を重視した文字種スコアを文ごとに当てて日英を決め (`resolve_sentence_direction`)、自信が低い文・語数の少ない英語は文書全体の方向に従わせる
+4. 用語集は文ごとの方向でプレースホルダへ退避し、訳したあとにエンジンが戻す (アプリは用語集の複製と方向モードを渡すだけ)。長い語句から当て、同じ語句 (大文字小文字違いを含む) は方向を絞った登録を「両方向」より優先して 1 件だけ使う
+5. 同じ方向の文をまとめて、1 つの作業単位あたり最大 8 文 (目安 2,000 文字) をモデルの複製の数だけ束ねたバッチ (複製なしなら 8 文、2 つなら 16 文) ずつ翻訳し、CTranslate2 が `max_batch_size` = 8 で分けて複製ごとに並列に処理させる。取り消しはバッチの合間に効くので、複製があるとき反応は遅くなる。文書全体の方向を最後に訳す (モデルの入れ替えを減らし、常駐で残る方向をそろえる)
+6. 結合は同じ行の文を前後の方向に応じた区切り (`join_directed_translations`) でつなぎ、元の行構成へ戻して結果にする。成功した翻訳は、設定が ON なら履歴へ残す
+7. エンジンの進捗・完了は `EngineEvent` の `tone` で色を渡し、UI は文言から推測しない
+
+#### 長い文
+
+- 256 トークンを超える文は `SegmentPlan` で読点・カンマ・セミコロンの位置に分け、256 トークン以内に詰めた断片ごとに訳してから、途中の文末記号を読点・カンマに置き換えて 1 文の訳へ戻す。トークン数は読み込み済みモデルの `SentencePiece` で数える
+- 断片が入力 1024 / 出力 512 トークンに届いた文は切り捨て疑いとして UI へ出す
+- 訳す前の入力欄の注意は文字種による見積もり (`estimate_spm_tokens`、日本語は実際より多め) で、区切りの無い部分が 512 トークン相当以上の文だけに出す
+- Hy-MT3 は `SentencePiece` を持たないため、トークン数を `estimate_spm_tokens` で見積もる。出力の上限 (`max_tokens`) は原文の見積もりの 3 倍を 256〜4096 に収めた値で、トークン数からの切り捨て疑いは出さず、応答の `finish_reason` が `length` のときだけ切り捨てとして UI へ出す (`InferenceBackend::reports_truncation`)
+
+### 更新
+
+- **確認:** GitHub API の最新リリース (`/repos/{owner}/{repo}/releases/latest`) を認証なしで照会する。ドラフトとプレリリースは API 側で対象外になる。通信は名前解決・接続・送信・応答待ち・無通信に上限を付け、サーバが応答しないときは「タイムアウト」として止める。認証なしの API は接続元 IP ごとに回数が制限されるため、`403` / `429` では時間をおくよう案内する。`X-GitHub-Api-Version` は、版のサポート終了後に配布済みのアプリが更新できなくなるため送らない。SemVer 順ではプレリリース (`2.1.0-rc.1`) が正式版 (`2.0.0`) より新しくなるため、正式版で動いているときは、タグのプレリリース識別子か API の `prerelease` のどちらかが立った版を更新として案内しない
+- **ダウンロード:** アセットと署名は GitHub Releases (`/{owner}/{repo}/releases/download/{tag}/{asset}`) から認証なしで取得する。リダイレクト先も HTTPS に限り、ダウンロード中は宣言サイズと絶対上限 (512 MiB) で打ち切る。作業先は `%TEMP%\lokutrans-update` で、起動時に `cleanup_stale_update_work_dirs` が最終更新から 24 時間以上経ったものを消す
+- **検証:** 完了後にサイズ・SHA-256 と minisign 署名 (埋め込み公開鍵・信頼コメント) を検証してから適用する
+- **適用:** 本体は実行フォルダの `lokutrans-updater.exe` を `%TEMP%\lokutrans-update\updater-*` へコピーして起動し (自身も差し替え対象になるため)、別スレッドで終了の依頼を待つ。更新プログラムは `TaskDialog` の画面で進行と成否を示し、次の順に進める
+  1. 最新リリースを確認し直す (本体で確認済みのため、更新するかは改めて聞かない)
+  2. MSI ならインストール先が導入済みの製品の `bin` と一致するか確かめる (`MsiEnumRelatedProductsW` / `MsiGetProductInfoW`。別のフォルダへ複製した exe からは更新しない)
+  3. 本体を動かしたままダウンロード・検証・展開する。ここまでで失敗・中止したら本体には触れない
+  4. 名前付きイベントで本体へ終了を依頼し、プロセスと多重起動検出のミューテックスが無くなるまで待つ (最大 2 分)。本体は通常の終了処理 (ウィンドウ位置の保存) を通し、5 秒以内に終了しなければ強制終了する (`EXIT_GRACE`)。適用中はファイル翻訳を始めないため、終了の確認は出ない
+  5. MSI は `msiexec /i … /qn /norestart APPLICATIONFOLDER=…` で画面を出さずにインストールする (詳細ログは本体のログと同じフォルダの `updater-msi.log`)。ポータブルは差し替え中のミューテックスを持って実行フォルダへコピーする (`data\` は保持)
+  6. インストール後の `lokutrans.exe` の版が更新先と一致するか確かめ、新しい版を起動して常駐の完了 (本体がトレイを作ったあとの名前付きイベント) を待つ (最大 1 分)。確認できたときだけ成功と表示する
+  7. 失敗・中止したときは理由と現在の版を表示し、本体が終了していれば起動し直す。Windows の再起動が要るときは成功と区別して知らせる
+- **ポータブルの差し替え:** 更新プログラムは差し替え中を示す名前付きミューテックスを持つ。新ファイルを `.update-backup/.update-staging` へコピーしてから、上書き・削除する旧ファイルを差し替え先直下の `.update-backup` へ退避し、新ファイルを本名へ rename して差し替え、実行ファイルは最後に置き換える (途中で止まっても旧版は起動できる)。失敗したら退避から巻き戻す。前回の更新で入れたファイルは `.update-manifest` に記録し、新版に無いもののうち記録にあるものだけを消す (利用者が置いたファイルと `data\` は残す)。終わった退避は `.update-backup.done` へ改名してから消す
+- **中断からの復元:** 更新プログラムが差し替えの途中で強制終了されて `.update-backup` が残ったときは、次の起動で `recover_interrupted_portable_update` が収めて通知する。退避に実行ファイルがあれば差し替えは済んでいるので新版のまま退避を捨て、無ければ更新が新たに置いたファイル (退避直下の `.update-created` に記録) を消し、退避で旧版へ戻す。差し替えの実行中 (ミューテックスがある) の退避は作業中のものなので触らない。削除の途中で残った `.update-backup.done` は消すだけにする
+- 適用はアプリを終了させるため、ファイル翻訳中は受け付けず、適用中はファイル翻訳も始めない
+
+### ファイル翻訳
+
+UI のファイル翻訳スレッド (`lokutrans-file`) が、拡張子で次の関数を選び、ファイルごとに順に回す (複数のときは 1 つが失敗しても残りを続け、取り消しはそこで止める)。推論スレッドを共有するため、ファイル翻訳中はテキスト翻訳とモデル再取得を受け付けない。保存先と出力形式は全形式で共通の `OutputSpec`。訳文と左右に並べたものの両方を保存するときは、書き出す前に両方を作り終え、書き出しに失敗したら先に書いた方も消す (失敗した結果に載らないファイルを残さない)。
+
+| 形式 | 関数 |
+| :--- | :--- |
+| PDF | `pdf::translate_pdf` |
+| テキスト・Markdown・字幕 | `textfile::translate_text_file` |
+| HTML・XHTML・MHTML | `htmlfile::translate_html_file` |
+| Word | `wordfile::translate_word_file` |
+
+途中経過:
+
+- 各ファイルの前に `resume::ResumeStore` を開き (「翻訳」は `ResumePolicy::Fresh`、「続きから再開」は `Resume`)、`TranslatorService::with_resume` で途中経過付きのハンドルにして渡す
+- 推論スレッドの `translate_group` は、用語集を退避・分割した断片が途中経過にあれば推論せずに使い、訳したバッチを途中経過へ足す
+- 完了待ちのあいだ 10 秒ごとに増えた訳を書き出し、保存できたら消し、失敗・取り消しでは書き出して残す。終了確認で終えるときは UI スレッドからも書き出す
+
+#### PDF
+
+- **読み込み:** `pdfium.dll` (実行ファイルと同じフォルダ。デバッグビルドは環境変数 `LOKUTRANS_PDFIUM` で上書き可) をプロセスで一度だけ結び付け、PDF をメモリへ読む
+- **抽出:** ページのテキストオブジェクトを文字単位で取り出して列の切れ目で片に分け、行・段落ブロックへまとめる。ページ上下の帯と、語の無いブロックは訳さない
+- **翻訳:** 訳すブロックの本文を `TranslatorService::translate_segments` へまとめて渡し、推論スレッドは全段落の文を方向ごとにバッチ翻訳して段落ごとに組み直す (進捗は `SegmentProgress` で返す)
+- **書き込み:** 訳したブロックのオブジェクトを消し、ブロックの左上から右・下へほかのブロックに重ならない範囲へ訳文を流し込む (まず元の段落の高さで 85% まで縮小、無理なら下の空きへ広げて 50% まで)。PDFium はページを作り直すときに ICC などの色空間の色を落として黒にすることがあるため、書き換え前に全オブジェクトの塗り・線の色を RGB で明示し直す。訳文の書体は使った文字だけにサブセット化して埋め込み、`persist::write_atomic` で保存する
+- **左右に並べる:** 出力形式 (`FileLayout`) が並べる形式を含むときは、書き換え前の PDF をもう一度開いておき、`document::side_by_side_bytes` で別ファイルにも保存する。50 ページずつの塊ごとに、原文と訳文のページを 1 回ずつまとめて取り込んで交互に重ね、`FPDF_ImportNPagesToOne` で 2 ページ 1 枚に並べ直す (中央に縦線を引く)。ページを 1 枚ずつ取り込むとフォントなどの共有資源が複製されて出力が膨らみ、全ページを 1 つの文書に入れるとページの再生成が文書の大きさに比例して遅くなるため、塊で処理する。PDFium にしおりを作る API が無いので、元のしおりは `outline::attach` が lopdf で並べた PDF へ付け直す (付け直しに失敗しても並べた PDF は保存する)
+- **進み具合:** 読み取り 10%・翻訳 70%・書き込み 10%・並べて保存 10% (`PdfProgress::Combining`)
+
+#### テキスト・Markdown・字幕
+
+- **読み込み:** ファイルを丸ごと読み (大きさでは断らない。目安を超えたファイルの警告は UI が選択時に `filesize::size_warning` で出す)、BOM → UTF-8 → Shift_JIS の順に文字コードを判定する (`encoding`)
+- **段落:** `Document::parse` が改行コードを `\n` にそろえて空行で段落に分け、段落を `TranslatorService::translate_segments_wait` へまとめて渡す (行構成は既存の `TextLayout` が保つ)
+- **Markdown:** フロントマター・コードフェンス・字下げコード (箇条書きの外だけ)・HTML ブロック・参照リンクの定義を訳さない `Raw` にし、見出しを単独の段落、表をセルごとの `Cell` にする。タスクの印 (`[ ]`) は `TextLayout` が行頭記号の一部として残す
+- **記法の退避:** モデルへ渡す前に `inline::protect` がインラインコード・リンクの宛先・インライン HTML・脚注の参照・URL を用語集と同じ流儀のプレースホルダへ退避し (近くに並ぶものは 1 つにまとめ、`<kbd>` などコードを表すタグは中身ごと退避する)、訳したあとに `Protected::restore` が戻す。リンクの `[` を落とした訳は補い、プレースホルダが消えた段落は原文のまま残して件数を UI へ返す (`kept_original_blocks`)
+- **保存:** UTF-8 で、入力が BOM 付き UTF-8 のときだけ BOM を付ける。出力形式の「並べる」は、訳が原文と違う段落の原文のあとに空行を挟んで訳文を置く対訳 (`RenderStyle::Bilingual`) になる
+- **字幕:** `.srt` `.vtt` (`TextFormat::Subtitle`) は同じ経路で、`document/subtitle.rs` が空行で区切ったブロックのうちタイムコード (`-->`) を持つものをキューとし、番号・識別子・タイムコード・設定を `Raw`、本文を `Cue` にする (タイムコードの無い `WEBVTT` 見出し・`NOTE`・`STYLE` は `Raw`)。本文の両端のタグと隣の空白は訳す文字列から外して訳文の前後へ置き、文中のタグ・`{\an8}` の指定・文字参照は `inline::protect` が退避する。字幕の対訳は、空行でキューが終わるため、原文の次の行に訳文を置く
+
+#### HTML・XHTML・MHTML
+
+- **読み込み:** ファイルの大きさでは断らない (HTML・XHTML は 16 MiB、MHTML と PDF は 64 MiB が `filesize` の警告の目安)。MHTML は `mhtml::Archive` が境界で部分に分け、ルート (`start` の指す部分、無ければ最初の HTML 部分) の転送符号化を解く。文字コードは BOM → MHTML の `charset` → XML 宣言 (XHTML) → 先頭 4 KiB の `<meta>` の順に宣言を探し、無ければテキストと同じ判定にする (`charset`)。HTML は html5ever、XHTML は xml5ever で `RcDom` に読む
+- **訳す単位:** `segment::collect` が属性 (`title`・`aria-label`・`alt`・`placeholder`・`<meta name="description">`) と本文を訳す単位に分ける。本文はブロック要素・`<br>`・訳さないブロック (`<pre>`・`<title>`・`<head>` など) で区切ったインラインの並びを 1 段落とし、インライン要素 (`<a>`・`<em>` など) の開始・終了タグと中身ごと残す要素 (`<code>`・`<img>`・`<script>`・`<svg>`・`translate="no"`・`class="notranslate"`) と URL を、用語集と同じ流儀のプレースホルダへ退避する (空白だけを挟んで続くものは 1 つにまとめ、段落全体を包むタグと端の画像などは外に出す)
+- **書き戻し:** プレースホルダを元の要素に戻して入れ子を確かめ、元の節を使い回して木を組み直す。モデルが 1 文字だけ崩した綴りも当てる。タグを戻せないときは、文字がすべてリンクなどの中にある段落 (ナビなど) はタグの間の語句ごとにもう一度訳し、それ以外は戻せなかったタグだけを外して訳文を使う (`simplified_blocks`)。残す要素や URL が消えた段落は原文のまま残す (`kept_original_blocks`)
+- **保存:** `<meta>` の charset と XML 宣言を UTF-8 に、ルートの `lang` / `xml:lang` を訳文の言語に書き換え、UTF-8 で書き出す。rcdom の直列化は `<template>` の中身と DOCTYPE の識別子を落とし、xml5ever の直列化は接頭辞付き属性の名前空間宣言を落とすため、直列化は自前で木をたどる (`dom::Tree`・`write_xml`)。MHTML はルートの部分を UTF-8 の quoted-printable で入れ替え、ほかの部分は元のバイト列のまま残す
+- **並べる:** 原文と訳文を左右の `<iframe>` に置いたページになる (`frames`)。HTML・XHTML は本文を `srcdoc` に埋め込み、MHTML は並べるページをルートにして原文と訳文を `Content-ID` で引く部分として足し、相対パスを元の URL で引けるよう両方に `<base>` を置く
+
+#### Word
+
+- **読み込み:** ファイルの大きさでは断らない (64 MiB が `filesize` の警告の目安)。`.docx` を ZIP として開き、`[Content_Types].xml` で決まる部品の種類 (部品ごとの `Override` を優先し、無ければ拡張子ごとの `Default`) から本文 (`document.main+xml`)・ヘッダー・フッター・脚注・文末脚注の部品を探す。本文は、パッケージの関係 (`_rels/.rels`) が指していればその部品に限る (本文が無い・ZIP でない・UTF-8 の XML でないときは `TextFileError::InvalidWord`)
+- **XML:** 自前の `xml::Part` で、属性・文字・コメントを元の綴りのまま木に読む (手を加えなければ同じバイト列に戻る。xml5ever の直列化は名前空間の宣言や空要素の書き方を変えるため使わない)。本文の名前空間の接頭辞はルートの宣言から決める (`Names`)
+- **訳す単位:** `paragraph::collect` が全部品の段落 (`w:p`) を文書の順に集め、テキストボックスの中の段落も別の単位にする。段落の中の `w:r` の `w:t` を文字とし、`w:rPr` と囲み (`w:hyperlink`・`w:ins`・`w:smartTag`・`w:fldSimple` など) の組を書式として、同じ書式の連なりをつなぐ (`w:proofErr`・任意ハイフン・前回の改ページ位置は捨てる)。文字の最も多い書式を段落の基本とし、ほかの書式の部分を始まりと終わりのプレースホルダで挟む。タブ・画像・脚注の参照・フィールドの印と命令・ブックマーク・削除した文字など文字でない部分は、元の `w:r` の書式で包んでプレースホルダへ退避し (続くものは 1 つにまとめる)、段落の端のものと段落全体を包む書式は訳さずに前後へ置く。URL も退避する
+- **書き戻し:** HTML と同じ照合 (1 文字だけ崩れた綴りも当てる) で並びを戻し、書式の対応と文字でない部分の順が元のままなら、書式ごとに `w:r` を作り直して囲みでまとめた段落に差し替える。書式だけを戻せなければ書式を外し (`simplified_blocks`)、文字でない部分や URL が欠けたら原文のまま残す (`kept_original_blocks`)。差し替えは元の段落の要素を指す表 (`Replacements`) に入れ、書き出し時に当てるので、テキストボックスを含む段落も中の段落の訳を保つ
+- **保存:** 訳す部品だけを書き直し、ほかの部品は `raw_copy_file` で圧縮されたまま元の順に写す
+- **対訳:** 出力形式の「並べる」は、各段落の前に文字と区切り (タブ・改行) だけの原文の写しを置く。写しの段落書式からは節の区切り (`w:sectPr`) を除き、訳した段落からは段落番号 (`w:numId` を 0 にする) と前の改ページ (`w:pageBreakBefore` を 0 にする) を外して、番号が二重に進まず、原文と訳文の間で改ページしないようにする。どちらもスタイルから受け継ぐ設定を打ち消すため、外す値を明示して書く
+
+### ポータブルと保存
+
+ポータブル判定は実行ファイル隣の `portable` マーカーです。起動後の最初の参照で一度だけ判定して固定するため (`paths::is_portable_mode`)、実行中にマーカーを増減しても保存先は切り替わりません。ユーザーデータは `{exe}/data` にまとめ、更新の差し替えでは上書きしません。
+
+設定・用語集・履歴は `persist` 経由の別 TOML です。一時ファイルへ書いて `fs::rename` で差し替えます (本ファイルを先に消さない。ほかのプロセスが一瞬開いているだけの共有違反・アクセス拒否は、間を空けて数回やり直す)。異常終了で残った一時ファイル (`<名前>.<pid>-<連番>.tmp`、更新から 1 時間以上) は、起動時 (`cleanup_stale_tmp_files`。途中経過の `resume/` は `cleanup_stale_checkpoints` が同じ掃除をする) と同名ファイルの書き込み時に削除します。出力先のように起動時に走査しないフォルダに残る分は、`write_atomic` が一時ファイルを作る前にデータフォルダの `pending-tmp/` へパスを記録し (差し替え後に消す)、次の起動で `cleanup_stale_tmp_files` が記録の指す一時ファイルを消します (記録より後に作られたものだけ)。直接 `fs::write` しないでください。読み込み結果 (`TomlLoad`) は値・以後保存してよいか (`persistable`)・警告文を持ち、次のように分かれます。
+
+| 状態 | 扱い | 保存 |
+| --- | --- | --- |
+| ファイルが無い | 既定値 (用語集・履歴は空) | する |
+| 解析できない (TOML / UTF-8 が不正) | 隣の `.bak` へ退避してから既定値を使い、バナーを出す。既存の退避は上書きせず、内容が違えば `.bak.1` から `.bak.99` へ世代を足す (同じ内容なら再利用) | する。退避や既定値の書き戻しに失敗したときはしない |
+| 読めない (`Error::Io`。共有違反など) | 退避も書き戻しもせず既定値を使い、バナーを出す | 再起動までしない (本ファイルを守るため) |
+
+履歴だけは DPAPI で暗号化します。ファイルは先頭が `LTHLOG1\0` の識別子で、続きは「暗号文の長さ (`u32`) + 暗号文」の記録の並びです。先頭の記録が履歴の全体、以降の記録が足した履歴の追記で、読み込み時に足した順に再生します (`HistoryLog`)。翻訳を足したときは 1 件分の記録を末尾へ追記するだけで、全体は書き直しません。履歴を消したとき・記録が 64 に達したとき・追記に失敗したあと・末尾が欠けたファイルを読んだあとは、消した内容が残らないよう全体を 1 つの記録に原子的に書き直します。書き込みスレッドは書き込み先と同じ内容の履歴を持つので、追記の依頼は足した 1 件だけを渡します。鍵はアプリで持たず、保存した Windows ユーザーだけが復号できます。履歴のファイル名は `history.dat` で、識別子が無いファイルは不正として扱います。復号できない (別ユーザー / 別 PC・改ざん) 場合は「解析できない」と同じ扱いで `.bak` へ退避し、空で始めます。履歴の退避は `TomlKind::seal_backup` により、識別子の無い (暗号化されていない) 内容を DPAPI で暗号化して書くため、平文が紛れ込んだファイルも平文のまま `.bak` に残りません。
+
+保存失敗はステータスと通知に出します。ホットキーの登録に失敗した枠は、直前の値 (同じなら既定) へ戻してから保存します。

@@ -1,0 +1,342 @@
+/* ファイル翻訳の画面 */
+
+.file-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px 20px 12px;
+}
+
+/* ---------------------------------------------------------------------
+   ドロップ領域とファイル一覧
+   --------------------------------------------------------------------- */
+
+.drop-zone {
+  flex: none;
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--stroke-card);
+  border-radius: var(--radius-card);
+  background-clip: padding-box;
+  transition:
+    background 150ms var(--ease),
+    border-color 150ms var(--ease);
+}
+
+/* 空のときと重ねている間は破線で囲み、重ねている間はアクセント色にする */
+.drop-zone.empty {
+  padding: 28px 14px;
+  border: 1.5px dashed var(--stroke-strong);
+  background: transparent;
+}
+
+.drop-zone.hover {
+  border: 1.5px dashed var(--accent);
+  background: var(--accent-subtle);
+}
+
+.drop-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  text-align: center;
+}
+
+.drop-glyph {
+  font-size: 36px;
+  color: var(--accent-text);
+  margin-bottom: 6px;
+  transition: transform 200ms var(--ease);
+}
+
+.drop-zone.hover .drop-glyph {
+  transform: translateY(4px);
+}
+
+.drop-title {
+  margin: 0;
+  font-size: calc(16px * var(--font-scale));
+  font-weight: 600;
+}
+
+.drop-note {
+  margin: 0 0 12px;
+  color: var(--text-secondary);
+  font-size: var(--font-caption);
+}
+
+.drop-actions {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+
+.file-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.file-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 34px;
+  padding: 0 4px 0 6px;
+  border-radius: var(--radius-control);
+}
+
+.file-row:hover {
+  background: var(--subtle-hover);
+}
+
+.file-row > .glyph {
+  flex: none;
+  color: var(--text-secondary);
+}
+
+.file-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-row .icon-button {
+  width: 28px;
+  min-width: 28px;
+  min-height: 28px;
+}
+
+.file-row .icon-button .glyph {
+  font-size: 12px;
+}
+
+.file-state {
+  background: var(--subtle-hover);
+  color: var(--text-secondary);
+}
+
+.file-state[data-state="done"] {
+  background: var(--ok-bg);
+  color: var(--ok);
+}
+
+.file-state[data-state="failed"] {
+  background: var(--err-bg);
+  color: var(--err);
+}
+
+.file-state[data-state="translating"] {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+}
+
+.file-dir {
+  margin: 4px 6px 0;
+  color: var(--text-tertiary);
+  font-size: var(--font-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.file-list-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.format-details-pop {
+  width: min(440px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  font-size: var(--font-caption);
+  line-height: 1.6;
+  white-space: pre-line;
+}
+
+/* ---------------------------------------------------------------------
+   翻訳方向と保存の設定
+   --------------------------------------------------------------------- */
+
+.file-page .setting {
+  min-height: 56px;
+}
+
+#file-options.disabled .setting-title {
+  color: var(--text-disabled);
+}
+
+.output-dir {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.output-dir[data-tone="warn"] {
+  color: var(--warn);
+}
+
+.output-dir[data-tone="error"] {
+  color: var(--err);
+}
+
+/* ---------------------------------------------------------------------
+   見積もり・進み具合・結果
+   --------------------------------------------------------------------- */
+
+.file-section {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.plan-table {
+  border: 1px solid var(--stroke-card);
+  border-radius: var(--radius-card);
+  background: var(--card);
+  background-clip: padding-box;
+  overflow: hidden;
+}
+
+.plan-rows {
+  max-height: 220px;
+  overflow-y: auto;
+}
+
+.plan-row {
+  display: grid;
+  grid-template-columns: 28fr 34fr 38fr;
+}
+
+.plan-rows .plan-row + .plan-row {
+  border-top: 1px solid var(--stroke);
+}
+
+.plan-row > span {
+  min-width: 0;
+  padding: 7px 12px;
+  display: flex;
+  flex-direction: column;
+}
+
+.plan-head {
+  border-bottom: 1px solid var(--stroke);
+}
+
+.plan-head > span {
+  color: var(--text-secondary);
+  font-size: var(--font-caption);
+  font-weight: 600;
+}
+
+.plan-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.plan-path.muted {
+  display: block;
+  color: var(--text-secondary);
+}
+
+.progress-card {
+  padding: 14px 16px;
+  background: var(--card);
+  border: 1px solid var(--stroke-card);
+  border-radius: var(--radius-card);
+  background-clip: padding-box;
+}
+
+.progress-card .progress {
+  height: 4px;
+  background: var(--stroke);
+}
+
+.file-progress-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.file-percent {
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+}
+
+.result-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 14px;
+  background: var(--card);
+  border: 1px solid var(--stroke-card);
+  border-radius: var(--radius-card);
+  background-clip: padding-box;
+}
+
+.result-name {
+  margin: 0;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.result-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+}
+
+.result-glyph {
+  color: var(--ok);
+  font-size: 16px;
+}
+
+.output-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-left: 2px;
+}
+
+.output-row > .glyph {
+  color: var(--text-secondary);
+}
+
+.output-name {
+  flex: 1;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* ---------------------------------------------------------------------
+   操作
+   --------------------------------------------------------------------- */
+
+.action-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 20px;
+  border-top: 1px solid var(--stroke);
+}

@@ -1,0 +1,41 @@
+第三者ソフトウェアに関する表示
+================================
+
+Lokutrans には以下の第三者ソフトウェア (オープンソース等) が含まれます。
+各コンポーネントはそれぞれのライセンス条件に従って提供されています。
+
+Lokutrans 本体は MIT License で提供します (条文は LICENSE)。
+Copyright (c) 2026 GnudMna
+
+翻訳モデル (FuguMT・quickmt・Hy-MT3) は配布物に含まれません。初回の翻訳時に取得する
+モデルは、それぞれ次のライセンスに従います。
+- FuguMT: CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/)
+- quickmt: CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/)
+- Hy-MT3: Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0)
+
+この表示は次の 5 部からなります。
+
+1. Rust のライブラリ (クレート)
+2. 翻訳エンジンとともに組み込まれる C / C++ のライブラリ
+3. PDF の処理に使うライブラリ (pdfium.dll)
+4. 翻訳モデル Hy-MT3 の推論に使うプログラム (llama\)
+5. 利用者向けドキュメント (docs) に含まれる素材
+
+================================================================================
+1. Rust のライブラリ (クレート)
+================================================================================
+
+{{#each licenses}}
+{{{name}}}
+
+使用しているコンポーネント:
+{{#each used_by}}
+  - {{crate.name}} {{crate.version}}{{#if crate.repository}} <{{crate.repository}}>{{else}} <https://crates.io/crates/{{crate.name}}>{{/if}}
+{{/each}}
+
+ライセンス全文:
+{{{text}}}
+
+--------------------------------------------------------------------------------
+
+{{/each}}

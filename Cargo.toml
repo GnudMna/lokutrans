@@ -1,0 +1,108 @@
+# 本体 (`crates/lokutrans`) と更新プログラム (`crates/lokutrans-updater`)
+# 引数なしの cargo build / test / clippy は両方を対象にする (MSI とポータブル ZIP は両方の exe を同梱する)
+[workspace]
+members = ["crates/lokutrans", "crates/lokutrans-updater"]
+resolver = "3"
+
+# 版はワークスペースで共有する (更新プログラムは自身の版を本体の版とみなす)
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+authors = ["GnudMna"]
+license = "MIT"
+
+# 依存の版はここにだけ書き、各クレートは `workspace = true` で参照する
+# `windows` の機能 (features) と、本体だけが使う optional の指定は各クレートの Cargo.toml で足す
+[workspace.dependencies]
+lokutrans-updater = { path = "crates/lokutrans-updater" }
+
+allsorts = { version = "0.17.0", default-features = false, features = [
+    "flate2_rust",
+] }
+# ct2rs の `Tokenizer` トレイトを実装するために型名だけ使う (ct2rs と同じ版)
+anyhow = "1.0.105"
+arboard = "3.7.0"
+# 行列演算は oneDNN、並列化は MSVC の OpenMP (vcomp140.dll を同梱する。scripts/common/vc-openmp.ps1)
+# ruy より約 5 倍速い。x64 専用
+ct2rs = { version = "0.11.3", default-features = false, features = [
+    "dnnl",
+    "openmp-runtime-comp",
+    "sentencepiece",
+] }
+encoding_rs = "0.8.44"
+env_logger = "0.11.12"
+global-hotkey = "0.10.0"
+html5ever = "0.40.1"
+log = "0.4.35"
+# 左右に並べた PDF へしおりを付け直す (PDFium にしおりを作る API が無い)。暗号化・画像などの機能は使わない
+lopdf = { version = "0.47.0", default-features = false }
+markup5ever_rcdom = "0.40.1"
+minisign = "0.10.0"
+minisign-verify = "0.3.0"
+# pdfium.dll は bblanchon/pdfium-binaries の chromium/7881 を同梱する (scripts/common/pdfium.ps1)
+pdfium-render = { version = "0.9.6", default-features = false, features = [
+    "pdfium_7881",
+    "thread_safe",
+] }
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+raw-window-handle = "0.6.2"
+rfd = { version = "0.18.0", default-features = false }
+semver = "1.0.28"
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+sha2 = "0.11.2"
+ts-rs = "12.0.1"
+# ウィンドウとイベントループ。トレイ・ホットキーは tray-icon / global-hotkey を使う
+tao = { version = "0.38.0", default-features = false, features = ["rwh_06"] }
+tauri-winrt-notification = "0.8.1"
+thiserror = "2.0.21"
+toml = "1.2.3"
+tray-icon = "0.27.0"
+ureq = { version = "3.5.2", features = ["json"] }
+# Hy-MT3 で「訳す元: 自動」のときの原文の言語の推定 (MIT)
+whatlang = "0.18.0"
+windows = "0.62.2"
+winreg = "0.56.0"
+winresource = "0.1.34"
+# 画面を出す WebView2。Tauri 本体は MPL-2.0 の依存を持つため使わない
+wry = { version = "0.58.2", default-features = false, features = ["os-webview"] }
+xml5ever = "0.40.0"
+zeroize = "1.9.2"
+zip = { version = "9.8.2", default-features = false, features = ["deflate"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+# ドキュメント: 要約段落を短く保ち、Result / panic 経路の節を必須にする
+too_long_first_doc_paragraph = "warn"
+missing_errors_doc = "warn"
+missing_panics_doc = "warn"
+
+[profile.dev]
+incremental = true
+split-debuginfo = "unpacked"
+
+# 依存クレートのデバッグ情報を抑えてリンクを速くする。自前クレートはフルデバッグのまま
+[profile.dev.package."*"]
+debug = "line-tables-only"
+
+[profile.dev.package.lokutrans]
+debug = true
+
+[profile.release]
+opt-level = 3
+debug = false
+strip = true
+lto = "thin"
+incremental = true
+
+# MSI など配布用。CTranslate2 本体は CMake 側で最適化済みなので、差は主に Rust 部分
+[profile.dist]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+incremental = false

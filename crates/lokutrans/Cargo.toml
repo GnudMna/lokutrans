@@ -1,0 +1,90 @@
+[package]
+name = "lokutrans"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "FuguMT / quickmt を使う完全ローカルの翻訳アプリ"
+license.workspace = true
+publish = false
+readme = "../../README.md"
+build = "build.rs"
+# ワークスペースに更新プログラムもあるため、`cargo run` の既定を本体にする
+default-run = "lokutrans"
+
+# MSI はリポジトリ直下から `cargo wix -p lokutrans -I wix/main.wxs` で作る (scripts/windows/build-msi.ps1)
+# `locale` と WiX ソース内のパスは、実行時のフォルダ (リポジトリ直下) からの相対パス。
+# `product-icon` は `cargo wix init` の雛形にだけ使い、このファイルからの相対パス
+[package.metadata.wix]
+upgrade-guid = "F1009827-4D1B-4086-9E3C-C64F94CB102B"
+binary-guid = "8A653AFB-D192-45CD-A0A9-21ED52532D48"
+shortcut-guid = "1BB4C87D-C571-40CF-8900-0F5EFF9937D8"
+product-icon = "../../assets/icon.ico"
+culture = "ja-JP"
+locale = "wix/ja-jp.wxl"
+# WixQuietExec に要る WixUtilExtension は cargo-wix 0.3.9 以降が自動で付けるため、-ext を重ねて書かない (CNDL0125 / LGHT0126 になる)
+# perUser 専用のため ICE91 (ALLUSERS 非対応ディレクトリ) を抑制
+linker-args = ["-sice:ICE91"]
+# 配布は最大最適化の dist プロファイルを使う
+profile = "dist"
+
+[dependencies]
+allsorts.workspace = true
+anyhow.workspace = true
+arboard.workspace = true
+ct2rs.workspace = true
+encoding_rs.workspace = true
+env_logger.workspace = true
+global-hotkey.workspace = true
+html5ever.workspace = true
+log.workspace = true
+# 更新の確認・適用と更新プログラム。モデルの取得も無通信の上限付き HTTP (`net`) を共用する
+lokutrans-updater.workspace = true
+lopdf.workspace = true
+markup5ever_rcdom.workspace = true
+pdfium-render.workspace = true
+raw-window-handle.workspace = true
+rfd.workspace = true
+serde.workspace = true
+# 画面 (`ui/`) との受け渡し
+serde_json.workspace = true
+sha2.workspace = true
+# 画面の型 (`ui/src/generated/`) を Rust の型から生成する。feature `ts-export` のときだけ組み込み、製品には入れない
+ts-rs = { workspace = true, optional = true }
+tao.workspace = true
+tauri-winrt-notification.workspace = true
+thiserror.workspace = true
+toml.workspace = true
+tray-icon.workspace = true
+ureq.workspace = true
+whatlang.workspace = true
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Security_Cryptography",
+    "Win32_Storage_FileSystem",
+    "Win32_System_DataExchange",
+    "Win32_System_JobObjects",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_WindowsAndMessaging",
+] }
+winreg.workspace = true
+# 画面を出す WebView2。ビルド前に `ui/` で `npm ci` と `npm run build` が要る (`ui/dist` を exe へ埋め込む)
+wry.workspace = true
+xml5ever.workspace = true
+zeroize.workspace = true
+zip.workspace = true
+
+[build-dependencies]
+winresource.workspace = true
+
+[features]
+# `cargo test --features ts-export` で `ui/src/generated/` の型を書き出す (docs/dev/quality.md)
+ts-export = ["dep:ts-rs"]
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

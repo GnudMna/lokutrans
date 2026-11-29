@@ -1,0 +1,622 @@
+<!doctype html>
+<html lang="ja" data-theme="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>lokutrans</title>
+    <link rel="stylesheet" href="/src/style.css" />
+    <link rel="stylesheet" href="/src/file.css" />
+    <link rel="stylesheet" href="/src/history.css" />
+    <link rel="stylesheet" href="/src/glossary.css" />
+    <link rel="stylesheet" href="/src/settings.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <nav class="rail" aria-label="画面">
+        <button type="button" class="rail-item" data-page="text" title="入力欄の文章を訳します">
+          <span class="glyph" aria-hidden="true">&#xE8C1;</span>
+          <span class="rail-label">テキスト</span>
+          <span class="rail-badge" aria-hidden="true"></span>
+        </button>
+        <button
+          type="button"
+          class="rail-item"
+          data-page="file"
+          title="PDF・テキスト・Markdown・字幕・HTML・Word のファイルを訳して保存します"
+        >
+          <span class="glyph" aria-hidden="true">&#xE8A5;</span>
+          <span class="rail-label">ファイル</span>
+          <span class="rail-badge" aria-hidden="true"></span>
+        </button>
+        <button type="button" class="rail-item" data-page="history" title="翻訳履歴">
+          <span class="glyph" aria-hidden="true">&#xE81C;</span>
+          <span class="rail-label">履歴</span>
+        </button>
+        <button type="button" class="rail-item" data-page="glossary" title="固有名詞などの指定訳">
+          <span class="glyph" aria-hidden="true">&#xE82D;</span>
+          <span class="rail-label">用語集</span>
+        </button>
+        <span class="rail-spacer"></span>
+        <button type="button" class="rail-item" data-page="settings" title="設定">
+          <span class="glyph" aria-hidden="true">&#xE713;</span>
+          <span class="rail-label">設定</span>
+        </button>
+      </nav>
+
+      <div class="frame">
+        <div id="banners" class="banners"></div>
+        <div id="fetch" class="progress" hidden>
+          <div class="progress-bar"></div>
+        </div>
+
+        <!-- テキスト -->
+        <main id="page-text" class="page text-page" aria-label="テキスト翻訳">
+          <header class="command-bar">
+            <div class="lang-bar">
+              <span class="select">
+                <select id="source" aria-label="訳す元の言語"></select>
+              </span>
+              <button
+                type="button"
+                id="swap"
+                class="icon-button"
+                title="入力と出力を入れ替えます。固定方向なら向きも反転します"
+                aria-label="入れ替え"
+              >
+                <span class="glyph" aria-hidden="true">&#xE8AB;</span>
+              </button>
+              <span class="select">
+                <select id="target" aria-label="訳し先の言語"></select>
+              </span>
+            </div>
+            <label
+              class="compact-field"
+              title="翻訳モデル。英日・日英の両方に使います。未取得のモデルは初めて訳すときに取得します"
+            >
+              <span class="field-label">モデル</span>
+              <span class="select"><select id="model"></select></span>
+            </label>
+          </header>
+
+          <div class="panes">
+            <section class="pane" aria-label="入力">
+              <textarea
+                id="input"
+                class="pane-text"
+                placeholder="翻訳したい文章を入力、または貼り付け"
+                spellcheck="false"
+              ></textarea>
+              <div class="pane-notes">
+                <span id="detection" class="note"></span>
+                <span
+                  id="length"
+                  class="note warn"
+                  title="長い文は読点・カンマ・セミコロンで分けて訳します。区切りの無い部分が出力の上限 512 トークンを超えると切れることがあります"
+                ></span>
+              </div>
+              <div class="pane-foot">
+                <button
+                  type="button"
+                  id="paste"
+                  class="icon-button"
+                  title="クリップボードの文字を入力欄へ入れます"
+                  aria-label="貼り付け"
+                >
+                  <span class="glyph" aria-hidden="true">&#xE77F;</span>
+                </button>
+                <button
+                  type="button"
+                  id="clear"
+                  class="icon-button"
+                  title="入力欄と翻訳結果を空にします"
+                  aria-label="クリア"
+                >
+                  <span class="glyph" aria-hidden="true">&#xE894;</span>
+                </button>
+                <span id="input-count" class="char-count"></span>
+                <span class="foot-spacer"></span>
+                <button type="button" id="cancel" class="subtle" title="翻訳を取り消します (Esc)" hidden>
+                  キャンセル
+                </button>
+                <button type="button" id="translate" class="accent">翻訳</button>
+              </div>
+            </section>
+
+            <section class="pane pane-output" aria-label="翻訳結果">
+              <textarea id="output" class="pane-text" placeholder="翻訳結果がここに表示されます" readonly></textarea>
+              <div class="pane-notes">
+                <span
+                  id="truncated"
+                  class="note warn"
+                  title="区切りの無い部分の訳が出力の上限 512 トークンに届きました。句点や読点で区切ると切れにくくなります"
+                ></span>
+              </div>
+              <div class="pane-foot">
+                <span id="output-count" class="char-count"></span>
+                <span class="foot-spacer"></span>
+                <button type="button" id="copy" title="翻訳結果をクリップボードへコピーします (Ctrl+Shift+C)">
+                  <span class="glyph" aria-hidden="true">&#xE8C8;</span><span id="copy-label">コピー</span>
+                </button>
+              </div>
+            </section>
+          </div>
+        </main>
+
+        <!-- ファイル -->
+        <main id="page-file" class="page file-page" aria-label="ファイル翻訳" hidden>
+          <div class="file-scroll">
+            <section id="drop-zone" class="drop-zone" aria-label="訳すファイル">
+              <div id="drop-empty" class="drop-empty">
+                <span class="drop-glyph glyph" aria-hidden="true">&#xE8B5;</span>
+                <p class="drop-title">ファイルをここにドロップ</p>
+                <p class="drop-note">PDF・テキスト・Markdown・字幕・HTML・Word (複数まとめて可)</p>
+                <div class="drop-actions">
+                  <button type="button" id="pick-empty" class="accent">ファイルを選択…</button>
+                  <button type="button" class="hyperlink format-details">対応形式と注意点</button>
+                </div>
+              </div>
+              <div id="file-list-block" hidden>
+                <ul id="file-list" class="file-list"></ul>
+                <p id="common-dir" class="file-dir"></p>
+                <div id="file-list-actions" class="file-list-actions">
+                  <button type="button" id="pick-more" class="subtle"></button>
+                  <button type="button" class="hyperlink format-details">対応形式と注意点</button>
+                </div>
+              </div>
+            </section>
+            <div id="format-details" class="flyout format-details-pop" role="tooltip" hidden></div>
+
+            <div id="file-options" class="card-group">
+              <label class="setting">
+                <span class="glyph setting-glyph" aria-hidden="true">&#xE8AB;</span>
+                <span class="setting-text"><span class="setting-title">翻訳方向</span></span>
+                <span class="select"><select id="file-direction"></select></span>
+              </label>
+              <label class="setting">
+                <span class="glyph setting-glyph" aria-hidden="true">&#xE8A9;</span>
+                <span class="setting-text"><span class="setting-title">出力形式</span></span>
+                <span class="select"><select id="file-layout"></select></span>
+              </label>
+              <label class="setting">
+                <span class="glyph setting-glyph" aria-hidden="true">&#xE74E;</span>
+                <span class="setting-text"><span class="setting-title">保存先</span></span>
+                <span class="select"><select id="file-output"></select></span>
+              </label>
+              <div id="output-dir-row" class="setting" hidden>
+                <span class="glyph setting-glyph" aria-hidden="true">&#xE838;</span>
+                <span class="setting-text">
+                  <span class="setting-title">フォルダ</span>
+                  <span id="output-dir" class="setting-desc output-dir"></span>
+                </span>
+                <button type="button" id="pick-output-dir" title="翻訳したファイルを保存するフォルダを選びます">
+                  選択…
+                </button>
+              </div>
+            </div>
+
+            <section id="plan" class="file-section" hidden>
+              <h2 id="plan-caption" class="section-caption"></h2>
+              <p id="plan-blocked" class="info-bar" data-tone="warn" hidden></p>
+              <div id="plan-table" class="plan-table" role="table" aria-label="保存されるファイル">
+                <div class="plan-row plan-head" role="row">
+                  <span role="columnheader">元のファイル</span>
+                  <span role="columnheader">保存するファイル</span>
+                  <span role="columnheader">保存先フォルダ</span>
+                </div>
+                <div id="plan-rows" class="plan-rows"></div>
+              </div>
+              <p id="plan-note" class="caption-text" hidden></p>
+            </section>
+
+            <section id="file-progress" class="file-section progress-card" hidden>
+              <div class="file-progress-head">
+                <span id="file-progress-label"></span>
+                <span id="file-progress-percent" class="file-percent"></span>
+              </div>
+              <div class="progress">
+                <div id="file-progress-bar" class="progress-bar"></div>
+              </div>
+              <p class="caption-text" title="ファイル翻訳中はテキストの翻訳を受け付けません">
+                ウィンドウを閉じても翻訳は続き、終わると通知します
+              </p>
+            </section>
+
+            <section id="file-results" class="file-section file-results" aria-label="結果" hidden></section>
+          </div>
+
+          <div class="action-bar">
+            <button
+              type="button"
+              id="cancel-files"
+              class="subtle"
+              title="ファイル翻訳を取り消します。複数なら残りも止めます (Esc)"
+              hidden
+            >
+              <span class="glyph" aria-hidden="true">&#xE711;</span>キャンセル
+            </button>
+            <span id="file-spinner" class="spinner" aria-hidden="true" hidden></span>
+            <span class="foot-spacer"></span>
+            <button type="button" id="clear-files" class="subtle" title="選んだファイルと結果を消します">クリア</button>
+            <button
+              type="button"
+              id="pick-files"
+              class="subtle"
+              title="翻訳する PDF・テキスト・Markdown・字幕・HTML・Word を選びます。複数選べ、ウィンドウへドロップしても選べます"
+            >
+              ファイルを選択…
+            </button>
+            <button type="button" id="translate-fresh" hidden></button>
+            <button type="button" id="translate-files" class="accent"></button>
+          </div>
+        </main>
+
+        <!-- 履歴 -->
+        <main id="page-history" class="page list-page" aria-label="履歴" hidden>
+          <header class="page-head">
+            <h1 class="page-title">履歴</h1>
+            <span id="history-count" class="count-badge"></span>
+            <span class="foot-spacer"></span>
+            <label class="search-box">
+              <span class="glyph" aria-hidden="true">&#xE721;</span>
+              <input
+                id="history-filter"
+                type="search"
+                placeholder="履歴を検索"
+                aria-label="履歴を検索"
+                spellcheck="false"
+              />
+            </label>
+            <button type="button" id="history-clear" class="subtle" title="保存した翻訳履歴を空にします">
+              <span class="glyph" aria-hidden="true">&#xE74D;</span>すべて消す
+            </button>
+          </header>
+          <p id="history-hint" class="page-desc"></p>
+          <p id="history-banner" class="info-bar" data-tone="error" hidden></p>
+          <p id="history-message" class="info-bar" data-tone="error" hidden></p>
+          <ul id="history-list" class="item-list" aria-label="翻訳履歴"></ul>
+          <div id="history-empty" class="empty-state" hidden>
+            <span class="glyph" aria-hidden="true">&#xE81C;</span>
+            <p id="history-empty-label"></p>
+          </div>
+        </main>
+
+        <!-- 用語集 -->
+        <main id="page-glossary" class="page list-page" aria-label="用語集" hidden>
+          <header class="page-head">
+            <h1 class="page-title">用語集</h1>
+            <span id="glossary-count" class="count-badge"></span>
+            <span class="foot-spacer"></span>
+            <label class="search-box">
+              <span class="glyph" aria-hidden="true">&#xE721;</span>
+              <input
+                id="glossary-filter"
+                type="search"
+                placeholder="用語を検索"
+                aria-label="用語を検索"
+                spellcheck="false"
+              />
+            </label>
+          </header>
+          <p class="page-desc">
+            固有名詞などを先に退避し、翻訳後に指定した訳へ戻します。選んだ言語の組で訳すときに使い、両方向は逆の組にも使います
+          </p>
+          <p id="glossary-banner" class="info-bar" data-tone="error" hidden></p>
+          <form id="glossary-editor" class="glossary-editor" autocomplete="off">
+            <span class="select"><select id="glossary-source-language" aria-label="元の語句の言語"></select></span>
+            <input
+              id="glossary-source"
+              class="text-box"
+              type="text"
+              placeholder="元の語句"
+              aria-label="元の語句"
+              spellcheck="false"
+            />
+            <span class="glyph glossary-arrow" aria-hidden="true">&#xE72A;</span>
+            <span class="select"><select id="glossary-target-language" aria-label="訳し先の言語"></select></span>
+            <input
+              id="glossary-target"
+              class="text-box"
+              type="text"
+              placeholder="訳し先"
+              aria-label="訳し先"
+              spellcheck="false"
+            />
+            <span class="select"><select id="glossary-way" aria-label="使う向き"></select></span>
+            <button
+              type="submit"
+              id="glossary-add"
+              class="accent"
+              title="用語集へ追加します。同じ語句なら訳を上書きします"
+            >
+              <span class="glyph" aria-hidden="true">&#xE710;</span>追加
+            </button>
+          </form>
+          <p id="glossary-message" class="caption-text" hidden></p>
+          <ul id="glossary-list" class="item-list glossary-list" aria-label="用語"></ul>
+          <div id="glossary-empty" class="empty-state" hidden>
+            <span class="glyph" aria-hidden="true">&#xE82D;</span>
+            <p id="glossary-empty-label"></p>
+          </div>
+        </main>
+
+        <!-- 設定 -->
+        <main id="page-settings" class="page settings-page" aria-label="設定" hidden>
+          <header class="page-head">
+            <h1 class="page-title">設定</h1>
+          </header>
+          <nav class="jump-bar" aria-label="設定の項目">
+            <button type="button" class="pill" data-jump="settings-general">一般</button>
+            <button type="button" class="pill" data-jump="settings-appearance">表示</button>
+            <button type="button" class="pill" data-jump="settings-models">モデル</button>
+            <button type="button" class="pill" data-jump="settings-resume">途中経過</button>
+            <button type="button" class="pill" data-jump="settings-hotkeys">ホットキー</button>
+            <button type="button" class="pill" data-jump="settings-updates">更新</button>
+            <button type="button" class="pill" data-jump="settings-about">情報</button>
+          </nav>
+          <p id="settings-footer" class="info-bar"></p>
+
+          <div id="settings-scroll" class="settings-scroll">
+            <section id="settings-general" class="settings-section" aria-label="一般">
+              <h2 class="section-caption">一般</h2>
+              <div class="card-group">
+                <label class="setting">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE7E8;</span>
+                  <span class="setting-text">
+                    <span class="setting-title">ログイン時に起動する</span>
+                    <span class="setting-desc"
+                      >Windows にログインしたときトレイへ常駐します。ポータブル版を USB
+                      から使うとそのパスが残ります</span
+                    >
+                  </span>
+                  <input type="checkbox" class="toggle" data-toggle="startOnLogin" />
+                </label>
+                <label class="setting">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE8A7;</span>
+                  <span class="setting-text">
+                    <span class="setting-title">起動時はトレイに格納する</span>
+                    <span class="setting-desc"
+                      >オフにすると起動時に翻訳ウィンドウを開きます。初回のモデル取得中は常に開きます</span
+                    >
+                  </span>
+                  <input type="checkbox" class="toggle" data-toggle="startHidden" />
+                </label>
+              </div>
+              <div class="card-group">
+                <label class="setting">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xEA8F;</span>
+                  <span class="setting-text">
+                    <span class="setting-title">ウィンドウを閉じているときも通知する</span>
+                    <span class="setting-desc">クリップボード翻訳の結果やエラーをトーストで知らせます</span>
+                  </span>
+                  <input type="checkbox" class="toggle" data-toggle="notifyHidden" />
+                </label>
+                <label class="setting sub">
+                  <span class="setting-text">
+                    <span class="setting-title">通知に翻訳文を含める</span>
+                    <span class="setting-desc">オフにすると方向と文字数だけを出します</span>
+                  </span>
+                  <input type="checkbox" class="toggle" data-toggle="notifyTranslationText" />
+                </label>
+              </div>
+              <div class="card-group">
+                <label class="setting">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE81C;</span>
+                  <span class="setting-text">
+                    <span class="setting-title">翻訳履歴を残す</span>
+                    <span class="setting-desc"
+                      >成功した翻訳を暗号化して残します。オフにすると新しい翻訳は残さず、既存の履歴は履歴の画面から消せます</span
+                    >
+                  </span>
+                  <input type="checkbox" class="toggle" data-toggle="recordHistory" />
+                </label>
+                <label class="setting">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE8C1;</span>
+                  <span class="setting-text">
+                    <span class="setting-title">翻訳方向</span>
+                    <span id="direction-description" class="setting-desc"></span>
+                  </span>
+                  <span class="select"><select id="direction"></select></span>
+                </label>
+              </div>
+            </section>
+
+            <section id="settings-appearance" class="settings-section" aria-label="表示">
+              <h2 class="section-caption">表示</h2>
+              <div class="card-group">
+                <label class="setting">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE790;</span>
+                  <span class="setting-text"><span class="setting-title">配色</span></span>
+                  <span class="select"><select id="color-scheme"></select></span>
+                </label>
+                <label class="setting">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE8D2;</span>
+                  <span class="setting-text"><span class="setting-title">文字サイズ</span></span>
+                  <span class="select"><select id="font-size"></select></span>
+                </label>
+              </div>
+            </section>
+
+            <section id="settings-models" class="settings-section" aria-label="モデル">
+              <h2 class="section-caption">モデル</h2>
+              <div class="card-group">
+                <label class="setting">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE8F1;</span>
+                  <span class="setting-text">
+                    <span class="setting-title">翻訳モデル</span>
+                    <span id="model-description" class="setting-desc"></span>
+                  </span>
+                  <span class="select"><select id="settings-model"></select></span>
+                </label>
+                <label class="setting">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE9D9;</span>
+                  <span class="setting-text">
+                    <span class="setting-title">beam 幅</span>
+                    <span id="beam-description" class="setting-desc"></span>
+                  </span>
+                  <span class="select"><select id="beam"></select></span>
+                </label>
+                <label class="setting">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE7F4;</span>
+                  <span class="setting-text">
+                    <span class="setting-title">モデルをメモリに置く</span>
+                    <span class="setting-desc">読み込んだ方向をメモリに残し、方向を往復しても読み込み直しません</span>
+                  </span>
+                  <input type="checkbox" class="toggle" data-toggle="resident" />
+                </label>
+                <div class="setting">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE896;</span>
+                  <span class="setting-text">
+                    <span class="setting-title">固定版のモデル</span>
+                    <span class="setting-desc">各方向のモデルは、初めて訳すときに取得します</span>
+                  </span>
+                  <button
+                    type="button"
+                    id="refresh-models"
+                    title="選んでいるモデルの固定版を Hugging Face から取り直します。手元で変換したモデルは上書きされます"
+                  >
+                    モデルを再取得
+                  </button>
+                  <button
+                    type="button"
+                    id="cancel-fetch"
+                    title="モデル取得を中断します。部分ファイルは残り、再取得で続きからです"
+                    hidden
+                  >
+                    取得を中止
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <section id="settings-resume" class="settings-section" aria-label="途中経過">
+              <div class="section-head">
+                <h2 class="section-caption">途中経過</h2>
+                <span class="foot-spacer"></span>
+                <button
+                  type="button"
+                  id="refresh-checkpoints"
+                  class="subtle small"
+                  title="残っている途中経過を読み直します"
+                >
+                  <span class="glyph" aria-hidden="true">&#xE72C;</span>読み直す
+                </button>
+                <button
+                  type="button"
+                  id="remove-all-checkpoints"
+                  class="subtle small"
+                  title="残っている途中経過をすべて消します"
+                >
+                  <span class="glyph" aria-hidden="true">&#xE74D;</span>すべて消す
+                </button>
+              </div>
+              <p class="caption-text">
+                ファイル翻訳を取り消し・失敗・終了したときに残した、訳し終えた文です。同じファイルを選んで「続きから再開」を押すと使います。暗号化して保存し、30
+                日以上使わなかったものは起動時に消します
+              </p>
+              <div id="checkpoints" class="card-group" aria-label="途中経過"></div>
+              <p id="checkpoints-empty" class="caption-text muted-center" hidden>残っている途中経過はありません</p>
+            </section>
+
+            <section id="settings-hotkeys" class="settings-section" aria-label="ホットキー">
+              <div class="section-head">
+                <h2 class="section-caption">ホットキー</h2>
+                <span class="foot-spacer"></span>
+                <button type="button" id="reset-hotkeys" class="subtle small">既定に戻す</button>
+              </div>
+              <p class="caption-text">Ctrl か Alt を含む組み合わせ、または F1〜F12 を割り当てられます</p>
+              <div id="hotkeys" class="card-group"></div>
+            </section>
+
+            <section id="settings-updates" class="settings-section" aria-label="更新">
+              <h2 class="section-caption">更新</h2>
+              <div class="card-group">
+                <div class="setting">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE895;</span>
+                  <span class="setting-text">
+                    <span id="update-status" class="setting-title update-status"></span>
+                    <span id="update-detail" class="setting-desc" hidden></span>
+                  </span>
+                  <button type="button" id="apply-update" class="accent" hidden>適用</button>
+                  <button type="button" id="check-update" title="新しい版があるか確認します">更新を確認</button>
+                </div>
+                <label class="setting">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE823;</span>
+                  <span class="setting-text">
+                    <span class="setting-title">起動時に更新を確認する</span>
+                    <span class="setting-desc">新しい版があるときだけ通知します</span>
+                  </span>
+                  <input type="checkbox" class="toggle" data-toggle="checkUpdatesOnStart" />
+                </label>
+              </div>
+            </section>
+
+            <section id="settings-about" class="settings-section" aria-label="情報">
+              <h2 class="section-caption">情報</h2>
+              <div class="card-group">
+                <div class="setting">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE946;</span>
+                  <span class="setting-text">
+                    <span id="app-name" class="setting-title app-name"></span>
+                    <span id="about-version" class="setting-desc"></span>
+                  </span>
+                  <button
+                    type="button"
+                    data-document="user-docs"
+                    title="使い方・データの場所・モデルなどの説明を開きます"
+                  >
+                    ドキュメントを開く
+                  </button>
+                </div>
+                <div class="setting stacked">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE8A5;</span>
+                  <span class="setting-text">
+                    <span class="setting-title">ライセンス</span>
+                    <span class="setting-desc">アプリ本体は MIT License で提供しています</span>
+                    <span class="link-line">
+                      <button
+                        type="button"
+                        class="hyperlink"
+                        data-document="license"
+                        title="アプリ本体のライセンスを開きます"
+                      >
+                        LICENSE
+                      </button>
+                      <button
+                        type="button"
+                        class="hyperlink"
+                        data-document="third-party-notices"
+                        title="アプリが使う第三者のソフトウェアのライセンスと著作権表示 (THIRD_PARTY_NOTICES) を開きます"
+                      >
+                        第三者のライセンス
+                      </button>
+                    </span>
+                  </span>
+                </div>
+                <div class="setting stacked">
+                  <span class="glyph setting-glyph" aria-hidden="true">&#xE8F1;</span>
+                  <span class="setting-text">
+                    <span class="setting-title">翻訳モデル</span>
+                    <span class="setting-desc"
+                      >FuguMT は CC BY-SA 4.0、quickmt は CC BY 4.0、Hy-MT3 は Apache-2.0
+                      です。アプリには同梱せず、選んだモデルを初回に Hugging Face から取得します</span
+                    >
+                    <span id="model-licenses" class="model-licenses"></span>
+                  </span>
+                </div>
+              </div>
+            </section>
+          </div>
+        </main>
+
+        <footer class="status-bar">
+          <span id="hint" class="hint"></span>
+          <span id="status" class="status" data-tone="neutral">
+            <span class="status-mark" aria-hidden="true"></span>
+            <span id="status-text" class="status-text"></span>
+          </span>
+        </footer>
+      </div>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

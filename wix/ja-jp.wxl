@@ -1,0 +1,9 @@
+<?xml version='1.0' encoding='utf-8'?>
+<WixLocalization Culture='ja-jp' Codepage='932' xmlns='http://schemas.microsoft.com/wix/2006/localization'>
+    <String Id='WelcomeDlgTitle'>{\WixUI_Font_Bigger}[ProductName] へようこそ</String>
+    <String Id='WelcomeDlgDescription'>{\WixUI_Font_Normal}完全ローカルの日英・英日翻訳アプリをインストールします。続行するには「次へ」をクリックしてください。</String>
+    <String Id='CustomizeDlgTitle'>{\WixUI_Font_Title}インストールの設定</String>
+    <String Id='CustomizeDlgDescription'>{\WixUI_Font_Normal}インストールする機能と配置先フォルダーを選んでください。</String>
+    <String Id='ExitDialogTitle'>{\WixUI_Font_Bigger}[ProductName] のインストールが完了しました</String>
+    <String Id='ExitDialogDescription'>{\WixUI_Font_Normal}スタートメニューから起動できます。アプリはタスクトレイに常駐します。</String>
+</WixLocalization>
