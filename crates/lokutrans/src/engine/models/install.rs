@@ -1,0 +1,228 @@
+//! モデルの配置と取得の実処理
+//!
+//! インストール済みの配置の取り込み・Hugging Face からの取得・検証後の差し替え・中断した差し替えの復旧を行う
+
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicBool;
+
+use super::disk::{ensure_space, fetch_space_needed};
+use super::hub::{HubFileProgress, download_snapshot, remaining_download_bytes};
+use super::manifest::write_manifest;
+use super::spec::verify_pinned_files;
+use super::{
+    LocalModelStatus, ModelFamily, ModelSpec, evaluate_local, has_required_files, model_dir_name,
+    model_spec, models_root,
+};
+use crate::detect::TranslationDirection;
+use crate::error::{Error, ModelError};
+use crate::paths;
+
+pub(super) fn adopt_installed_model_if_needed(
+    family: ModelFamily,
+    direction: TranslationDirection,
+    dest: &Path,
+) {
+    if !paths::is_portable_mode() {
+        return;
+    }
+    let src = paths::installed_models_root().join(model_dir_name(family, direction));
+    match copy_model_dir_if_needed(&src, dest, &model_spec(family, direction)) {
+        Ok(true) => {
+            log::info!(
+                "モデルをポータブルの data へコピーしました: {} -> {}",
+                src.display(),
+                dest.display()
+            );
+        }
+        Ok(false) => {}
+        Err(error) => {
+            log::warn!("モデルのポータブル移行に失敗しました: {error}");
+        }
+    }
+}
+
+/// 宛先に使えるモデルが無く、元が使えるならディレクトリをコピーする
+///
+/// 一時ディレクトリへコピーして検証してから差し替える
+/// コピー中に落ちても半端な `model.bin` が宛先に残らず、手元配置と誤判定されない
+///
+/// # Arguments
+/// * `src` - コピー元のモデルディレクトリ
+/// * `dest` - コピー先
+/// * `spec` - 宛先が固定版かどうかを見るためのピン
+///
+/// # Returns
+/// * `io::Result<bool>` - コピーしたら `true`
+///
+/// # Errors
+/// ディレクトリコピーまたは差し替えに失敗した場合
+pub(super) fn copy_model_dir_if_needed(
+    src: &Path,
+    dest: &Path,
+    spec: &ModelSpec,
+) -> io::Result<bool> {
+    let dest_needs_fetch = evaluate_local(dest, spec) == LocalModelStatus::NeedsFetch;
+    if !dest_needs_fetch {
+        return Ok(false);
+    }
+    let src_usable = evaluate_local(src, spec) != LocalModelStatus::NeedsFetch;
+    if !src_usable || src == dest {
+        return Ok(false);
+    }
+
+    let tmp = staging_dir(dest);
+    if tmp.exists() {
+        fs::remove_dir_all(&tmp)?;
+    }
+    if let Err(error) = copy_dir(src, &tmp) {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(error);
+    }
+    if evaluate_local(&tmp, spec) == LocalModelStatus::NeedsFetch {
+        let _ = fs::remove_dir_all(&tmp);
+        return Ok(false);
+    }
+
+    if let Err(error) = swap_into_place(&tmp, dest) {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(error);
+    }
+    Ok(true)
+}
+
+/// 配置先と同じ親ディレクトリに置く一時ディレクトリのパスを返す
+pub(super) fn staging_dir(dest: &Path) -> PathBuf {
+    let tmp_name = dest
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map_or_else(|| ".model-tmp".to_owned(), |name| format!(".{name}-tmp"));
+    dest.with_file_name(tmp_name)
+}
+
+pub(super) fn download_into(
+    spec: &ModelSpec,
+    dest: &Path,
+    on_progress: &mut dyn FnMut(HubFileProgress),
+    cancel: &AtomicBool,
+) -> Result<(), Error> {
+    let staging = models_root()
+        .join(".hf-cache")
+        .join(spec.repo.replace('/', "--"));
+    let snapshot = staging.join("snapshot");
+    fs::create_dir_all(&snapshot)?;
+
+    let remaining = remaining_download_bytes(spec, &snapshot);
+    let needed = fetch_space_needed(remaining, spec);
+    ensure_space(&models_root(), needed)?;
+
+    let result = download_snapshot(spec, &snapshot, on_progress, cancel)
+        .and_then(|()| install_snapshot(&snapshot, dest, spec));
+    if result.is_ok() {
+        let _ = fs::remove_dir_all(&staging);
+    }
+    result
+}
+
+pub(super) fn install_snapshot(src: &Path, dest: &Path, spec: &ModelSpec) -> Result<(), Error> {
+    let tmp = staging_dir(dest);
+    if tmp.exists() {
+        fs::remove_dir_all(&tmp)?;
+    }
+
+    copy_dir(src, &tmp)?;
+    if !has_required_files(&tmp, spec) {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(ModelError::MissingInferenceFiles {
+            path: src.to_path_buf(),
+        }
+        .into());
+    }
+    if let Err(error) = verify_pinned_files(&tmp, spec) {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(error);
+    }
+    write_manifest(&tmp, spec)?;
+
+    if let Err(error) = swap_into_place(&tmp, dest) {
+        let _ = fs::remove_dir_all(&tmp);
+        return Err(error.into());
+    }
+    Ok(())
+}
+
+pub(super) fn copy_dir(src: &Path, dest: &Path) -> io::Result<()> {
+    fs::create_dir_all(dest)?;
+    for entry in fs::read_dir(src)? {
+        let entry = entry?;
+        let from = entry.path();
+        let to = dest.join(entry.file_name());
+        // `Path::is_dir` はリンクをたどるため `DirEntry::file_type` で判定し、リンクは拒否する
+        let file_type = entry.file_type()?;
+        if file_type.is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("シンボリックリンクはコピーできません: {}", from.display()),
+            ));
+        }
+        if file_type.is_dir() {
+            copy_dir(&from, &to)?;
+        } else {
+            // `fs::copy` は読み取り専用属性も写し、直後の書き込みオープンが失敗するため自前でコピーする
+            let mut reader = fs::File::open(&from)?;
+            let mut writer = fs::File::create(&to)?;
+            io::copy(&mut reader, &mut writer)?;
+            // 電源断の後に中身が欠けたまま、後で書くマニフェストだけが残らないよう永続化する
+            writer.sync_all()?;
+        }
+    }
+    Ok(())
+}
+
+/// 差し替え中に退避する旧版ディレクトリのパスを返す
+pub(super) fn backup_dir(dest: &Path) -> PathBuf {
+    let name = dest
+        .file_name()
+        .and_then(|name| name.to_str())
+        .map_or_else(|| ".model-old".to_owned(), |name| format!(".{name}-old"));
+    dest.with_file_name(name)
+}
+
+/// 差し替えの途中で落ちた配置を戻す
+///
+/// 宛先が無く旧版の退避だけが残っていれば元へ戻し、宛先があれば退避を消す
+pub(super) fn recover_interrupted_swap(dest: &Path) {
+    let old = backup_dir(dest);
+    if !old.exists() {
+        return;
+    }
+    if dest.exists() {
+        let _ = fs::remove_dir_all(&old);
+    } else if let Err(error) = fs::rename(&old, dest) {
+        log::warn!("モデルの退避を戻せません: {}: {error}", old.display());
+    }
+}
+
+/// 検証済みの `tmp` を `dest` へ差し替える
+///
+/// 旧版は削除せず先に退避してから `tmp` を移し、成功後に退避を消す
+/// 途中で失敗しても旧版へ戻すので、モデルの無い時間が生じない
+pub(super) fn swap_into_place(tmp: &Path, dest: &Path) -> io::Result<()> {
+    recover_interrupted_swap(dest);
+    let old = backup_dir(dest);
+    let had_dest = dest.exists();
+    if had_dest {
+        fs::rename(dest, &old)?;
+    }
+    if let Err(error) = fs::rename(tmp, dest) {
+        if had_dest {
+            let _ = fs::rename(&old, dest);
+        }
+        return Err(error);
+    }
+    if had_dest {
+        let _ = fs::remove_dir_all(&old);
+    }
+    Ok(())
+}

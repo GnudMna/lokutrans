@@ -14,7 +14,11 @@ crates/
                        更新は `crates/lokutrans-updater` を `update` として再公開する
       config.rs        config.toml (表示・起動・通知・beam 幅 (1〜8。読み込み時に範囲へ収める) / 履歴のプライバシー・ホットキー・ファイル翻訳の出力形式と保存先・ウィンドウ位置。TOML として壊れ時は .bak、不正な項目だけなら該当項目のみ既定へ戻す)
       glossary.rs      用語集の読み書きと翻訳前後の退避 / 戻し (最大 200 件)
-      history.rs       翻訳履歴の読み書き (最大 80 件。記録ごとに DPAPI で暗号化した追記形式で保存)
+      history.rs       翻訳履歴 (最大 80 件。記録ごとに DPAPI で暗号化した追記形式で保存)
+      history/
+        entry.rs       履歴 1 件の画面向けの表示 (照合キー・経過表示・プレビュー)
+        log.rs         書き込みスレッドへ渡す変更 (`HistoryChange`) と、追記・書き直しを使い分ける書き込み先 (`HistoryLog`)
+        storage.rs     履歴ファイルの読み込み (記録の復号と再生、追記できるかの判定)
       persist/         原子的差し替え・壊れた TOML の退避・記録ごとに暗号化する追記形式 (`sealed_log`。履歴と途中経過が使う) (クレート非公開)
         mod.rs         一時ファイル + `fs::rename` による原子的差し替え
         dpapi.rs       DPAPI による暗号化・復号
@@ -54,6 +58,10 @@ crates/
         controller.rs  状態と操作 (ウィンドウの開閉、画面からの操作、クリップボード往復、トレイ・ホットキー)
           translate.rs  テキスト翻訳の依頼・取り消し・差し替えとクリップボード翻訳の書き戻し、モデルの再取得、翻訳スレッドの通知
           page.rs      翻訳ウィンドウの中の画面 (テキスト・ファイル・履歴・用語集・設定) の切り替えと経過時間の数え直し
+          input.rs     入力欄・方向・ビーム幅・モデルの変更、コピー・貼り付け・入れ替え、翻訳の取り消し
+          hints.rs     入力欄から決まる案内 (自動判定・長い文の注意) の作り直し
+          state.rs     画面とトレイメニューへ送る状態の組み立て
+          window.rs    翻訳ウィンドウの表示・非表示・終了
           history.rs   履歴の画面 (戻す・消す)
           glossary.rs  用語集の画面 (追加・削除・保存)
           file.rs      ファイル翻訳の画面 (ドロップ・ダイアログ・ジョブの開始と取り消し・保存したファイルを開く)
@@ -70,6 +78,8 @@ crates/
       engine/          言語判定・文分割・取得 / 推論スレッド・PDF・テキスト・HTML・Word ファイルの翻訳
         detect.rs      日英の自動判定と翻訳方向 (`TranslationDirection` / `DirectionMode`) の解決
         detect/
+          direction.rs   翻訳方向の型 (`TranslationDirection` / `DirectionMode`) の表示名・コード・変換
+          script.rs      文字種 (仮名・漢字・ハングル) による日英の判定と自信
           languages.rs   訳せる 30 言語 (`Language`) と言語の組。保存と画面には言語コードを使う
           multilingual.rs  Hy-MT3 向けの多言語の原文推定 (whatlang と仮名・ハングル・簡体字と繁体字の字)
         hyphen.rs      行末ハイフンが単語の分割か複合語かの判定 (PDF 抽出と折り返し結合で共用)
@@ -122,9 +132,12 @@ crates/
           token.rs     トークン見積もり (読み込み前の長文注意)
         models/
           spec.rs      モデルの系統 (`ModelFamily`) と方向ごとの Hugging Face 固定 revision・ピンしたファイル・トークナイザの読み込み方
+            pins.rs    固定 revision・SHA-256・サイズ・ファイル名の定数と、`model.bin` 以外に取得するファイルの一覧
+            verify.rs  配置したファイルの有無と、ピンしたサイズ・SHA-256 との照合
           hub/         Hugging Face からの取得 (ピンしたサイズ・SHA-256 との照合)
             local.rs   ローカルにある取得途中のファイルの判定 (完了 / 途中 / 使えない) と続きからの再開
             transfer.rs  取り消しと再試行待ち。コピー本体は `lokutrans_updater::digest` に委ねる
+          install.rs   配置の取り込み・取得・検証後の差し替え・中断した差し替えの復旧
           disk.rs      配置先の空き容量確認
           manifest.rs  `lokutrans-manifest.toml`
     tests/             公開 API の結合テスト
