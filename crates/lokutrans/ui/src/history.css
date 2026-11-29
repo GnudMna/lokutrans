@@ -1,0 +1,73 @@
+/* 履歴の画面 */
+
+.history-item {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  background: var(--card);
+  border: 1px solid var(--stroke-card);
+  border-radius: var(--radius-card);
+  background-clip: padding-box;
+}
+
+.history-item:hover {
+  background: var(--card-hover);
+}
+
+.history-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 4px;
+  padding: 10px 14px;
+  border: none;
+  background: transparent;
+  text-align: left;
+  white-space: normal;
+}
+
+.history-body:hover:not(:disabled),
+.history-body:active:not(:disabled) {
+  background: transparent;
+  border: none;
+  color: var(--text);
+}
+
+.history-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.history-input,
+.history-output {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-reading);
+}
+
+.history-input {
+  color: var(--text-secondary);
+  font-size: var(--font-caption);
+}
+
+/* 操作はポインタを重ねたときかフォーカスしたときだけ見せる */
+.item-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 8px;
+  opacity: 0;
+  transition: opacity 120ms var(--ease);
+}
+
+.history-item:hover .item-actions,
+.history-item:focus-within .item-actions,
+.glossary-item:hover .icon-button,
+.glossary-item:focus-within .icon-button {
+  opacity: 1;
+}

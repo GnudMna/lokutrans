@@ -1,0 +1,20 @@
+#!/bin/sh
+# Lokutrans pre-push: check.ps1 (fmt / 画面 / clippy / ライセンス / deny / test / doc)
+# push するコミットではなく作業ツリーの内容を検査する
+
+if [ "$LOKUTRANS_SKIP_HOOK" = "1" ]; then
+    exit 0
+fi
+
+root="$(git rev-parse --show-toplevel)" || exit 1
+
+# 呼び出すスクリプトは #requires -Version 7.0 のため、Windows PowerShell 5.1 へはフォールバックしない
+if ! command -v pwsh >/dev/null 2>&1; then
+    echo "pre-push: pwsh (PowerShell 7 以上) が見つかりません。インストールしてください" >&2
+    exit 1
+fi
+
+echo "push 前の品質チェックを実行します (省略する場合は git push --no-verify)"
+echo
+
+exec pwsh -NoProfile -ExecutionPolicy Bypass -File "$root/scripts/windows/check.ps1"

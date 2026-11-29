@@ -1,0 +1,139 @@
+/* 設定画面 */
+
+.settings-page {
+  gap: 10px;
+  padding: 18px 0 0;
+}
+
+.settings-page > .page-head,
+.settings-page > .jump-bar,
+.settings-page > .info-bar {
+  margin: 0 20px;
+}
+
+.jump-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+button.pill {
+  min-height: 28px;
+  padding: 2px 12px;
+  border-radius: 14px;
+  font-size: var(--font-caption);
+}
+
+.settings-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  padding: 8px 20px 24px;
+  scroll-padding-top: 8px;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.settings-section > .card-group + .card-group {
+  margin-top: 4px;
+}
+
+.section-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.muted-center {
+  padding: 12px 0;
+  text-align: center;
+}
+
+#settings-footer[data-tone="error"] {
+  background: var(--err-bg);
+  color: var(--err);
+}
+
+.app-name {
+  font-weight: 600;
+}
+
+.link-line,
+.model-licenses {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  margin-top: 4px;
+}
+
+.model-licenses {
+  flex-direction: column;
+}
+
+/* ---------------------------------------------------------------------
+   ホットキー
+   --------------------------------------------------------------------- */
+
+.key-caps {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--font-caption);
+}
+
+.key-caps.waiting {
+  color: var(--accent-text);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.key-cap {
+  min-width: 28px;
+  padding: 3px 8px;
+  border: 1px solid var(--stroke-control);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-control);
+  background: var(--control);
+  font-family: var(--font-ui);
+  font-size: var(--font-caption);
+  text-align: center;
+}
+
+/* ---------------------------------------------------------------------
+   更新
+   --------------------------------------------------------------------- */
+
+.update-status[data-tone="note"] {
+  color: var(--text);
+}
+
+.update-status[data-tone="busy"] {
+  color: var(--accent-text);
+}
+
+.update-status[data-tone="busy"]::before {
+  content: "";
+  display: inline-block;
+  width: 10px;
+  height: 10px;
+  margin-right: 8px;
+  border: 2px solid currentcolor;
+  border-right-color: transparent;
+  border-radius: 50%;
+  vertical-align: -1px;
+  animation: spin 800ms linear infinite;
+}
+
+.update-status[data-tone="ok"] {
+  color: var(--ok);
+}
+
+.update-status[data-tone="error"] {
+  color: var(--err);
+}

@@ -1,0 +1,750 @@
+//! 改行・段落・箇条書きを保つための入力の行構成
+//!
+//! 入力を行ごとに分け、行頭の字下げと箇条書き記号を残して本文だけを文に分割する
+//! 訳文は同じ行構成へ戻すので、空行や行頭記号が翻訳で失われない
+
+use crate::detect::TranslationDirection;
+use crate::engine::hyphen;
+use crate::sentence::{is_closer, is_digit, is_ender, join_directed_translations, split_sentences};
+
+// ======================================================================
+// 定数
+// ======================================================================
+
+/// 直後の空白が無くても箇条書きとみなす記号
+const BULLETS: [char; 15] = [
+    '・', '•', '◦', '‣', '●', '○', '■', '□', '◆', '◇', '▪', '▫', '►', '▶', '※',
+];
+/// 直後に空白があるときだけ行頭記号とみなす記号 (Markdown の箇条書き・見出し・引用)
+const SPACED_MARKERS: [char; 5] = ['-', '*', '+', '#', '>'];
+/// 番号のあとに続く区切り (ピリオドは `3.14` のような小数と区別する)
+const NUMBER_DELIMITERS: [char; 4] = ['.', ')', '．', '）'];
+/// 行末がこれなら次の行へ文が続いているとみなす
+const CONTINUATION_ENDERS: [char; 3] = ['、', ',', '，'];
+/// 箇条書きの直後に置くタスクの印 (GitHub 形式の `[ ]` `[x]`)
+const TASK_MARKERS: [&str; 3] = ["[ ]", "[x]", "[X]"];
+/// 番号として認める最大桁数
+const MAX_NUMBER_DIGITS: usize = 3;
+/// 行末にあれば単語が次の行へ続くとみなすハイフン (ソフトハイフンを含む)
+const LINE_END_HYPHENS: [char; 3] = ['-', '\u{2010}', '\u{ad}'];
+/// 折り返し幅とみなす行幅の下限 (半角を 1 とした桁数)
+///
+/// 見出しのような短い行が並ぶだけの入力を、折り返しとして結合しない
+const MIN_WRAP_WIDTH: usize = 40;
+/// 同じ段落で最も長い行に対し、折り返しで満ちた行とみなす幅の割合 (%)
+const FULL_LINE_PERCENT: usize = 80;
+
+// ======================================================================
+// 型
+// ======================================================================
+
+/// 入力全体の行構成
+///
+/// 訳す文を順に持ち、訳文を同じ行構成へ戻す
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TextLayout {
+    /// 論理行 (折り返しで続く行は 1 行にまとめる)
+    lines: Vec<LayoutLine>,
+    /// 出力で使う改行 (入力に `\r\n` があれば `\r\n`)
+    newline: &'static str,
+}
+
+/// 1 論理行
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct LayoutLine {
+    /// 訳さずに残す行頭 (字下げと行頭記号)。訳す文が無い行は行全体
+    prefix: String,
+    /// 訳す文。空行や記号だけの行は空
+    sentences: Vec<String>,
+}
+
+// ======================================================================
+// パブリック関数
+// ======================================================================
+
+impl TextLayout {
+    /// 入力を行構成に分解する
+    ///
+    /// 先頭と末尾の空行は落とし、途中の空行はそのまま残す
+    /// 文が行をまたいで折り返されているときは 1 行にまとめる
+    /// 折り返しとみなすのは次のいずれか
+    /// * 行末が読点・カンマ
+    /// * 文末記号で終わらない行に、英小文字始まりの行が続く
+    /// * 文末記号で終わらず、段落の最長行に近い幅まで満ちた行に次の行が続く (PDF のコピーなど)
+    ///
+    /// 行末の単語区切りのハイフン (`trans-` / `lation`) は取り除いてつなぐ
+    ///
+    /// # Arguments
+    /// * `text` - 翻訳する入力
+    ///
+    /// # Returns
+    /// * `TextLayout` - 行構成
+    #[must_use]
+    pub fn parse(text: &str) -> Self {
+        Self::parse_inner(text, true)
+    }
+
+    /// 入力を行構成に分解し、論理行の本文を文に分けずに 1 つの単位として持つ
+    ///
+    /// 行・空行・行頭記号・折り返しの扱いは `parse` と同じ。文脈ごと訳せる LLM (Hy-MT3) 向け
+    ///
+    /// # Arguments
+    /// * `text` - 翻訳する入力
+    ///
+    /// # Returns
+    /// * `TextLayout` - 行構成。各行の訳す単位は 1 つ
+    #[must_use]
+    pub fn parse_lines(text: &str) -> Self {
+        Self::parse_inner(text, false)
+    }
+
+    /// 行構成に分解する。`split` が `true` なら論理行の本文を文に分ける
+    fn parse_inner(text: &str, split: bool) -> Self {
+        let newline = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        let raw: Vec<&str> = text
+            .split('\n')
+            .map(|line| line.strip_suffix('\r').unwrap_or(line).trim_end())
+            .collect();
+        let first = raw.iter().position(|line| !line.is_empty());
+        let last = raw.iter().rposition(|line| !line.is_empty());
+        let (Some(first), Some(last)) = (first, last) else {
+            return Self {
+                lines: Vec::new(),
+                newline,
+            };
+        };
+
+        let block_widths = block_max_widths(&raw);
+        let mut lines = Vec::new();
+        let mut index = first;
+        while index <= last {
+            let (prefix, mut content) = split_prefix(raw[index]);
+            let mut last_physical = index;
+            index += 1;
+            if has_translatable_text(&content) {
+                while index <= last
+                    && continues_on_next_line(
+                        &content,
+                        raw[index],
+                        line_fill(raw[last_physical], block_widths[last_physical]),
+                    )
+                {
+                    append_wrapped(&mut content, raw[index].trim_start());
+                    last_physical = index;
+                    index += 1;
+                }
+                let sentences = if split {
+                    split_sentences(&content)
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect()
+                } else {
+                    vec![content]
+                };
+                lines.push(LayoutLine {
+                    prefix: prefix.to_owned(),
+                    sentences,
+                });
+            } else {
+                // 空行や `---` のような記号だけの行は訳さずに残す
+                lines.push(LayoutLine {
+                    prefix: format!("{prefix}{content}"),
+                    sentences: Vec::new(),
+                });
+            }
+        }
+        Self { lines, newline }
+    }
+
+    /// 訳す文を出現順に返す
+    ///
+    /// # Arguments
+    /// * `self` - 行構成
+    ///
+    /// # Returns
+    /// * `Vec<&str>` - 全行の文 (訳す文が無ければ空)
+    #[must_use]
+    pub fn sentences(&self) -> Vec<&str> {
+        self.lines
+            .iter()
+            .flat_map(|line| line.sentences.iter().map(String::as_str))
+            .collect()
+    }
+
+    /// 文ごとの訳を行構成へ戻して 1 つの文字列にする
+    ///
+    /// 同じ行の文は方向に応じた区切りでつなぎ、行頭の字下げと記号はそのまま残す
+    /// `parts` が文より少ないときは足りない文を空として扱う
+    ///
+    /// # Arguments
+    /// * `self` - 行構成
+    /// * `direction` - 翻訳方向
+    /// * `parts` - `sentences` と同じ順の訳
+    ///
+    /// # Returns
+    /// * `String` - 改行を保った訳文
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn render(&self, direction: TranslationDirection, parts: &[String]) -> String {
+        self.render_directed(&vec![direction; parts.len()], parts)
+    }
+
+    /// 文ごとに方向が違う訳を行構成へ戻して 1 つの文字列にする
+    ///
+    /// 同じ行の文は前後の方向に応じた区切りでつなぐ。そのほかは `render` と同じ
+    ///
+    /// # Arguments
+    /// * `self` - 行構成
+    /// * `directions` - `sentences` と同じ順の翻訳方向
+    /// * `parts` - `sentences` と同じ順の訳
+    ///
+    /// # Returns
+    /// * `String` - 改行を保った訳文
+    #[must_use]
+    pub fn render_directed(&self, directions: &[TranslationDirection], parts: &[String]) -> String {
+        let mut remaining = parts;
+        let mut remaining_directions = directions;
+        let rendered: Vec<String> = self
+            .lines
+            .iter()
+            .map(|line| {
+                let take = line.sentences.len().min(remaining.len());
+                let (mine, rest) = remaining.split_at(take);
+                remaining = rest;
+                let take_directions = take.min(remaining_directions.len());
+                let (mine_directions, rest_directions) =
+                    remaining_directions.split_at(take_directions);
+                remaining_directions = rest_directions;
+                if line.sentences.is_empty() {
+                    line.prefix.clone()
+                } else {
+                    format!(
+                        "{}{}",
+                        line.prefix,
+                        join_directed_translations(mine_directions, mine)
+                    )
+                }
+            })
+            .collect();
+        rendered.join(self.newline)
+    }
+}
+
+// ======================================================================
+// プライベート関数
+// ======================================================================
+
+/// 行を、訳さない行頭 (字下げと行頭記号) と本文に分ける
+///
+/// # Arguments
+/// * `line` - 末尾の空白を落とした 1 行
+///
+/// # Returns
+/// * `(&str, String)` - 行頭と本文
+fn split_prefix(line: &str) -> (&str, String) {
+    let indent = line.len() - line.trim_start().len();
+    let marker = list_marker_len(&line[indent..]).unwrap_or(0);
+    let body_start = indent + marker;
+    let spaces = line[body_start..].len() - line[body_start..].trim_start().len();
+    let mut split = body_start + spaces;
+    if marker > 0 {
+        split += task_marker_len(&line[split..]);
+    }
+    (&line[..split], line[split..].to_owned())
+}
+
+/// 箇条書きの直後にあるタスクの印と、続く空白のバイト長を返す
+///
+/// # Arguments
+/// * `text` - 行頭記号とその後ろの空白を除いた本文
+///
+/// # Returns
+/// * `usize` - `[ ] ` のバイト長。タスクの印が無ければ 0
+fn task_marker_len(text: &str) -> usize {
+    let Some(rest) = TASK_MARKERS
+        .iter()
+        .find_map(|marker| text.strip_prefix(marker))
+    else {
+        return 0;
+    };
+    if !rest.is_empty() && !rest.starts_with(char::is_whitespace) {
+        return 0;
+    }
+    let spaces = rest.len() - rest.trim_start().len();
+    TASK_MARKERS[0].len() + spaces
+}
+
+/// 行頭記号のバイト長を返す
+///
+/// # Arguments
+/// * `text` - 字下げを除いた行
+///
+/// # Returns
+/// * `Option<usize>` - 記号のバイト長。記号が無ければ `None`
+fn list_marker_len(text: &str) -> Option<usize> {
+    let first = text.chars().next()?;
+    if BULLETS.contains(&first) {
+        return Some(first.len_utf8());
+    }
+    if SPACED_MARKERS.contains(&first) {
+        // `##` のような同じ記号の連続も 1 つの記号とする
+        let run = text.chars().take_while(|&ch| ch == first).count();
+        let len = run * first.len_utf8();
+        return text[len..].starts_with(char::is_whitespace).then_some(len);
+    }
+    if ('\u{2460}'..='\u{2473}').contains(&first) {
+        // ① 〜 ⑳
+        return Some(first.len_utf8());
+    }
+    numbered_marker_len(text)
+}
+
+/// `1.` `1)` `１．` `(1)` `（1）` のような番号のバイト長を返す
+///
+/// # Arguments
+/// * `text` - 字下げを除いた行
+///
+/// # Returns
+/// * `Option<usize>` - 番号のバイト長。番号でなければ `None`
+fn numbered_marker_len(text: &str) -> Option<usize> {
+    let mut chars = text.char_indices().peekable();
+    let opened = chars.next_if(|&(_, ch)| ch == '(' || ch == '（').is_some();
+    let mut digits = 0_usize;
+    while chars.next_if(|&(_, ch)| is_digit(ch)).is_some() {
+        digits += 1;
+    }
+    if digits == 0 || digits > MAX_NUMBER_DIGITS {
+        return None;
+    }
+    let (at, delimiter) = chars.next()?;
+    let end = at + delimiter.len_utf8();
+    let after = &text[end..];
+    let valid = if opened {
+        delimiter == ')' || delimiter == '）'
+    } else {
+        match delimiter {
+            '.' => after.is_empty() || after.starts_with(char::is_whitespace),
+            '．' => !after.starts_with(is_digit),
+            _ => NUMBER_DELIMITERS.contains(&delimiter),
+        }
+    };
+    valid.then_some(end)
+}
+
+/// 文字や数字を含み、訳す意味がある本文か
+fn has_translatable_text(content: &str) -> bool {
+    content.chars().any(char::is_alphanumeric)
+}
+
+/// `current` の文が次の行へ折り返して続いているか
+///
+/// 空行・行頭記号のある行・記号だけの行へは続けない
+///
+/// # Arguments
+/// * `current` - ここまでの本文
+/// * `next` - 次の行
+/// * `current_is_full` - `current` の最後の行が、段落の折り返し幅まで満ちているか
+///
+/// # Returns
+/// * `bool` - 続いていれば `true`
+fn continues_on_next_line(current: &str, next: &str, current_is_full: bool) -> bool {
+    let next = next.trim_start();
+    if !has_translatable_text(next) || list_marker_len(next).is_some() {
+        return false;
+    }
+    let Some(last) = current.chars().next_back() else {
+        return false;
+    };
+    if CONTINUATION_ENDERS.contains(&last) {
+        return true;
+    }
+    if ends_sentence(current) || last == ':' || last == '：' {
+        return false;
+    }
+    current_is_full || next.starts_with(|ch: char| ch.is_ascii_lowercase())
+}
+
+/// 本文が文末記号 (後ろの閉じ括弧や引用符は除く) で終わっているか
+fn ends_sentence(content: &str) -> bool {
+    content
+        .chars()
+        .rev()
+        .find(|&ch| !is_closer(ch))
+        .is_some_and(is_ender)
+}
+
+/// 表示幅を半角 1・全角 2 として数えた桁数
+///
+/// 半角カナも半角として数える。字下げと前後の空白は含めない
+fn display_width(line: &str) -> usize {
+    line.trim()
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii() || ('\u{ff61}'..='\u{ff9f}').contains(&ch) {
+                1
+            } else {
+                2
+            }
+        })
+        .sum()
+}
+
+/// 各行が属する段落 (空行で区切られた連続行) の最大行幅を返す
+///
+/// 空行の要素は 0 とする
+fn block_max_widths(raw: &[&str]) -> Vec<usize> {
+    let mut widths = vec![0; raw.len()];
+    let mut start = 0;
+    while start < raw.len() {
+        if raw[start].is_empty() {
+            start += 1;
+            continue;
+        }
+        let end = raw[start..]
+            .iter()
+            .position(|line| line.is_empty())
+            .map_or(raw.len(), |offset| start + offset);
+        let max = raw[start..end]
+            .iter()
+            .map(|line| display_width(line))
+            .max()
+            .unwrap_or(0);
+        widths[start..end].fill(max);
+        start = end;
+    }
+    widths
+}
+
+/// 行が段落の折り返し幅まで満ちているか
+///
+/// # Arguments
+/// * `line` - 判定する行
+/// * `block_max` - その行が属する段落の最大行幅
+///
+/// # Returns
+/// * `bool` - 折り返しで満ちた行なら `true`
+fn line_fill(line: &str, block_max: usize) -> bool {
+    block_max >= MIN_WRAP_WIDTH && display_width(line) * 100 >= block_max * FULL_LINE_PERCENT
+}
+
+/// 折り返された次の行を本文へつなぐ
+///
+/// 行末が単語区切りのハイフンなら、次の行が小文字始まりで複合語でないときはハイフンを取り除き、
+/// それ以外はハイフンを残して空白なしでつなぐ
+/// 英字どうしの境目は空白でつなぎ、日本語が絡む境目は詰める
+fn append_wrapped(content: &mut String, next: &str) {
+    if let Some(hyphen) = content.chars().next_back()
+        && LINE_END_HYPHENS.contains(&hyphen)
+        && content[..content.len() - hyphen.len_utf8()]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_ascii_alphabetic())
+        && next.starts_with(|ch: char| ch.is_ascii_alphabetic())
+    {
+        let before = &content[..content.len() - hyphen.len_utf8()];
+        let drop_hyphen = hyphen == '\u{ad}'
+            || (next.starts_with(|ch: char| ch.is_ascii_lowercase())
+                && hyphen::should_remove(before, next));
+        if drop_hyphen {
+            content.truncate(content.len() - hyphen.len_utf8());
+        }
+        content.push_str(next);
+        return;
+    }
+    let ascii_boundary = content.chars().next_back().is_some_and(|ch| ch.is_ascii())
+        && next.chars().next().is_some_and(|ch| ch.is_ascii());
+    if ascii_boundary {
+        content.push(' ');
+    }
+    content.push_str(next);
+}
+
+// ======================================================================
+// テスト
+// ======================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// タグ付きの訳を返す (行構成の戻し方だけを見る)
+    fn fake_translate(layout: &TextLayout) -> Vec<String> {
+        layout
+            .sentences()
+            .iter()
+            .map(|sentence| format!("<{sentence}>"))
+            .collect()
+    }
+
+    fn roundtrip(text: &str, direction: TranslationDirection) -> String {
+        let layout = TextLayout::parse(text);
+        layout.render(direction, &fake_translate(&layout))
+    }
+
+    /// 行ごとの解析では、論理行の本文を文に分けず 1 つにすること
+    ///
+    /// 空行・行頭記号・折り返しの結合は文ごとの解析と同じ
+    #[test]
+    fn parse_lines_keeps_each_line_whole() {
+        let text =
+            "- First sentence. Second one.\n\nWrapped line that goes on,\nand continues here.";
+        let lines = TextLayout::parse_lines(text);
+        assert_eq!(
+            lines.sentences(),
+            vec![
+                "First sentence. Second one.",
+                "Wrapped line that goes on, and continues here."
+            ]
+        );
+        assert_eq!(TextLayout::parse(text).sentences().len(), 3);
+        let parts = vec!["一。二。".to_owned(), "続く行。".to_owned()];
+        assert_eq!(
+            lines.render(TranslationDirection::EnJa, &parts),
+            "- 一。二。\n\n続く行。"
+        );
+    }
+
+    /// 改行と空行を訳文に残すこと
+    #[test]
+    fn keeps_line_breaks_and_blank_lines() {
+        let text = "First line.\nSecond line.\n\nNew paragraph.";
+        assert_eq!(
+            roundtrip(text, TranslationDirection::EnJa),
+            "<First line.>\n<Second line.>\n\n<New paragraph.>"
+        );
+    }
+
+    /// 1 行に複数文があれば方向に応じた区切りでつなぐこと
+    #[test]
+    fn joins_sentences_within_a_line_by_direction() {
+        assert_eq!(
+            roundtrip("猫です。犬です。\n鳥です。", TranslationDirection::JaEn),
+            "<猫です。> <犬です。>\n<鳥です。>"
+        );
+        assert_eq!(
+            roundtrip("A cat. A dog.\nA bird.", TranslationDirection::EnJa),
+            "<A cat.><A dog.>\n<A bird.>"
+        );
+    }
+
+    /// 箇条書きの記号と字下げを訳さずに残すこと
+    #[test]
+    fn keeps_bullets_and_indentation() {
+        let text = "Steps:\n- Open the app\n  * Click here\n・項目です\n• Item";
+        assert_eq!(
+            roundtrip(text, TranslationDirection::EnJa),
+            "<Steps:>\n- <Open the app>\n  * <Click here>\n・<項目です>\n• <Item>"
+        );
+    }
+
+    /// 番号付きの行頭を訳さずに残すこと
+    #[test]
+    fn keeps_numbered_markers() {
+        let text = "1. First\n2) Second\n１．三番目\n(4) Fourth\n（5）五番目\n⑥六番目";
+        assert_eq!(
+            roundtrip(text, TranslationDirection::EnJa),
+            "1. <First>\n2) <Second>\n１．<三番目>\n(4) <Fourth>\n（5）<五番目>\n⑥<六番目>"
+        );
+    }
+
+    /// 小数・数の列挙・記号だけの行は行頭記号とみなさないこと
+    #[test]
+    fn does_not_treat_decimals_or_rules_as_markers() {
+        assert_eq!(
+            roundtrip("3.14 is pi.\n---\n-5 degrees.", TranslationDirection::EnJa),
+            "<3.14 is pi.>\n---\n<-5 degrees.>"
+        );
+        // `2、3日` や全角の小数は番号にしない
+        assert_eq!(
+            roundtrip("2、3日後。", TranslationDirection::JaEn),
+            "<2、3日後。>"
+        );
+        assert_eq!(list_marker_len("１．５倍"), None);
+    }
+
+    /// 箇条書きのタスクの印 (`[ ]` `[x]`) を訳さずに残すこと
+    #[test]
+    fn keeps_task_markers() {
+        assert_eq!(
+            roundtrip(
+                "- [ ] Open it
+  * [x] Done
+1. [X] Third",
+                TranslationDirection::EnJa
+            ),
+            "- [ ] <Open it>
+  * [x] <Done>
+1. [X] <Third>"
+        );
+        // 箇条書きでない行や、印に続く文字がある `[x]y` は本文として訳す
+        assert_eq!(
+            roundtrip(
+                "[ ] Plain
+- [x]y",
+                TranslationDirection::EnJa
+            ),
+            "<[ ] Plain>
+- <[x]y>"
+        );
+    }
+
+    /// Markdown の見出しと引用の記号を残すこと
+    #[test]
+    fn keeps_markdown_heading_and_quote() {
+        assert_eq!(
+            roundtrip("## Title\n> Quoted text.", TranslationDirection::EnJa),
+            "## <Title>\n> <Quoted text.>"
+        );
+    }
+
+    /// 英文の折り返しは 1 文にまとめること
+    #[test]
+    fn joins_wrapped_english_lines() {
+        let text = "This sentence is wrapped\nacross two lines.\nNext line.";
+        let layout = TextLayout::parse(text);
+        assert_eq!(
+            layout.sentences(),
+            vec!["This sentence is wrapped across two lines.", "Next line."]
+        );
+        assert_eq!(
+            roundtrip(text, TranslationDirection::EnJa),
+            "<This sentence is wrapped across two lines.>\n<Next line.>"
+        );
+    }
+
+    /// 読点で終わる行は次の行へ続けること
+    #[test]
+    fn joins_lines_ending_with_comma() {
+        let layout = TextLayout::parse("これは長い文で、\n次の行へ続く。");
+        assert_eq!(layout.sentences(), vec!["これは長い文で、次の行へ続く。"]);
+        let layout = TextLayout::parse("Hello,\nWorld.");
+        assert_eq!(layout.sentences(), vec!["Hello, World."]);
+    }
+
+    /// 読点なしで折り返された日本語の行を 1 文にまとめること
+    ///
+    /// PDF のコピーのように、行が折り返し幅まで満ちていて文末記号が無い場合が対象
+    #[test]
+    fn joins_japanese_lines_wrapped_without_comma() {
+        let text = "吾輩は猫である名前はまだ無いどこで生れたかとんと見当がつかぬ何でも薄暗い\nじめじめした所でニャーニャー泣いていた事だけは記憶している。\n次の段落。";
+        let layout = TextLayout::parse(text);
+        assert_eq!(
+            layout.sentences(),
+            vec![
+                "吾輩は猫である名前はまだ無いどこで生れたかとんと見当がつかぬ何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。",
+                "次の段落。"
+            ]
+        );
+    }
+
+    /// 大文字始まりでも、折り返し幅まで満ちた行は次の行へ続けること
+    #[test]
+    fn joins_full_lines_even_when_next_starts_uppercase() {
+        let text = "Translation memory systems store previously translated segments for\nJapanese and English documents. They reuse the matches.";
+        let layout = TextLayout::parse(text);
+        assert_eq!(
+            layout.sentences(),
+            vec![
+                "Translation memory systems store previously translated segments for Japanese and English documents.",
+                "They reuse the matches."
+            ]
+        );
+    }
+
+    /// 文末記号で終わる行と、折り返し幅に満たない行は結合しないこと
+    ///
+    /// 文末記号のあとに閉じ括弧が付く行も文末として扱う
+    #[test]
+    fn does_not_join_ended_or_short_lines() {
+        let ended = "吾輩は猫である名前はまだ無いどこで生れたかとんと見当がつかぬと彼は言った。」\n次の段落です。";
+        assert_eq!(TextLayout::parse(ended).sentences().len(), 2);
+        // 短い見出しは次の行へ続けない
+        let heading =
+            "はじめに\n吾輩は猫である名前はまだ無いどこで生れたかとんと見当がつかぬ何でも薄暗い所";
+        assert_eq!(TextLayout::parse(heading).sentences().len(), 2);
+        // 折り返しの最終行は満ちていないので、続く行へつながない
+        let ragged = "吾輩は猫である名前はまだ無いどこで生れたかとんと見当がつかぬ何でも薄暗い\n第二章\n続きの本文です。";
+        assert_eq!(TextLayout::parse(ragged).sentences().len(), 2);
+    }
+
+    /// 行末の単語区切りのハイフンを取り除いてつなぐこと
+    ///
+    /// 次の行が大文字始まりのときはハイフンを残し、空白は入れない
+    #[test]
+    fn joins_hyphenated_line_breaks() {
+        let layout = TextLayout::parse("Machine trans-\nlation is useful.");
+        assert_eq!(layout.sentences(), vec!["Machine translation is useful."]);
+        let layout = TextLayout::parse("Machine trans\u{ad}\nlation is useful.");
+        assert_eq!(layout.sentences(), vec!["Machine translation is useful."]);
+        let mut content = "Anglo-".to_owned();
+        append_wrapped(&mut content, "Saxon history.");
+        assert_eq!(content, "Anglo-Saxon history.");
+        // 複合語のハイフンは残す
+        let layout = TextLayout::parse("A well-\nknown method and a state-of-the-\nart model.");
+        assert_eq!(
+            layout.sentences(),
+            vec!["A well-known method and a state-of-the-art model."]
+        );
+        // 前が英字でないハイフンは通常どおり空白でつなぐ
+        let mut content = "range 1 -".to_owned();
+        append_wrapped(&mut content, "3 items");
+        assert_eq!(content, "range 1 - 3 items");
+    }
+
+    /// 見出しや箇条書きの次の行は前の行へ混ぜないこと
+    #[test]
+    fn does_not_join_heading_or_list_items() {
+        let layout = TextLayout::parse("Introduction\nThis is text.\n- item one\n- item two");
+        assert_eq!(
+            layout.sentences(),
+            vec!["Introduction", "This is text.", "item one", "item two"]
+        );
+    }
+
+    /// 入力が `\r\n` なら訳文も `\r\n` で区切ること
+    #[test]
+    fn keeps_crlf_line_endings() {
+        assert_eq!(
+            roundtrip("One.\r\n\r\nTwo.\r\n", TranslationDirection::EnJa),
+            "<One.>\r\n\r\n<Two.>"
+        );
+    }
+
+    /// 先頭と末尾の空行は落とし、空入力は文を持たないこと
+    #[test]
+    fn trims_outer_blank_lines() {
+        assert_eq!(
+            roundtrip("\n\n  Hello.\n\n", TranslationDirection::EnJa),
+            "  <Hello.>"
+        );
+        assert_eq!(TextLayout::parse(" \n\t\n").sentences().len(), 0);
+        assert_eq!(TextLayout::parse("").sentences().len(), 0);
+    }
+
+    /// 方向が混在する行は、文ごとの方向に応じた区切りでつなぐこと
+    #[test]
+    fn render_directed_joins_by_each_sentence_direction() {
+        use TranslationDirection::{EnJa, JaEn};
+        let layout = TextLayout::parse("A cat. A dog. 猫です。\n\n- 犬です。");
+        let parts = fake_translate(&layout);
+        assert_eq!(
+            layout.render_directed(&[EnJa, EnJa, JaEn, JaEn], &parts),
+            "<A cat.><A dog.> <猫です。>\n\n- <犬です。>"
+        );
+        // 方向がすべて同じなら `render` と一致する
+        assert_eq!(
+            layout.render_directed(&[EnJa; 4], &parts),
+            layout.render(EnJa, &parts)
+        );
+    }
+
+    /// 訳が足りないときも落ちずに空として扱うこと
+    #[test]
+    fn render_tolerates_missing_parts() {
+        let layout = TextLayout::parse("- A.\n- B.");
+        assert_eq!(
+            layout.render(TranslationDirection::EnJa, &["a".to_owned()]),
+            "- a\n- "
+        );
+    }
+}

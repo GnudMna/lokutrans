@@ -1,0 +1,13 @@
+# CTranslate2 は Windows で静的 CRT (/MT) でビルドされるため、
+# バイナリ全体も crt-static に揃える。
+# 環境変数 RUSTFLAGS などがあるとこの rustflags は使われない (静的リンクが外れると build.rs が警告する)。
+# rust-lld は MSVC の link.exe よりリンクが速い。問題があれば linker 行を外す。
+[target.x86_64-pc-windows-msvc]
+linker = "rust-lld"
+rustflags = ["-C", "target-feature=+crt-static"]
+
+# 画面の型 (`ui/src/generated/`) の書き出し先。feature `ts-export` のテストだけが読む (docs/dev/quality.md)
+# u64 などの大きい整数も、画面では数値 (JSON の number) として受けるため `number` にする
+[env]
+TS_RS_EXPORT_DIR = { value = "crates/lokutrans/ui/src/generated", relative = true }
+TS_RS_LARGE_INT = "number"

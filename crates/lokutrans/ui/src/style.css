@@ -1,0 +1,1102 @@
+/* 翻訳ウィンドウ共通の見た目 (Windows 11 の Fluent に寄せる)。配色の --bg は読み込み前の背景色 (src/webui/window.rs) と揃える */
+
+:root {
+  --radius-control: 4px;
+  --radius-card: 8px;
+  --font-scale: 1;
+  --font-body: calc(14px * var(--font-scale));
+  --font-caption: calc(12px * var(--font-scale));
+  --font-pane: calc(15px * var(--font-scale));
+  --font-title: calc(20px * var(--font-scale));
+  --font-subtitle: calc(14px * var(--font-scale));
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Meiryo UI", system-ui, sans-serif;
+
+  /* 訳文は長く読むので、日本語の読みやすい書体を先に置く */
+  --font-reading: "BIZ UDPGothic", "Yu Gothic UI", "Segoe UI", "Meiryo UI", sans-serif;
+  --font-icon: "Segoe Fluent Icons", "Segoe MDL2 Assets";
+  --ease: cubic-bezier(0, 0, 0, 1);
+
+  font-family: var(--font-ui);
+  font-size: var(--font-body);
+  color-scheme: dark;
+}
+
+:root[data-theme="dark"] {
+  --bg: rgb(32 32 32);
+  --layer: rgb(39 39 39);
+  --card: rgb(255 255 255 / 5.1%);
+  --card-hover: rgb(255 255 255 / 8%);
+  --card-solid: rgb(44 44 44);
+  --flyout: rgb(44 44 44);
+  --stroke: rgb(255 255 255 / 7%);
+  --stroke-card: rgb(0 0 0 / 20%);
+  --stroke-control: rgb(255 255 255 / 9.3%);
+  --stroke-control-bottom: rgb(255 255 255 / 7%);
+  --stroke-strong: rgb(255 255 255 / 54%);
+  --control: rgb(255 255 255 / 6.1%);
+  --control-hover: rgb(255 255 255 / 8.4%);
+  --control-pressed: rgb(255 255 255 / 3.3%);
+  --control-disabled: rgb(255 255 255 / 4.2%);
+  --subtle-hover: rgb(255 255 255 / 6.1%);
+  --subtle-pressed: rgb(255 255 255 / 4.2%);
+  --input: rgb(255 255 255 / 6.1%);
+  --input-focus: rgb(30 30 30);
+  --text: rgb(255 255 255);
+  --text-secondary: rgb(255 255 255 / 78.6%);
+  --text-tertiary: rgb(255 255 255 / 54.4%);
+  --text-disabled: rgb(255 255 255 / 36.3%);
+  --accent: rgb(96 205 255);
+  --accent-hover: rgb(96 205 255 / 90%);
+  --accent-pressed: rgb(96 205 255 / 80%);
+  --accent-text: rgb(153 235 255);
+  --on-accent: rgb(0 0 0);
+  --accent-subtle: rgb(96 205 255 / 12%);
+  --ok: rgb(108 203 95);
+  --warn: rgb(252 225 0);
+  --err: rgb(255 153 164);
+  --ok-bg: rgb(57 61 27);
+  --warn-bg: rgb(67 53 25);
+  --err-bg: rgb(68 39 38);
+  --info-bg: rgb(255 255 255 / 3.3%);
+  --shadow: rgb(0 0 0 / 26%);
+
+  color-scheme: dark;
+}
+
+:root[data-theme="light"] {
+  --bg: rgb(243 243 243);
+  --layer: rgb(249 249 249);
+  --card: rgb(255 255 255 / 70%);
+  --card-hover: rgb(246 246 246 / 80%);
+  --card-solid: rgb(255 255 255);
+  --flyout: rgb(252 252 252);
+  --stroke: rgb(0 0 0 / 5.8%);
+  --stroke-card: rgb(0 0 0 / 5.8%);
+  --stroke-control: rgb(0 0 0 / 5.8%);
+  --stroke-control-bottom: rgb(0 0 0 / 16.2%);
+  --stroke-strong: rgb(0 0 0 / 45%);
+  --control: rgb(255 255 255 / 70%);
+  --control-hover: rgb(249 249 249 / 50%);
+  --control-pressed: rgb(249 249 249 / 30%);
+  --control-disabled: rgb(249 249 249 / 30%);
+  --subtle-hover: rgb(0 0 0 / 3.7%);
+  --subtle-pressed: rgb(0 0 0 / 2.4%);
+  --input: rgb(255 255 255 / 70%);
+  --input-focus: rgb(255 255 255);
+  --text: rgb(0 0 0 / 89.6%);
+  --text-secondary: rgb(0 0 0 / 60.6%);
+  --text-tertiary: rgb(0 0 0 / 44.6%);
+  --text-disabled: rgb(0 0 0 / 36.1%);
+  --accent: rgb(0 95 184);
+  --accent-hover: rgb(0 95 184 / 90%);
+  --accent-pressed: rgb(0 95 184 / 80%);
+  --accent-text: rgb(0 62 146);
+  --on-accent: rgb(255 255 255);
+  --accent-subtle: rgb(0 95 184 / 8%);
+  --ok: rgb(15 123 15);
+  --warn: rgb(157 93 0);
+  --err: rgb(196 43 28);
+  --ok-bg: rgb(223 246 221);
+  --warn-bg: rgb(255 244 206);
+  --err-bg: rgb(253 231 233);
+  --info-bg: rgb(246 246 246 / 50%);
+  --shadow: rgb(0 0 0 / 14%);
+
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+  line-height: 1.43;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+.glyph {
+  font-family: var(--font-icon);
+  font-style: normal;
+  font-weight: normal;
+  line-height: 1;
+  speak: never;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* ---------------------------------------------------------------------
+   ボタン・選択・入力
+   --------------------------------------------------------------------- */
+
+button,
+select,
+.text-box,
+.search-box input {
+  font: inherit;
+  color: var(--text);
+}
+
+button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 32px;
+  padding: 4px 12px;
+  background: var(--control);
+  border: 1px solid var(--stroke-control);
+  border-bottom-color: var(--stroke-control-bottom);
+  border-radius: var(--radius-control);
+  background-clip: padding-box;
+  cursor: default;
+  white-space: nowrap;
+}
+
+button:hover:not(:disabled) {
+  background: var(--control-hover);
+}
+
+button:active:not(:disabled) {
+  background: var(--control-pressed);
+  color: var(--text-secondary);
+  border-bottom-color: var(--stroke-control);
+}
+
+button:disabled {
+  background: var(--control-disabled);
+  color: var(--text-disabled);
+}
+
+button .glyph {
+  font-size: calc(14px * var(--font-scale));
+}
+
+button.accent {
+  background: var(--accent);
+  color: var(--on-accent);
+  border-color: rgb(255 255 255 / 8%);
+  border-bottom-color: rgb(0 0 0 / 40%);
+  min-width: 96px;
+  font-weight: 600;
+}
+
+button.accent:hover:not(:disabled) {
+  background: var(--accent-hover);
+}
+
+button.accent:active:not(:disabled) {
+  background: var(--accent-pressed);
+  color: var(--on-accent);
+  opacity: 0.9;
+}
+
+button.accent:disabled {
+  background: var(--control-disabled);
+  border-color: transparent;
+  color: var(--text-disabled);
+}
+
+button.subtle,
+.icon-button {
+  background: transparent;
+  border-color: transparent;
+}
+
+button.subtle:hover:not(:disabled),
+.icon-button:hover:not(:disabled) {
+  background: var(--subtle-hover);
+}
+
+button.subtle:active:not(:disabled),
+.icon-button:active:not(:disabled) {
+  background: var(--subtle-pressed);
+}
+
+button.subtle:disabled,
+.icon-button:disabled {
+  background: transparent;
+}
+
+.icon-button {
+  width: 32px;
+  min-width: 32px;
+  padding: 0;
+  color: var(--text-secondary);
+}
+
+.icon-button .glyph {
+  font-size: calc(16px * var(--font-scale));
+}
+
+button.small {
+  min-height: 28px;
+  padding: 2px 10px;
+  font-size: var(--font-caption);
+  gap: 6px;
+}
+
+button.hyperlink {
+  min-height: 0;
+  padding: 2px 0;
+  border: none;
+  background: transparent;
+  color: var(--accent-text);
+}
+
+button.hyperlink:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+}
+
+button.hyperlink:disabled {
+  background: transparent;
+}
+
+/* 選択は矢印を Fluent のアイコンで描くため、外側の span で包む */
+.select {
+  position: relative;
+  display: inline-flex;
+  min-width: 0;
+}
+
+.select::after {
+  content: "\E70D";
+  position: absolute;
+  right: 11px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-family: var(--font-icon);
+  font-size: 10px;
+  color: var(--text-secondary);
+  pointer-events: none;
+}
+
+select {
+  appearance: none;
+  width: 100%;
+  min-width: 120px;
+  min-height: 32px;
+  padding: 4px 32px 4px 11px;
+  background: var(--control);
+  border: 1px solid var(--stroke-control);
+  border-bottom-color: var(--stroke-control-bottom);
+  border-radius: var(--radius-control);
+  background-clip: padding-box;
+}
+
+select:hover:not(:disabled) {
+  background-color: var(--control-hover);
+}
+
+select:disabled {
+  color: var(--text-disabled);
+  background: var(--control-disabled);
+}
+
+select option {
+  background: var(--flyout);
+  color: var(--text);
+}
+
+.text-box,
+.search-box {
+  min-height: 32px;
+  background: var(--input);
+  border: 1px solid var(--stroke-control);
+  border-bottom-color: var(--stroke-strong);
+  border-radius: var(--radius-control);
+  background-clip: padding-box;
+}
+
+.text-box {
+  padding: 5px 11px;
+}
+
+.text-box::placeholder,
+.search-box input::placeholder,
+.pane-text::placeholder {
+  color: var(--text-tertiary);
+}
+
+/* 入力中は下端をアクセント色の 2px にする (Fluent の TextBox) */
+.text-box:focus,
+.search-box:focus-within {
+  outline: none;
+  background: var(--input-focus);
+  border-bottom-color: var(--accent);
+  box-shadow: inset 0 -1px 0 var(--accent);
+}
+
+.search-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: 220px;
+  padding: 0 10px;
+}
+
+.search-box .glyph {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.search-box input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  padding: 5px 0;
+  outline: none;
+}
+
+.search-box:has(input:disabled) {
+  opacity: 0.5;
+}
+
+button:focus-visible,
+select:focus-visible,
+input.toggle:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+/* トグルスイッチ (Fluent の ToggleSwitch) */
+input.toggle {
+  appearance: none;
+  flex: none;
+  position: relative;
+  width: 40px;
+  height: 20px;
+  margin: 0;
+  border-radius: 10px;
+  background: var(--control);
+  border: 1px solid var(--stroke-strong);
+  transition: background 150ms var(--ease);
+}
+
+input.toggle::after {
+  content: "";
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--text-secondary);
+  transition:
+    transform 150ms var(--ease),
+    width 150ms var(--ease);
+}
+
+input.toggle:hover:not(:disabled)::after {
+  width: 14px;
+  height: 14px;
+  top: 2px;
+}
+
+input.toggle:checked {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+input.toggle:checked::after {
+  background: var(--on-accent);
+  transform: translateX(20px);
+}
+
+input.toggle:checked:hover:not(:disabled)::after {
+  transform: translateX(18px);
+}
+
+input.toggle:disabled {
+  opacity: 0.4;
+}
+
+/* ---------------------------------------------------------------------
+   外枠 (左端のナビゲーションと内容の層)
+   --------------------------------------------------------------------- */
+
+.shell {
+  display: flex;
+  height: 100%;
+}
+
+.rail {
+  flex: 0 0 72px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px 10px;
+}
+
+.rail-spacer {
+  flex: 1;
+}
+
+.rail-item {
+  position: relative;
+  flex-direction: column;
+  gap: 4px;
+  width: 64px;
+  min-height: 56px;
+  padding: 6px 2px 4px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--text-secondary);
+}
+
+.rail-item:hover:not(:disabled) {
+  background: var(--subtle-hover);
+}
+
+.rail-item:active:not(:disabled) {
+  background: var(--subtle-pressed);
+}
+
+.rail-item .glyph {
+  font-size: calc(20px * var(--font-scale));
+  transition: transform 150ms var(--ease);
+}
+
+.rail-item:active .glyph {
+  transform: scale(0.9);
+}
+
+.rail-label {
+  font-size: calc(11px * var(--font-scale));
+  line-height: 1.2;
+}
+
+.rail-item.active {
+  background: var(--subtle-hover);
+  color: var(--text);
+}
+
+.rail-item.active .glyph {
+  color: var(--accent-text);
+}
+
+/* 選んでいる画面の印 (Fluent の選択インジケーター) */
+.rail-item.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 3px;
+  height: 16px;
+  border-radius: 2px;
+  background: var(--accent);
+  transform: translateY(-50%);
+}
+
+/* 訳している途中の画面の印 */
+.rail-badge {
+  display: none;
+  position: absolute;
+  top: 8px;
+  right: 14px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg);
+  animation: pulse 1.4s ease-in-out infinite;
+}
+
+.rail-item.busy .rail-badge {
+  display: block;
+}
+
+.frame {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--layer);
+  border-left: 1px solid var(--stroke);
+  border-top: 1px solid var(--stroke);
+  border-top-left-radius: var(--radius-card);
+}
+
+.page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  animation: page-in 250ms var(--ease);
+}
+
+/* ---------------------------------------------------------------------
+   注意書きと進み具合
+   --------------------------------------------------------------------- */
+
+.banners {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 20px 0;
+}
+
+.banners:empty {
+  display: none;
+}
+
+.info-bar {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 0;
+  padding: 9px 14px;
+  border: 1px solid var(--stroke-card);
+  border-radius: var(--radius-control);
+  background: var(--info-bg);
+  font-size: var(--font-caption);
+  line-height: 1.5;
+}
+
+.info-bar:empty {
+  display: none;
+}
+
+.info-bar[data-tone="error"] {
+  background: var(--err-bg);
+}
+
+.info-bar[data-tone="warn"] {
+  background: var(--warn-bg);
+}
+
+.info-bar[data-tone="ok"] {
+  background: var(--ok-bg);
+}
+
+.info-glyph {
+  flex: none;
+  margin-top: 2px;
+  font-size: 14px;
+  color: var(--accent);
+}
+
+.info-bar[data-tone="error"] .info-glyph {
+  color: var(--err);
+}
+
+.info-bar[data-tone="warn"] .info-glyph {
+  color: var(--warn);
+}
+
+.progress {
+  flex: none;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--stroke-strong);
+  overflow: hidden;
+}
+
+.frame > .progress {
+  margin: 10px 20px 0;
+  height: 3px;
+  background: var(--stroke);
+}
+
+.progress-bar {
+  height: 100%;
+  width: 0;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 200ms var(--ease);
+}
+
+/* ---------------------------------------------------------------------
+   テキスト
+   --------------------------------------------------------------------- */
+
+.text-page {
+  gap: 12px;
+  padding: 14px 20px 6px;
+}
+
+.command-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.lang-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.lang-bar select {
+  min-width: 128px;
+  font-weight: 600;
+}
+
+.compact-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.field-label {
+  color: var(--text-secondary);
+  font-size: var(--font-caption);
+}
+
+.panes {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--card);
+  border: 1px solid var(--stroke-card);
+  border-radius: var(--radius-card);
+  background-clip: padding-box;
+  transition: border-color 150ms var(--ease);
+}
+
+.pane:focus-within {
+  border-color: var(--stroke-strong);
+}
+
+.pane-output {
+  background: var(--info-bg);
+}
+
+.pane-text {
+  flex: 1;
+  min-height: 0;
+  resize: none;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-family: var(--font-reading);
+  font-size: var(--font-pane);
+  line-height: 1.7;
+  padding: 14px 16px;
+  outline: none;
+}
+
+/* 訳している途中は前の訳を薄くし、差し替わることを示す */
+.pane-text.pending {
+  color: var(--text-tertiary);
+}
+
+.pane-notes {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 0 16px;
+}
+
+.pane-notes:has(.note:not(:empty)) {
+  padding-bottom: 6px;
+}
+
+.note {
+  color: var(--text-secondary);
+  font-size: var(--font-caption);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.note.warn {
+  color: var(--warn);
+}
+
+.note:empty {
+  display: none;
+}
+
+.pane-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px 8px 8px;
+}
+
+.foot-spacer {
+  flex: 1;
+}
+
+.char-count {
+  margin-left: 6px;
+  color: var(--text-tertiary);
+  font-size: var(--font-caption);
+  font-variant-numeric: tabular-nums;
+}
+
+#copy.done .glyph {
+  color: var(--ok);
+}
+
+/* ---------------------------------------------------------------------
+   画面共通の見出し・カード・一覧
+   --------------------------------------------------------------------- */
+
+.page-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.page-title {
+  margin: 0;
+  font-size: var(--font-title);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.page-desc,
+.caption-text {
+  margin: 0;
+  color: var(--text-secondary);
+  font-size: var(--font-caption);
+  line-height: 1.5;
+}
+
+.section-caption {
+  margin: 0;
+  font-size: var(--font-subtitle);
+  font-weight: 600;
+}
+
+.count-badge,
+.tag {
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  padding: 1px 8px;
+  border-radius: 10px;
+  background: var(--subtle-hover);
+  color: var(--text-secondary);
+  font-size: var(--font-caption);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tag {
+  background: var(--accent-subtle);
+  color: var(--accent-text);
+}
+
+.tag.warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+/* 設定項目のカード (Windows 11 の設定の SettingsCard) */
+.card-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.setting {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 64px;
+  padding: 10px 16px;
+  background: var(--card);
+  border: 1px solid var(--stroke-card);
+  border-radius: var(--radius-card);
+  background-clip: padding-box;
+}
+
+.card-group > .setting:not(:first-child) {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+}
+
+.card-group > .setting:not(:last-child) {
+  border-bottom-left-radius: 0;
+  border-bottom-right-radius: 0;
+}
+
+label.setting:hover {
+  background: var(--card-hover);
+}
+
+/* 親の項目に従う子の項目 */
+.setting.sub {
+  padding-left: 52px;
+  min-height: 52px;
+}
+
+.setting.stacked {
+  align-items: flex-start;
+}
+
+.setting-glyph {
+  flex: none;
+  width: 20px;
+  font-size: calc(18px * var(--font-scale));
+  color: var(--text);
+}
+
+.setting.stacked .setting-glyph {
+  margin-top: 2px;
+}
+
+.setting-text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.setting-title {
+  line-height: 1.4;
+}
+
+.setting-desc {
+  color: var(--text-secondary);
+  font-size: var(--font-caption);
+  line-height: 1.45;
+}
+
+.setting .select {
+  flex: 0 0 200px;
+}
+
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.item-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.list-page {
+  gap: 10px;
+  padding: 18px 20px 8px;
+  overflow-y: auto;
+}
+
+.empty-state {
+  margin: auto 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 0;
+  color: var(--text-tertiary);
+  text-align: center;
+}
+
+.empty-state .glyph {
+  font-size: 40px;
+  opacity: 0.6;
+}
+
+.empty-state p {
+  margin: 0;
+}
+
+.flyout {
+  position: fixed;
+  z-index: 10;
+  padding: 12px 14px;
+  background: var(--flyout);
+  border: 1px solid var(--stroke-control);
+  border-radius: var(--radius-card);
+  box-shadow: 0 8px 16px var(--shadow);
+  animation: flyout-in 150ms var(--ease);
+}
+
+/* ---------------------------------------------------------------------
+   下端のステータス
+   --------------------------------------------------------------------- */
+
+.status-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 30px;
+  padding: 4px 20px 6px;
+  font-size: var(--font-caption);
+}
+
+.hint {
+  color: var(--text-tertiary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status {
+  --tone: var(--text-secondary);
+
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-left: auto;
+  color: var(--tone);
+}
+
+.status[data-tone="busy"],
+.status[data-tone="warn"] {
+  --tone: var(--warn);
+}
+
+.status[data-tone="busy"] {
+  --tone: var(--accent-text);
+}
+
+.status[data-tone="ok"] {
+  --tone: var(--ok);
+}
+
+.status[data-tone="error"] {
+  --tone: var(--err);
+}
+
+.status-text {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.status-mark {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.status[data-tone="busy"] .status-mark,
+.spinner {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: transparent;
+  border: 2px solid var(--accent);
+  border-right-color: transparent;
+  animation: spin 800ms linear infinite;
+}
+
+.status[data-tone="busy"] .status-mark {
+  width: 12px;
+  height: 12px;
+  border-color: var(--tone);
+  border-right-color: transparent;
+}
+
+.status-text:empty {
+  display: none;
+}
+
+/* ---------------------------------------------------------------------
+   動き
+   --------------------------------------------------------------------- */
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+@keyframes page-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+
+@keyframes flyout-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+/* 幅が狭いときは入力と出力を縦に並べる */
+@media (width <= 720px) {
+  .panes {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
+}
+
+/* 右クリックのメニュー (src/context-menu.ts) */
+.context-menu {
+  position: fixed;
+  z-index: 100;
+  min-width: 140px;
+  padding: 4px;
+  background: var(--flyout);
+  border: 1px solid var(--stroke-control);
+  border-radius: var(--radius-card);
+  box-shadow: 0 8px 16px rgb(0 0 0 / 26%);
+}
+
+.context-item {
+  display: block;
+  width: 100%;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+}
+
+.context-item:hover:not(:disabled) {
+  background: var(--subtle-hover);
+}
+
+.context-item:disabled {
+  color: var(--text-disabled);
+}

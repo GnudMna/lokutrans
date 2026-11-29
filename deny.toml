@@ -1,0 +1,69 @@
+# Lokutrans 依存関係のサプライチェーン監査 (cargo-deny)
+#
+# 実行: cargo deny check
+# 品質チェック: scripts/windows/check.ps1 からも呼び出す
+#
+# ライセンス方針: 独自製品への組み込みが可能なパーミッシブライセンスのみ許可する
+# (コピーレフト GPL / LGPL / MPL 等は deny 対象。許可リストに含めない)
+#
+# 例外: 配布物の利用者向けドキュメント (docs\) は mdBook のテーマ (MPL-2.0) を改変せずに含む。
+# Rust の依存としてリンクしない別ファイルで、ファイル単位の義務 (ライセンス全文とソースの入手先の表示) を
+# scripts/templates/user-docs-notices.txt で満たすため、cargo-deny の対象外として扱う
+# (詳細は docs/dev/scripts.md の「同梱する第三者素材とライセンス」)
+#
+# THIRD_PARTY_NOTICES を生成する cargo-about の許可リスト (about.toml) も、この allow と揃える
+# (一致は scripts/windows/check.ps1 が検証する)
+
+[graph]
+all-features = true
+# 翻訳エンジンの oneDNN が x64 専用のため、x64 だけを対象にする
+targets = [
+    { triple = "x86_64-pc-windows-msvc" },
+]
+
+[advisories]
+yanked = "deny"
+# 推移依存のメンテ放棄も検知する ("workspace" は直接依存だけを見る)。
+# 避けられない警告は ignore に { id = "RUSTSEC-...", reason = "..." } で理由付きで入れる
+unmaintained = "all"
+ignore = [
+    # pdfium-render が無条件に依存する (注釈の日付 API 用)。lokutrans はその API を使わない。
+    # 上流で chrono が optional になるか別クレートへ替わったら外す
+    { id = "RUSTSEC-2026-0543", reason = "pdfium-render の無条件依存で回避できない。注釈の日付 API は未使用" },
+]
+
+[licenses]
+unused-allowed-license = "allow"
+confidence-threshold = 0.8
+allow = [
+    "MIT",
+    "MIT-0",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Zlib",
+    "0BSD",
+    "Unlicense",
+    "Unicode-3.0",
+    "BSL-1.0",
+    "CC0-1.0",
+    # webpki-roots (ureq / rustls 経由) の CA バンドル用データライセンス
+    "CDLA-Permissive-2.0",
+]
+
+[licenses.private]
+ignore = true
+
+[bans]
+# ct2rs・allsorts・WebView2 周りの重複は避けにくいため warn のままにする。
+# 現状の重複は docs/dev/quality.md の「重複バージョンの記録」に控え、依存更新時に増減を比べる
+multiple-versions = "warn"
+wildcards = "warn"
+# ワークスペース内のパス依存 (`crates/lokutrans-updater`) は版を指定しない。公開しないクレートに限り許す
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

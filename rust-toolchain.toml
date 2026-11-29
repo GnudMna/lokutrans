@@ -1,0 +1,5 @@
+[toolchain]
+channel = "1.100"
+# rust-src は rust-analyzer が標準ライブラリを解析するために使う
+components = ["rustfmt", "clippy", "rust-src"]
+profile = "minimal"

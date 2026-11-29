@@ -1,0 +1,2 @@
+# doc_markdown で識別子とみなさない語 (製品名)。".." で既定の一覧も残す
+doc-valid-idents = ["WebView", "WebView2", ".."]

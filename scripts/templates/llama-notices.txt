@@ -1,0 +1,15 @@
+================================================================================
+4. 翻訳モデル Hy-MT3 の推論に使うプログラム (llama\)
+================================================================================
+
+翻訳モデルに Hy-MT3 を選ぶと、実行ファイルの隣の llama\ にある llama-server.exe を
+別のプロセスとして起動し、同じ PC の中だけで通信して翻訳します。
+llama\ のファイルは ggml-org/llama.cpp の b12803 (CPU 版の Windows x64 配布物) を
+改変せずに同梱したもので、llama.cpp・ggml・それに組み込まれた以下のライブラリと、
+LLVM の OpenMP ランタイム (libomp.dll) を含みます。
+
+ソースコード:
+  - llama.cpp / ggml: https://github.com/ggml-org/llama.cpp
+  - LLVM OpenMP: https://github.com/llvm/llvm-project/tree/main/openmp
+
+以下はライセンス本文をそのまま転記したものです。

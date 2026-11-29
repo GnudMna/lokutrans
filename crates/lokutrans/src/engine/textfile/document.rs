@@ -1,0 +1,720 @@
+//! テキストファイルを、訳す段落と訳さない部分に分ける
+//!
+//! 空行で区切った段落を 1 つずつ訳す単位 (セグメント) にする。Markdown ではさらに、
+//! フロントマター・コードブロック・HTML ブロック・参照リンクの定義を訳さずに残し、
+//! 表は行の区切りの `|` を残してセルごとに訳す
+//! 字幕 (SRT・WebVTT) では、番号・タイムコード・設定行を訳さずに残し、キューの本文を 1 つずつ訳す
+//! 訳したあとは、元の行構成・改行コード・末尾の改行を保って文字列へ戻す
+
+mod subtitle;
+
+use std::collections::HashSet;
+
+use super::TextFormat;
+use super::inline::BacktickRuns;
+
+// ======================================================================
+// 定数
+// ======================================================================
+
+/// 行頭に許す字下げの上限 (これを超えると字下げコードブロック)
+const MAX_BLOCK_INDENT: usize = 3;
+/// コードブロックの開始とみなす字下げの幅
+const CODE_INDENT: usize = 4;
+/// フェンスの最小の長さ
+const MIN_FENCE: usize = 3;
+/// HTML ブロックとして訳さずに残すタグ
+const BLOCK_TAGS: &[&str] = &[
+    "address",
+    "article",
+    "aside",
+    "body",
+    "br",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hr",
+    "html",
+    "iframe",
+    "img",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "menu",
+    "nav",
+    "ol",
+    "optgroup",
+    "option",
+    "p",
+    "param",
+    "picture",
+    "pre",
+    "script",
+    "section",
+    "source",
+    "style",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "textarea",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "ul",
+];
+
+// ======================================================================
+// 型
+// ======================================================================
+
+/// 訳す部分と訳さない部分の並び
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Part {
+    /// 訳さずにそのまま残す文字列
+    Literal(String),
+    /// 訳す段落 (セグメントの番号)
+    Segment(usize),
+    /// 表のセル (セグメントの番号)。訳文の改行と `|` を整える
+    Cell(usize),
+}
+
+/// 1 つのまとまり
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Block {
+    /// 訳さずに残す行 (空行・コードブロックなど)。行は `\n` でつなぐ
+    Raw(String),
+    /// 訳す部分を含む行
+    Text(Vec<Part>),
+    /// 字幕のキューの本文。空行を含められないため、対訳でも空行を挟まない
+    Cue(Vec<Part>),
+}
+
+/// 出力の書き方
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RenderStyle {
+    /// 訳文だけ
+    Translated,
+    /// 訳す段落の前に原文を置き、空行を挟んで訳文を続ける (字幕のキューでは次の行に続ける)
+    Bilingual,
+}
+
+/// 訳す段落に分けたファイルの内容
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Document {
+    /// 先頭からのまとまり
+    blocks: Vec<Block>,
+    /// 訳す原文 (出現順)
+    segments: Vec<String>,
+    /// 参照リンクの定義にある名前 (小文字)
+    labels: HashSet<String>,
+    /// 入力が `\r\n` の改行だったか
+    crlf: bool,
+    /// 入力が改行で終わっていたか
+    trailing_newline: bool,
+}
+
+/// 走査の状態
+struct Scanner<'a> {
+    lines: &'a [&'a str],
+    markdown: bool,
+    blocks: Vec<Block>,
+    segments: Vec<String>,
+    labels: HashSet<String>,
+    /// 直前までの行が箇条書きの中か (字下げの続きをコードとみなさない)
+    in_list: bool,
+}
+
+// ======================================================================
+// パブリック関数
+// ======================================================================
+
+impl Document {
+    /// 本文を訳す段落に分ける
+    ///
+    /// # Arguments
+    /// * `text` - ファイルの本文
+    /// * `format` - ファイルの種類
+    ///
+    /// # Returns
+    /// * `Document` - 分けた内容
+    #[must_use]
+    pub fn parse(text: &str, format: TextFormat) -> Self {
+        let crlf = text.contains("\r\n");
+        let normalized = if crlf {
+            text.replace("\r\n", "\n")
+        } else {
+            text.to_owned()
+        };
+        let trailing_newline = normalized.ends_with('\n');
+        let body = normalized.strip_suffix('\n').unwrap_or(&normalized);
+        let lines: Vec<&str> = body.split('\n').collect();
+        let mut scanner = Scanner {
+            lines: &lines,
+            markdown: format == TextFormat::Markdown,
+            blocks: Vec::new(),
+            segments: Vec::new(),
+            labels: HashSet::new(),
+            in_list: false,
+        };
+        if format == TextFormat::Subtitle {
+            scanner.run_subtitle();
+        } else {
+            scanner.run();
+        }
+        Self {
+            blocks: scanner.blocks,
+            segments: scanner.segments,
+            labels: scanner.labels,
+            crlf,
+            trailing_newline,
+        }
+    }
+
+    /// 訳す原文を出現順に返す
+    ///
+    /// # Arguments
+    /// * `self` - 分けた内容
+    ///
+    /// # Returns
+    /// * `&[String]` - 段落とセルの原文
+    #[must_use]
+    pub fn segments(&self) -> &[String] {
+        &self.segments
+    }
+
+    /// 参照リンクの定義にある名前を返す
+    ///
+    /// # Arguments
+    /// * `self` - 分けた内容
+    ///
+    /// # Returns
+    /// * `&HashSet<String>` - 小文字にした名前
+    #[must_use]
+    pub const fn labels(&self) -> &HashSet<String> {
+        &self.labels
+    }
+
+    /// 訳を元の行構成へ戻して文字列にする
+    ///
+    /// `translations` が `None` の段落は原文のまま残す
+    /// 対訳では、訳が原文と違う段落だけ、原文のあとに空行を挟んで訳文を置く
+    /// 字幕のキューは、空行でキューが終わるため、原文の次の行に訳文を置く
+    ///
+    /// # Arguments
+    /// * `self` - 分けた内容
+    /// * `translations` - セグメントと同じ順の訳
+    /// * `style` - 出力の書き方
+    ///
+    /// # Returns
+    /// * `String` - 入力と同じ改行コード・末尾の改行で組み直した本文
+    #[must_use]
+    pub fn render(&self, translations: &[Option<String>], style: RenderStyle) -> String {
+        let blocks: Vec<String> = self
+            .blocks
+            .iter()
+            .map(|block| match block {
+                Block::Raw(text) => text.clone(),
+                Block::Text(parts) => {
+                    let original = self.render_parts(parts, translations, false, false);
+                    let translated = self.render_parts(parts, translations, true, false);
+                    if style == RenderStyle::Translated || original == translated {
+                        translated
+                    } else {
+                        format!("{original}\n\n{translated}")
+                    }
+                }
+                Block::Cue(parts) => {
+                    let original = self.render_parts(parts, translations, false, true);
+                    let translated = self.render_parts(parts, translations, true, true);
+                    if style == RenderStyle::Translated || original == translated {
+                        translated
+                    } else {
+                        format!("{original}\n{translated}")
+                    }
+                }
+            })
+            .collect();
+        let mut text = blocks.join("\n");
+        if self.trailing_newline {
+            text.push('\n');
+        }
+        if self.crlf {
+            text = text.replace('\n', "\r\n");
+        }
+        text
+    }
+
+    /// 1 つのまとまりを、原文または訳文の並びで組む
+    ///
+    /// `cue` が真のときは、訳文の空行を除く (空行は字幕のキューの終わりになるため)
+    fn render_parts(
+        &self,
+        parts: &[Part],
+        translations: &[Option<String>],
+        translated: bool,
+        cue: bool,
+    ) -> String {
+        let pick = |index: usize| {
+            let original = self.segments[index].as_str();
+            if translated {
+                translations
+                    .get(index)
+                    .and_then(Option::as_deref)
+                    .unwrap_or(original)
+            } else {
+                original
+            }
+        };
+        let mut out = String::new();
+        for part in parts {
+            match part {
+                Part::Literal(text) => out.push_str(text),
+                Part::Cell(index)
+                    if translated && translations.get(*index).is_some_and(Option::is_some) =>
+                {
+                    out.push_str(&escape_cell(pick(*index)));
+                }
+                Part::Segment(index)
+                    if cue
+                        && translated
+                        && translations.get(*index).is_some_and(Option::is_some) =>
+                {
+                    out.push_str(&without_blank_lines(pick(*index)));
+                }
+                Part::Segment(index) | Part::Cell(index) => out.push_str(pick(*index)),
+            }
+        }
+        out
+    }
+}
+
+// ======================================================================
+// 走査
+// ======================================================================
+
+impl Scanner<'_> {
+    /// 全行を走査してまとまりに分ける
+    fn run(&mut self) {
+        let mut index = 0;
+        while index < self.lines.len() {
+            index = self.scan_block(index);
+        }
+    }
+
+    /// `index` から始まるまとまりを 1 つ読み、次の行の位置を返す
+    fn scan_block(&mut self, index: usize) -> usize {
+        let line = self.lines[index];
+        if line.trim().is_empty() {
+            self.blocks.push(Block::Raw(line.to_owned()));
+            return index + 1;
+        }
+        self.track_list(line);
+        if self.markdown {
+            if let Some(end) = self.raw_end(index) {
+                self.blocks
+                    .push(Block::Raw(self.lines[index..end].join("\n")));
+                return end;
+            }
+            if let Some(end) = self.table_end(index) {
+                self.push_table(index, end);
+                return end;
+            }
+            if is_atx_heading(line) {
+                self.push_segment(line.to_owned());
+                return index + 1;
+            }
+        }
+        self.scan_paragraph(index)
+    }
+
+    /// 空行までの行を 1 つの段落にする
+    fn scan_paragraph(&mut self, start: usize) -> usize {
+        let mut end = start + 1;
+        while end < self.lines.len()
+            && !self.lines[end].trim().is_empty()
+            && !(self.markdown && self.starts_other_block(end))
+        {
+            self.track_list(self.lines[end]);
+            end += 1;
+        }
+        self.push_segment(self.lines[start..end].join("\n"));
+        end
+    }
+
+    /// 段落を訳す単位として加える
+    ///
+    /// 文字や数字が無い段落 (`---` など) は訳さずに残す
+    fn push_segment(&mut self, text: String) {
+        if !text.chars().any(char::is_alphanumeric) {
+            self.blocks.push(Block::Raw(text));
+            return;
+        }
+        let index = self.segments.len();
+        self.segments.push(text);
+        self.blocks.push(Block::Text(vec![Part::Segment(index)]));
+    }
+
+    /// 段落の途中で別のまとまりが始まる行か
+    fn starts_other_block(&self, index: usize) -> bool {
+        let line = self.lines[index];
+        fence_open(line).is_some()
+            || html_block_start(line)
+            || is_atx_heading(line)
+            || self.is_table_start(index)
+    }
+
+    /// 箇条書きの中にいるかを更新する
+    fn track_list(&mut self, line: &str) {
+        let trimmed = line.trim_start();
+        if is_list_item(trimmed) {
+            self.in_list = true;
+        } else if line.len() == trimmed.len() {
+            self.in_list = false;
+        }
+    }
+
+    /// 訳さずに残すまとまりの終わりの位置 (次の行) を返す
+    fn raw_end(&mut self, index: usize) -> Option<usize> {
+        let line = self.lines[index];
+        if index == 0
+            && let Some(end) = self.front_matter_end()
+        {
+            return Some(end);
+        }
+        if let Some((byte, length)) = fence_open(line) {
+            let close = self.lines[index + 1..]
+                .iter()
+                .position(|candidate| is_fence_close(candidate, byte, length));
+            return Some(close.map_or(self.lines.len(), |offset| index + 1 + offset + 1));
+        }
+        if html_block_start(line) {
+            return Some(self.html_block_end(index));
+        }
+        if self.is_indented_code_start(index) {
+            return Some(self.indented_code_end(index));
+        }
+        if let Some(label) = reference_definition_label(line) {
+            self.labels.insert(label);
+            return Some(index + 1);
+        }
+        None
+    }
+
+    /// 先頭のフロントマターの終わりの位置を返す
+    fn front_matter_end(&self) -> Option<usize> {
+        let fence = self.lines[0].trim_end();
+        if fence != "---" && fence != "+++" {
+            return None;
+        }
+        self.lines[1..]
+            .iter()
+            .position(|line| {
+                let line = line.trim_end();
+                line == fence || (fence == "---" && line == "...")
+            })
+            .map(|offset| offset + 2)
+    }
+
+    /// HTML ブロックの終わりの位置を返す
+    ///
+    /// コメントは `-->` を含む行まで、それ以外は次の空行の手前まで
+    fn html_block_end(&self, index: usize) -> usize {
+        let line = self.lines[index].trim_start();
+        if let Some(rest) = line.strip_prefix("<!--") {
+            if rest.contains("-->") {
+                return index + 1;
+            }
+            return self.lines[index + 1..]
+                .iter()
+                .position(|candidate| candidate.contains("-->"))
+                .map_or(self.lines.len(), |offset| index + 1 + offset + 1);
+        }
+        self.lines[index..]
+            .iter()
+            .position(|candidate| candidate.trim().is_empty())
+            .map_or(self.lines.len(), |offset| index + offset)
+    }
+
+    /// 字下げコードブロックの始まりか
+    ///
+    /// 直前が空行 (または先頭) で、箇条書きの続きではないときだけ
+    fn is_indented_code_start(&self, index: usize) -> bool {
+        is_code_indented(self.lines[index])
+            && !self.in_list
+            && (index == 0 || self.lines[index - 1].trim().is_empty())
+    }
+
+    /// 字下げコードブロックの終わりの位置を返す (末尾の空行は含めない)
+    fn indented_code_end(&self, index: usize) -> usize {
+        let mut end = index;
+        while end < self.lines.len()
+            && (is_code_indented(self.lines[end]) || self.lines[end].trim().is_empty())
+        {
+            end += 1;
+        }
+        while end > index + 1 && self.lines[end - 1].trim().is_empty() {
+            end -= 1;
+        }
+        end
+    }
+
+    /// 表の始まり (見出し行と区切り行) か
+    fn is_table_start(&self, index: usize) -> bool {
+        self.lines[index].contains('|')
+            && self
+                .lines
+                .get(index + 1)
+                .is_some_and(|next| is_table_delimiter(next))
+    }
+
+    /// 表の終わりの位置を返す。表でなければ `None`
+    fn table_end(&self, index: usize) -> Option<usize> {
+        if !self.is_table_start(index) {
+            return None;
+        }
+        let rows = self.lines[index + 2..]
+            .iter()
+            .take_while(|line| !line.trim().is_empty() && line.contains('|'))
+            .count();
+        Some(index + 2 + rows)
+    }
+
+    /// 表をセルごとに訳す並びにして加える
+    fn push_table(&mut self, start: usize, end: usize) {
+        let mut parts = Vec::new();
+        for index in start..end {
+            if index > start {
+                push_literal(&mut parts, "\n");
+            }
+            let line = self.lines[index];
+            if index == start + 1 {
+                push_literal(&mut parts, line);
+                continue;
+            }
+            for (number, cell) in split_cells(line).into_iter().enumerate() {
+                if number > 0 {
+                    push_literal(&mut parts, "|");
+                }
+                if cell.chars().any(char::is_alphanumeric) {
+                    let lead = cell.len() - cell.trim_start().len();
+                    let trail = cell.len() - cell.trim_end().len();
+                    push_literal(&mut parts, &cell[..lead]);
+                    parts.push(Part::Cell(self.segments.len()));
+                    self.segments.push(cell.trim().to_owned());
+                    push_literal(&mut parts, &cell[cell.len() - trail..]);
+                } else {
+                    push_literal(&mut parts, cell);
+                }
+            }
+        }
+        self.blocks.push(Block::Text(parts));
+    }
+}
+
+// ======================================================================
+// プライベート関数
+// ======================================================================
+
+/// 空行 (と末尾の改行) を除く
+fn without_blank_lines(text: &str) -> String {
+    text.split('\n')
+        .filter(|line| !line.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// 直前が文字列なら連結し、そうでなければ新しく加える
+fn push_literal(parts: &mut Vec<Part>, text: &str) {
+    if text.is_empty() {
+        return;
+    }
+    if let Some(Part::Literal(last)) = parts.last_mut() {
+        last.push_str(text);
+    } else {
+        parts.push(Part::Literal(text.to_owned()));
+    }
+}
+
+/// 字下げの幅 (タブは `CODE_INDENT` 幅とする)
+fn indent_width(line: &str) -> usize {
+    line.chars()
+        .take_while(|ch| ch.is_whitespace())
+        .map(|ch| if ch == '\t' { CODE_INDENT } else { 1 })
+        .sum()
+}
+
+/// コードブロックとみなす字下げか
+fn is_code_indented(line: &str) -> bool {
+    !line.trim().is_empty() && indent_width(line) >= CODE_INDENT
+}
+
+/// 箇条書きの行頭か (`-` `*` `+` または `1.` `1)` のあとに空白)
+fn is_list_item(trimmed: &str) -> bool {
+    let mut chars = trimmed.chars();
+    match chars.next() {
+        Some('-' | '*' | '+') => chars.next().is_some_and(char::is_whitespace),
+        Some(first) if first.is_ascii_digit() => {
+            let rest = trimmed.trim_start_matches(|ch: char| ch.is_ascii_digit());
+            let mut rest = rest.chars();
+            matches!(rest.next(), Some('.' | ')')) && rest.next().is_some_and(char::is_whitespace)
+        }
+        _ => false,
+    }
+}
+
+/// `#` の見出し行か
+fn is_atx_heading(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    if line.len() - trimmed.len() > MAX_BLOCK_INDENT {
+        return false;
+    }
+    let hashes = trimmed.chars().take_while(|&ch| ch == '#').count();
+    (1..=6).contains(&hashes)
+        && trimmed[hashes..]
+            .chars()
+            .next()
+            .is_none_or(char::is_whitespace)
+}
+
+/// コードフェンスの開始行なら (記号, 長さ) を返す
+fn fence_open(line: &str) -> Option<(u8, usize)> {
+    let trimmed = line.trim_start();
+    let byte = *trimmed.as_bytes().first()?;
+    if byte != b'`' && byte != b'~' {
+        return None;
+    }
+    let length = trimmed.bytes().take_while(|&b| b == byte).count();
+    if length < MIN_FENCE {
+        return None;
+    }
+    // 情報文字列にバッククォートを含む行は、インラインコードの行
+    if byte == b'`' && trimmed[length..].contains('`') {
+        return None;
+    }
+    Some((byte, length))
+}
+
+/// コードフェンスの終了行か (開始と同じ記号で、同じ長さ以上、ほかに文字が無い)
+fn is_fence_close(line: &str, byte: u8, length: usize) -> bool {
+    let trimmed = line.trim();
+    trimmed.len() >= length && trimmed.bytes().all(|b| b == byte)
+}
+
+/// 訳さずに残す HTML ブロックの開始行か
+fn html_block_start(line: &str) -> bool {
+    let trimmed = line.trim_start();
+    if line.len() - trimmed.len() > MAX_BLOCK_INDENT || !trimmed.starts_with('<') {
+        return false;
+    }
+    if trimmed.starts_with("<!") || trimmed.starts_with("<?") {
+        return true;
+    }
+    let tag = trimmed[1..].strip_prefix('/').unwrap_or(&trimmed[1..]);
+    let name: String = tag
+        .chars()
+        .take_while(char::is_ascii_alphanumeric)
+        .map(|ch| ch.to_ascii_lowercase())
+        .collect();
+    let after = tag[name.len()..].chars().next();
+    BLOCK_TAGS.contains(&name.as_str())
+        && after.is_none_or(|ch| ch.is_whitespace() || ch == '>' || ch == '/')
+}
+
+/// 参照リンクの定義行 (`[name]: url`) なら、小文字にした名前を返す
+fn reference_definition_label(line: &str) -> Option<String> {
+    let trimmed = line.trim_start();
+    if line.len() - trimmed.len() > MAX_BLOCK_INDENT || trimmed.starts_with("[^") {
+        return None;
+    }
+    let rest = trimmed.strip_prefix('[')?;
+    let close = rest.find("]:")?;
+    let label = rest[..close].trim();
+    let target = rest[close + 2..].trim();
+    (!label.is_empty() && !label.contains('[') && !target.is_empty()).then(|| label.to_lowercase())
+}
+
+/// 表の区切り行 (`|---|:-:|`) か
+fn is_table_delimiter(line: &str) -> bool {
+    if !line.contains('|') || !line.contains('-') {
+        return false;
+    }
+    let cells: Vec<&str> = line
+        .trim()
+        .trim_matches('|')
+        .split('|')
+        .map(str::trim)
+        .collect();
+    cells.iter().all(|cell| {
+        let dashes = cell.trim_matches(':');
+        !dashes.is_empty() && dashes.bytes().all(|b| b == b'-')
+    })
+}
+
+/// 表の 1 行をセルに分ける (行頭・行末の `|` の外は空のセル)
+///
+/// `\|` とインラインコードの中の `|` では分けない
+fn split_cells(line: &str) -> Vec<&str> {
+    let bytes = line.as_bytes();
+    let runs = BacktickRuns::new(bytes);
+    let mut cells = Vec::new();
+    let mut start = 0;
+    let mut index = 0;
+    while index < bytes.len() {
+        match bytes[index] {
+            b'\\' => index += 2,
+            b'`' => {
+                index = runs.code_span_end(index).unwrap_or_else(|| {
+                    index + bytes[index..].iter().take_while(|&&b| b == b'`').count()
+                });
+            }
+            b'|' => {
+                cells.push(&line[start..index]);
+                index += 1;
+                start = index;
+            }
+            _ => index += 1,
+        }
+    }
+    cells.push(&line[start..]);
+    cells
+}
+
+/// 表のセルに入れる訳文を整える (改行を空白にし、`|` を逃がす)
+fn escape_cell(text: &str) -> String {
+    text.replace('\n', " ")
+        .replace("\\|", "|")
+        .replace('|', "\\|")
+}
+
+// ======================================================================
+// テスト
+// ======================================================================
+
+#[cfg(test)]
+mod tests;
