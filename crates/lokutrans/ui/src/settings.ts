@@ -5,9 +5,9 @@
 // ホットキーのキー入力待ちはバックエンドが持ち (待っている間はグローバルホットキーを止める)、
 // 押されたキーは `KeyboardEvent.code` のまま送る。設定画面を離れるとバックエンドが待ちをやめる
 
-import { call, element, fillOptions, textElement } from "./bridge";
-import { applyUpdateTitle, captureAction, descriptionOf, notifyTextDisabled } from "./settings-logic";
-import type { HotkeySlot, SettingsView, SettingToggle, ViewState } from "./state";
+import { call, element, fillOptions, textElement } from "./bridge.ts";
+import { applyUpdateTitle, captureAction, descriptionOf, notifyTextDisabled } from "./settings-logic.ts";
+import type { HotkeySlot, SettingsView, SettingToggle, ViewState } from "./state.ts";
 
 // ======================================================================
 // 定数と要素

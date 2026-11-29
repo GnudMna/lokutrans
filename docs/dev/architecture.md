@@ -137,7 +137,7 @@ crates/
       index.html       翻訳ウィンドウのページ (左端のナビゲーションと、テキスト・ファイル・履歴・用語集・設定の各画面)
       src/             外枠とテキストの画面 (`main.ts`。状態に依存する判定は `main-logic.ts` / `file-logic.ts` / `settings-logic.ts`)・画面ごとの描画と操作 (`file.ts` / `history.ts` / `glossary.ts` / `settings.ts`)・バックエンドとのやり取りと共通の部品 (`bridge.ts`)・右クリックのメニュー (`context-menu.ts`)・状態の型 (`state.ts` が公開する、Rust から生成した `generated/`)・見た目 (Fluent に寄せた共通の `style.css`、画面ごとの `file.css` / `history.css` / `glossary.css` / `settings.css`)
       scripts/        npm 依存のライセンス確認 (`check-licenses.mjs`)
-      test/           画面の判定のテスト (`node --test`。`*.test.ts`)
+      test/           画面のテスト (`node --test`。`*.test.ts`。判定は `*-logic.test.ts`、描画と操作は happy-dom へ `index.html` を読み込む `history.test.ts` などで、土台は `dom-harness.ts`。`ipc-contract.test.ts` は `fixtures/ipc-messages.json` で画面が送る操作を Rust の `UiMessage` と突き合わせる)
   lokutrans-updater/   更新の確認・検証・適用と更新プログラム (`lokutrans-updater.exe`)。
                        更新プログラムは単体で `%TEMP%` へコピーして動かすため、翻訳エンジンなど本体の依存を持たない
     Cargo.toml         更新処理のパッケージ (ライブラリ `lokutrans_updater` とバイナリ `lokutrans-updater`)

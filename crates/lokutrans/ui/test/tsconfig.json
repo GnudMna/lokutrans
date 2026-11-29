@@ -1,8 +1,7 @@
 {
   "extends": "../tsconfig.json",
   "compilerOptions": {
-    "types": ["node"],
-    "allowImportingTsExtensions": true
+    "types": ["node"]
   },
-  "include": [".", "../src/main-logic.ts", "../src/file-logic.ts", "../src/settings-logic.ts", "../src/state.ts"]
+  "include": [".", "../src"]
 }

@@ -66,6 +66,11 @@ export default defineConfig(
     rules: { "@typescript-eslint/no-unnecessary-type-parameters": "off" },
   },
   {
+    // テストの土台の byId も、型を付ける境界として呼び出し側の指定を信じる設計
+    files: ["test/dom-harness.ts"],
+    rules: { "@typescript-eslint/no-unnecessary-type-parameters": "off" },
+  },
+  {
     // 選択範囲のコピー・全選択は execCommand だけが、クリップボードの権限なしで
     // フォーカス中の欄の選択をそのまま扱える
     files: ["src/context-menu.ts"],

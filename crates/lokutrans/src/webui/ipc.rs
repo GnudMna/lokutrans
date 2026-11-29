@@ -249,6 +249,23 @@ mod tests {
             .expect("request")
     }
 
+    /// 画面のテストが使う操作の見本 (`ui/test/ipc-contract.test.ts` が画面の送る操作と突き合わせる) をすべて読めること
+    #[test]
+    fn parse_reads_every_sample_the_ui_sends() {
+        let samples: Vec<serde_json::Value> =
+            serde_json::from_str(include_str!("../../ui/test/fixtures/ipc-messages.json"))
+                .expect("見本は JSON の配列");
+        assert_ne!(samples.len(), 0, "見本が空です");
+        let page = "http://lokutrans.localhost/index.html";
+        for sample in samples {
+            let body = sample.to_string();
+            assert!(
+                parse(&request(page, &body)).is_some(),
+                "読めない操作です: {body}"
+            );
+        }
+    }
+
     /// 引数の無い操作と引数付きの操作を読めること
     #[test]
     fn parse_reads_commands_with_and_without_fields() {
