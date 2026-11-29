@@ -6,7 +6,7 @@ resolver = "3"
 
 # 版はワークスペースで共有する (更新プログラムは自身の版を本体の版とみなす)
 [workspace.package]
-version = "0.0.0"
+version = "1.0.0"
 edition = "2024"
 rust-version = "1.100"
 authors = ["GnudMna"]
