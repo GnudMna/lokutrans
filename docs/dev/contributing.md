@@ -67,9 +67,24 @@ git branch -m <prefix>/<kebab-case>
 
 - コミットメッセージは `<Type>: <日本語の要約>`。Type は上表の `Feat` / `Update` / `Fix` / `Refactor` / `Perf` / `Test` / `Docs` / `Chore` / `Security` (リリースは `Release: v{version}`)
 - 要約は体言止めで、不具合は症状と修正を書く。句点は付けない
-- 1 コミット 1 目的にする。コードを変えたら、対応するテスト・ドキュメントと、[CLAUDE.md のドキュメント同期](../../CLAUDE.md#ドキュメント同期) の対象を同じコミットに含める
+- 1 コミット 1 目的にする。コードを変えたら、対応するテスト・ドキュメントと、[ドキュメントの同期](#ドキュメントの同期) の対象を同じコミットに含める
 - 利用者に影響する変更は [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` に同じコミットで追記する。書き方は CHANGELOG.md 冒頭の規約に従う
 - [Git フック](quality.md#git-フック) を有効にしておく。`--no-verify` や `LOKUTRANS_SKIP_HOOK` でのスキップは、原因が分かっていて Pull Request に理由を書けるときだけにする
+
+### ドキュメントの同期
+
+変更と同じブランチで、対応する文書も更新します。この表が同期の対象を定める唯一の場所です (CLAUDE.md や他の文書には複製しません)。
+
+| 変更 | 更新先 |
+| :--- | :--- |
+| 利用者に見える変更 | [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` (スキル `/changelog`) |
+| 挙動の説明が変わる | `docs/user/` の該当ページ |
+| `crates/lokutrans/src/engine/models/spec.rs` の固定 revision・SHA-256 | [`docs/user/models.md`](../user/models.md) の表 (インストール済み環境で再取得が走る点にも注意) |
+| ディレクトリ構成・アーキテクチャ | [構成とアーキテクチャ](architecture.md) の「ディレクトリ構成」「アーキテクチャ」 |
+| 画面へ送る Rust の型 (`webui/view*`) | `cargo test -p lokutrans --features ts-export --bin lokutrans export_bindings` で `crates/lokutrans/ui/src/generated/` を書き出し直してコミット |
+| `unsafe` を許可するファイル | [品質チェック](quality.md#lint-方針) の「Lint 方針」 |
+| Git 運用 (ブランチ・コミット・PR・フック) | このページ |
+| `.claude/` の構成 | [構成とアーキテクチャ](architecture.md) のディレクトリ構成 |
 
 ### Pull Request
 

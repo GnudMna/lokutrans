@@ -15,10 +15,10 @@ Lokutrans の開発者向けドキュメントです。利用者向けの説明�
 
 ## 開発の流れ
 
-1. `origin/develop` を取得し、そこから作業ブランチを切る (`git fetch origin develop` のうえ `git switch -c <prefix>/<kebab-case> origin/develop`)。ブランチ名は `feature/...` / `fix/...` / `refactor/...` / `chore/...` / `docs/...` (リリースは `release/v{version}`)
+1. 最新の `origin/develop` から作業ブランチを切る (名前の付け方と手順は [ブランチ](contributing.md#ブランチ) と [worktree](contributing.md#worktree))
 2. 変更したら最低限 `cargo fmt`・`cargo clippy --all-targets -- -D warnings`・`cargo test --all-targets` を通す。仕上げに `./scripts/windows/check.ps1`
-3. 利用者に見える変更は [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` に追記する (`Added` / `Changed` / `Fixed` / `Security` など。書き方は CHANGELOG.md 冒頭の記載規約に従う)。挙動の説明が変わるなら `docs/user/` も直す。構成やアーキテクチャが変わったら [ディレクトリ構成](architecture.md#ディレクトリ構成) と [アーキテクチャ](architecture.md#アーキテクチャ) も直す
-4. コミットメッセージは `種別: 日本語の要約`。種別は `Feat` / `Fix` / `Update` / `Refactor` / `Perf` / `Test` / `Docs` / `Chore` / `Security` / `Release`
-5. `origin` (Gitea) で `develop` 向けの PR を作る (Squash でマージ)。`main` はリリース用。詳細は [開発の進め方](contributing.md)
+3. 変更に対応する文書を同じブランチで更新する (対象は [ドキュメントの同期](contributing.md#ドキュメントの同期))。利用者に見える変更は [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` に追記する
+4. コミットメッセージは `種別: 日本語の要約` にする ([コミット](contributing.md#コミット))
+5. `origin` (Gitea) で `develop` 向けの PR を作る ([Pull Request](contributing.md#pull-request))
 
 依存を追加するときは [`deny.toml`](../../deny.toml) のライセンス方針に合うか確かめてください。`unsafe` を新たに使う場合は [Lint 方針](quality.md#lint-方針) の許可リストに加える必要があり、事前に相談してください。

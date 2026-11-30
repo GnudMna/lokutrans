@@ -6,16 +6,14 @@ Lokutrans は FuguMT / quickmt (CTranslate2) を使う完全ローカルの日�
 
 ## 構成
 
-- `Cargo.toml` — ワークスペースだけを定める (パッケージは持たない)。版・依存の版 (`[workspace.dependencies]`)・Lint 方針・プロファイルをここで共有し、各クレートは `workspace = true` で参照する
-- `crates/lokutrans/` — 本体。`src/` がクレート (ライブラリ `lib.rs` + バイナリ `main.rs`)。`webui/` が UI (状態・操作・ウィンドウ)、`desktop/` がトレイ・ホットキー・クリップボード・ファイル翻訳のジョブなど画面に依存しない統合、`engine/` が判定・分割・推論・PDF 翻訳 (`engine/pdf/`)、`persist/` が原子的保存 (クレート非公開)
-- `crates/lokutrans-updater/` — 更新の確認・検証・適用と更新プログラム (`lokutrans-updater.exe`。進行と成否の画面)。本体は `lokutrans::update` として再公開する。更新プログラムは `%TEMP%` へ単体でコピーして動かすため、本体のクレートや翻訳エンジンに依存させない。署名の公開鍵は同クレートの `build.rs` が埋め込む。リポジトリ直下での引数なしの `cargo build` / `test` / `clippy` は両方を対象にする
-- `crates/lokutrans/tests/` — 本体の公開 API の結合テスト。実モデルは使わず、ファイル翻訳は `TranslatorService::with_stub_translator` の固定応答で通す (`glossary_model.rs` のみ実モデルを使う `#[ignore]`)。入力耐性は proptest (`robustness.rs` と各モジュールの `property_tests.rs`)
-- `crates/lokutrans/ui/` — 画面 (Vite + TypeScript)。`ui/dist` を本体の build.rs が exe へ埋め込む
-- `assets/`・`wix/`・`keys/`・`docs/`・`scripts/` — 両クレートや配布物で共有するため、リポジトリ直下に置く。cargo は直下で実行する (スクリプトも直下へ移ってから実行する)
-- `docs/user/` — 利用者向けドキュメント (mdBook 原稿)。MSI / ポータブル ZIP に HTML で同梱する
-- `docs/dev/` — 開発者向けドキュメント (通常の Markdown。配布物には同梱しない)
-- `scripts/windows/` — 開発者向けエントリポイント (PowerShell 7)。実処理は `scripts/common/` に置く
-- `keys/update-signing/` — 更新署名の公開鍵 (`*.pub`) のみ
+ディレクトリ構成・モジュールの責務・アーキテクチャは [docs/dev/architecture.md](docs/dev/architecture.md) が唯一の説明で、ここには複製しない。作業時に間違えやすい点だけを挙げる。
+
+- ワークスペースは `crates/lokutrans/` (本体) と `crates/lokutrans-updater/` (更新プログラム) の 2 クレート。ルートの `Cargo.toml` は版・依存の版・Lint 方針・プロファイルを共有するだけで、各クレートは `workspace = true` で参照する。リポジトリ直下での引数なしの `cargo build` / `test` / `clippy` は両方を対象にする
+- 更新プログラムは `%TEMP%` へ単体でコピーして動かすため、本体のクレートや翻訳エンジンに依存させない。署名の公開鍵は同クレートの `build.rs` が埋め込む
+- 画面に依存しない処理 (Win32・スレッド・文言) は `webui/` ではなく `desktop/` に置く
+- 結合テスト (`crates/lokutrans/tests/`) は実モデルを使わず、ファイル翻訳は `TranslatorService::with_stub_translator` の固定応答で通す。実モデルを使うのは `glossary_model.rs` (`#[ignore]`) だけ
+- `assets/`・`wix/`・`keys/`・`docs/`・`scripts/` は両クレートや配布物で共有するため直下に置く。cargo もスクリプトも直下で実行する
+- `docs/user/` は mdBook 原稿 (MSI / ポータブル ZIP に同梱)、`docs/dev/` は開発者向け (同梱しない)。`keys/update-signing/` には公開鍵 (`*.pub`) のみ置く
 
 ## コマンド
 
@@ -55,26 +53,15 @@ cargo fmt
 
 ## ドキュメント同期
 
-変更と同じブランチで、対応する文書も更新する。
-
-| 変更 | 更新先 |
-| :--- | :--- |
-| 利用者に見える変更 | [CHANGELOG.md](CHANGELOG.md) の `Unreleased` (スキル `/changelog`) |
-| 挙動の説明が変わる | `docs/user/` の該当ページ |
-| `crates/lokutrans/src/engine/models/spec.rs` の固定 revision・SHA-256 | `docs/user/models.md` の表 (インストール済み環境で再取得が走る点にも注意) |
-| ディレクトリ構成・アーキテクチャ | docs/dev/architecture.md の「ディレクトリ構成」「アーキテクチャ」 |
-| 画面へ送る Rust の型 (`webui/view*`) | `cargo test -p lokutrans --features ts-export --bin lokutrans export_bindings` で `crates/lokutrans/ui/src/generated/` を書き出し直してコミット |
-| `unsafe` を許可するファイル | docs/dev/quality.md の「Lint 方針」 |
-| Git 運用 (ブランチ・コミット・PR・フック) | docs/dev/contributing.md |
-| `.claude/` の構成 | この CLAUDE.md と docs/dev/architecture.md のディレクトリ構成 |
+変更と同じブランチで対応する文書も更新する。対象の一覧は [docs/dev/contributing.md](docs/dev/contributing.md#ドキュメントの同期) にだけ置く (ここに表を複製しない)。書き足す文書の置き場所と文体は `.claude/rules/docs.md` に従う。
 
 ## Git
 
-ブランチ名 (prefix の一覧)・ブランチの流れ・コミットメッセージ・PR の書き方は [docs/dev/contributing.md](docs/dev/contributing.md) に従う。
+ブランチ名・ブランチの流れ・コミットメッセージ・PR の書き方は [docs/dev/contributing.md](docs/dev/contributing.md) に従う。
 
 - ブランチは `develop` を checkout / pull せず、`git fetch origin develop` のうえ `origin/develop` から切る (`git switch -c <prefix>/<kebab-case> origin/develop`)。`main` はリリース用
-- ブランチ名: `feature/...` / `fix/...` / `refactor/...` / `perf/...` / `chore/...` / `docs/...` / `test/...` / `security/...` / `release/v{version}`。新機能の prefix は `feat` ではなく `feature`。worktree の自動命名ブランチは最初のコミットの前に `git branch -m` で改める
-- コミットメッセージは `種別: 日本語の要約` 形式。種別は `Feat` / `Fix` / `Update` / `Refactor` / `Perf` / `Test` / `Docs` / `Chore` / `Security` / `Release`
+- 新機能の prefix は `feat` ではなく `feature`。worktree の自動命名ブランチは最初のコミットの前に `git branch -m` で改める
+- コミットメッセージは `種別: 日本語の要約` 形式 (種別は contributing.md の表)
 - PR は `origin` (Gitea) で `develop` 向けに作り、Squash でマージする (本文は `.github/PULL_REQUEST_TEMPLATE.md` に沿う)。リリースの `release/v*` → `main` と `main` → `develop` は Merge Commit。`github` リモートへは指示がない限り push しない
 - Git フックは `./scripts/windows/install-hooks.ps1` で有効化する (`scripts/git/hooks/`: pre-commit は `cargo fmt --check`、pre-push は `check.ps1`)。スキップは `LOKUTRANS_SKIP_HOOK=1`
 - リリースは `scripts/windows/release.ps1` を使う (手順は docs/dev/release.md)
