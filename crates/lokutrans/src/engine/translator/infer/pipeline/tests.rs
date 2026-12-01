@@ -198,6 +198,7 @@ impl InferenceBackend for MockBackend {
         &mut self,
         direction: TranslationDirection,
         batch: &[&str],
+        _cancel: &AtomicBool,
     ) -> Result<Vec<(String, bool)>, Error> {
         let cut = self.reported_cut.unwrap_or(false);
         Ok(self

@@ -28,7 +28,7 @@ use crate::error::{Error, ModelError, TranslateError};
 use crate::glossary::Glossary;
 use crate::models::{ModelFamily, TokenizerSpec, spec};
 use cpu::Parallelism;
-use llama::{LlamaServer, StartError};
+use llama::{LlamaServer, RequestError, StartError};
 use pipeline::{
     Granularity, InferenceBackend, TRANSLATE_BATCH_SENTENCES, run_inference_path,
     run_segments_path, translate_progress_text,
@@ -597,24 +597,7 @@ impl InferenceBackend for InferWorker {
         direction: TranslationDirection,
         batch: &[&str],
     ) -> Result<Vec<String>, Error> {
-        if self.family.uses_llama() {
-            let server = self
-                .llama
-                .as_ref()
-                .ok_or(TranslateError::ModelNotLoaded(direction))?;
-            return batch
-                .iter()
-                .map(|text| {
-                    server
-                        .translate(text, direction)
-                        .map(|reply| reply.text)
-                        .map_err(|detail| {
-                            log::error!("{detail}");
-                            TranslateError::Inference(INFERENCE_FAILED_MESSAGE.to_owned()).into()
-                        })
-                })
-                .collect();
-        }
+        // `llama-server` の系統は読み込み済みのモデルを持たず、`translate_batch_flagged` で訳す
         let model = self.loaded_model(direction)?;
         let options = translation_options(self.beam_size);
         let translated = model
@@ -629,6 +612,7 @@ impl InferenceBackend for InferWorker {
         &mut self,
         direction: TranslationDirection,
         batch: &[&str],
+        cancel: &AtomicBool,
     ) -> Result<Vec<(String, bool)>, Error> {
         if !self.family.uses_llama() {
             return Ok(self
@@ -645,11 +629,14 @@ impl InferenceBackend for InferWorker {
             .iter()
             .map(|text| {
                 server
-                    .translate(text, direction)
+                    .translate(text, direction, cancel)
                     .map(|reply| (reply.text, reply.truncated))
-                    .map_err(|detail| {
-                        log::error!("{detail}");
-                        TranslateError::Inference(INFERENCE_FAILED_MESSAGE.to_owned()).into()
+                    .map_err(|error| match error {
+                        RequestError::Cancelled => Error::Cancelled,
+                        RequestError::Failed(detail) => {
+                            log::error!("{detail}");
+                            TranslateError::Inference(INFERENCE_FAILED_MESSAGE.to_owned()).into()
+                        }
                     })
             })
             .collect()

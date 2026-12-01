@@ -1,24 +1,29 @@
 //! `llama-server` (llama.cpp) を子プロセスで動かし、Hy-MT3 で訳す
 //!
 //! 空いているループバックのポートと起動ごとの API キーで起動し、HTTP で 1 件ずつ訳させる
+//! 応答はストリーミングで受け、推論中でも取り消せるようにする
 //! `CTranslate2` と同じプロセスへ別の OpenMP を読み込まないよう、推論は別プロセスに分ける
 
 mod job;
 mod prompt;
 
 use std::fmt::Write as _;
+use std::io::{BufRead, BufReader};
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
 use crate::detect::TranslationDirection;
 use job::KillOnCloseJob;
-use prompt::{Reply, parse_reply, request_body};
+use prompt::{Reply, parse_chunk, request_body};
 
 // ======================================================================
 // 定数
@@ -45,6 +50,8 @@ const HEALTH_POLL: Duration = Duration::from_millis(200);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 /// 1 件の依頼の上限。長い段落を遅い CPU で訳しても収まる長さ
 const REQUEST_TIMEOUT: Duration = Duration::from_mins(10);
+/// 応答を待つあいだ取り消し印を確かめる間隔
+const CANCEL_POLL: Duration = Duration::from_millis(50);
 /// ポートの取り合いで起動に失敗したときに試す回数
 const START_ATTEMPTS: usize = 2;
 /// 子プロセスにコンソールの窓を出さない (`CREATE_NO_WINDOW`)
@@ -64,6 +71,15 @@ pub(super) enum StartError {
     /// 準備を待つあいだに取り消された
     Cancelled,
     /// 起動できなかった。説明は原文を含まない
+    Failed(String),
+}
+
+/// 翻訳の依頼が訳文を返さなかった理由
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(super) enum RequestError {
+    /// 応答を待つあいだに取り消された
+    Cancelled,
+    /// 通信か応答の読み取りに失敗した。説明は原文を含まない
     Failed(String),
 }
 
@@ -207,7 +223,7 @@ impl LlamaServer {
                     START_TIMEOUT.as_secs()
                 )));
             }
-            std::thread::sleep(HEALTH_POLL);
+            thread::sleep(HEALTH_POLL);
         }
     }
 
@@ -247,23 +263,26 @@ impl LlamaServer {
     /// * `self` - 起動済みのサーバー
     /// * `text` - 訳す原文 (用語集の退避後)
     /// * `direction` - 翻訳方向
+    /// * `cancel` - 取り消し印
     ///
     /// # Returns
-    /// * `Result<Reply, String>` - 訳文と、出力上限で切れたか
+    /// * `Result<Reply, RequestError>` - 訳文と、出力上限で切れたか
     ///
     /// # Errors
-    /// 通信に失敗した、または応答の形が違う場合。説明は原文を含まない
+    /// 取り消された、通信に失敗した、または応答の形が違う場合。説明は原文を含まない
     pub(super) fn translate(
         &self,
         text: &str,
         direction: TranslationDirection,
-    ) -> Result<Reply, String> {
+        cancel: &AtomicBool,
+    ) -> Result<Reply, RequestError> {
         request_translation(
             &self.agent,
             &self.base_url,
             &self.authorization,
             text,
             direction,
+            cancel,
         )
     }
 }
@@ -354,28 +373,117 @@ fn random_api_key() -> Result<String, getrandom::Error> {
     Ok(key)
 }
 
-/// `/v1/chat/completions` へ 1 件の翻訳を依頼する
+/// `/v1/chat/completions` へ 1 件の翻訳を依頼し、取り消されたら応答を待たずに戻る
+///
+/// HTTP の読み取りは次のデータが届くまで戻らないため、別のスレッドで行う。
+/// 取り消すと、そのスレッドは次のデータが届いた時点で接続を閉じ、`llama-server` は切断を見て推論をやめる。
+/// サーバーは落とさないので、次の翻訳はモデルを読み込み直さない
 ///
 /// # Errors
-/// 通信に失敗した、または応答の形が違う場合。説明は原文を含まない
+/// 取り消された、通信に失敗した、または応答の形が違う場合。説明は原文を含まない
 fn request_translation(
     agent: &ureq::Agent,
     base_url: &str,
     authorization: &str,
     text: &str,
     direction: TranslationDirection,
+    cancel: &AtomicBool,
+) -> Result<Reply, RequestError> {
+    if cancel.load(Ordering::Relaxed) {
+        return Err(RequestError::Cancelled);
+    }
+    let abandoned = Arc::new(AtomicBool::new(false));
+    let (sender, receiver) = mpsc::channel();
+    let request = {
+        let agent = agent.clone();
+        let url = format!("{base_url}/v1/chat/completions");
+        let authorization = authorization.to_owned();
+        let body = request_body(text, direction);
+        let abandoned = Arc::clone(&abandoned);
+        move || {
+            let reply = stream_reply(&agent, &url, &authorization, &body, &abandoned);
+            // 取り消して戻ったあとは受け取り手がいないため、送れなくてよい
+            let _ = sender.send(reply);
+        }
+    };
+    thread::Builder::new()
+        .name("lokutrans-llama".to_owned())
+        .spawn(request)
+        .map_err(|error| {
+            RequestError::Failed(format!("依頼のスレッドを起動できませんでした: {error}"))
+        })?;
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            abandoned.store(true, Ordering::Relaxed);
+            return Err(RequestError::Cancelled);
+        }
+        match receiver.recv_timeout(CANCEL_POLL) {
+            Ok(reply) => return reply.map_err(RequestError::Failed),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => {
+                return Err(RequestError::Failed(format!(
+                    "{LLAMA_SERVER_EXE} への依頼が結果なしで終わりました"
+                )));
+            }
+        }
+    }
+}
+
+/// 依頼を送り、ストリーミングの応答を読み切る
+///
+/// # Errors
+/// 通信に失敗した、応答の形が違う、または `abandoned` が立って読むのをやめた場合。説明は原文を含まない
+fn stream_reply(
+    agent: &ureq::Agent,
+    url: &str,
+    authorization: &str,
+    body: &Value,
+    abandoned: &AtomicBool,
 ) -> Result<Reply, String> {
-    let url = format!("{base_url}/v1/chat/completions");
     let mut response = agent
-        .post(&url)
+        .post(url)
         .header("Authorization", authorization)
-        .send_json(request_body(text, direction))
+        .send_json(body)
         .map_err(|error| format!("{LLAMA_SERVER_EXE} への依頼に失敗しました: {error}"))?;
-    let body: Value = response
-        .body_mut()
-        .read_json()
-        .map_err(|error| format!("{LLAMA_SERVER_EXE} の応答を読めませんでした: {error}"))?;
-    parse_reply(&body).ok_or_else(|| format!("{LLAMA_SERVER_EXE} の応答の形が違います"))
+    // 途中で戻ると `response` が落ち、読み残しのある接続は再利用されずに閉じる
+    read_stream(BufReader::new(response.body_mut().as_reader()), abandoned)
+}
+
+/// Server-Sent Events の応答から訳文を組み立てる
+///
+/// # Errors
+/// 読み取りの失敗、サーバーのエラー、形の違い、終了理由が届く前の切断、または `abandoned` が立った場合。
+/// 説明は原文を含まない
+fn read_stream(reader: impl BufRead, abandoned: &AtomicBool) -> Result<Reply, String> {
+    let mut text = String::new();
+    let mut finish_reason = None;
+    for line in reader.lines() {
+        if abandoned.load(Ordering::Relaxed) {
+            return Err("取り消されたため応答を読むのをやめました".to_owned());
+        }
+        let line =
+            line.map_err(|error| format!("{LLAMA_SERVER_EXE} の応答を読めませんでした: {error}"))?;
+        // エラーの内容は原文を含み得るため、説明に入れない
+        if line.starts_with("error:") {
+            return Err(format!("{LLAMA_SERVER_EXE} が推論中にエラーを返しました"));
+        }
+        let Some(data) = line.strip_prefix("data:").map(str::trim) else {
+            continue;
+        };
+        if data == "[DONE]" {
+            break;
+        }
+        let chunk =
+            parse_chunk(data).ok_or_else(|| format!("{LLAMA_SERVER_EXE} の応答の形が違います"))?;
+        text.push_str(&chunk.content);
+        finish_reason = chunk.finish_reason.or(finish_reason);
+    }
+    let finish_reason =
+        finish_reason.ok_or_else(|| format!("{LLAMA_SERVER_EXE} の応答が途中で切れました"))?;
+    Ok(Reply {
+        text: text.trim().to_owned(),
+        truncated: finish_reason == "length",
+    })
 }
 
 /// ループバックのサーバー向けの HTTP クライアント
@@ -396,10 +504,17 @@ fn loopback_agent() -> ureq::Agent {
 
 #[cfg(test)]
 mod tests {
-    use std::io::{BufRead, BufReader, Read, Write};
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
 
     use super::*;
     use crate::test_support::TempDir;
+
+    /// 偽のサーバーが返すストリーミング応答のヘッダー。本文は接続を閉じて終える
+    const STREAM_HEAD: &str =
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n";
+    /// 偽のサーバーが相手の動きを待つ上限
+    const SERVER_WAIT: Duration = Duration::from_secs(10);
 
     /// 起動引数がループバック・文脈長を指定し、API キーを含まず、スレッド数 0 では省くこと
     #[test]
@@ -480,33 +595,25 @@ mod tests {
         assert_eq!(result.err(), Some(StartError::Cancelled));
     }
 
-    /// API キーを付けて依頼し、応答から訳文を取り出すこと
+    /// API キーを付けて依頼し、ストリーミングの応答から訳文を組み立てること
     #[test]
     fn request_translation_sends_key_and_reads_reply() {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
-        let port = listener.local_addr().expect("addr").port();
-        let server = std::thread::spawn(move || {
-            let (mut stream, _) = listener.accept().expect("accept");
-            let request = read_request(&mut stream);
-            let reply =
-                r#"{"choices":[{"message":{"content":" こんにちは。 "},"finish_reason":"stop"}]}"#;
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}",
-                reply.len()
-            )
-            .expect("write");
-            request
+        let (base_url, server) = serve_once(|stream| {
+            let events = concat!(
+                r#"data: {"choices":[{"delta":{"role":"assistant","content":null}}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{"content":" こんにちは"},"finish_reason":null}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{"content":"。 "},"finish_reason":null}]}"#,
+                "\n\n",
+                r#"data: {"choices":[{"delta":{},"finish_reason":"stop"}]}"#,
+                "\n\n",
+                "data: [DONE]\n\n",
+            );
+            write!(stream, "{STREAM_HEAD}{events}").expect("write");
         });
 
-        let reply = request_translation(
-            &loopback_agent(),
-            &format!("http://127.0.0.1:{port}"),
-            "Bearer secret",
-            "Hello.",
-            TranslationDirection::EnJa,
-        )
-        .expect("translate");
+        let reply = request(&base_url, &AtomicBool::new(false)).expect("translate");
         assert_eq!(reply.text, "こんにちは。");
         assert!(!reply.truncated);
 
@@ -520,8 +627,116 @@ mod tests {
         assert!(request.contains("into Japanese"));
     }
 
+    /// 応答が始まる前でも、取り消せば待たずに戻ること
+    #[test]
+    fn request_translation_returns_when_cancelled_before_response() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (release, released) = mpsc::channel::<()>();
+        let flag = Arc::clone(&cancel);
+        let (base_url, server) = serve_once(move |_stream| {
+            // 依頼を受け取ってから取り消し、何も返さずに待たせる
+            flag.store(true, Ordering::Relaxed);
+            let _ = released.recv_timeout(SERVER_WAIT);
+        });
+
+        let started = Instant::now();
+        assert_eq!(request(&base_url, &cancel), Err(RequestError::Cancelled));
+        assert!(started.elapsed() < SERVER_WAIT);
+
+        drop(release);
+        server.join().expect("server");
+    }
+
+    /// 訳出の途中で取り消すと、接続を閉じること
+    ///
+    /// `llama-server` は切断を見て推論をやめる
+    #[test]
+    fn request_translation_closes_connection_when_cancelled_mid_stream() {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&cancel);
+        let (closed_sender, closed) = mpsc::channel();
+        let (base_url, server) = serve_once(move |stream| {
+            let event = concat!(r#"data: {"choices":[{"delta":{"content":"あ"}}]}"#, "\n\n");
+            write!(stream, "{STREAM_HEAD}").expect("head");
+            flag.store(true, Ordering::Relaxed);
+            // 生成を続けるサーバーを模し、書き込めなくなるまで送り続ける
+            let deadline = Instant::now() + SERVER_WAIT;
+            while Instant::now() < deadline {
+                if stream.write_all(event.as_bytes()).is_err() {
+                    let _ = closed_sender.send(());
+                    return;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+        });
+
+        assert_eq!(request(&base_url, &cancel), Err(RequestError::Cancelled));
+        closed.recv_timeout(SERVER_WAIT).expect("connection closed");
+        server.join().expect("server");
+    }
+
+    /// 取り消し印が立っていれば依頼を送らないこと
+    #[test]
+    fn request_translation_skips_when_already_cancelled() {
+        // つながらない宛先を使う。送っていれば失敗が返る
+        let result = request("http://127.0.0.1:0", &AtomicBool::new(true));
+        assert_eq!(result, Err(RequestError::Cancelled));
+    }
+
+    /// 出力上限で終わった応答は、切れた訳とすること
+    #[test]
+    fn read_stream_marks_length_as_truncated() {
+        let events = r#"data: {"choices":[{"delta":{"content":"途中"},"finish_reason":"length"}]}"#;
+        let reply = read_stream(events.as_bytes(), &AtomicBool::new(false)).expect("reply");
+        assert_eq!(reply.text, "途中");
+        assert!(reply.truncated);
+    }
+
+    /// 終了理由の前に切れた応答とエラーの応答は失敗にすること
+    #[test]
+    fn read_stream_rejects_incomplete_or_error_response() {
+        for events in [
+            r#"data: {"choices":[{"delta":{"content":"途中"}}]}"#,
+            r#"error: {"message":"failed"}"#,
+            r#"data: {"error":{"message":"failed"}}"#,
+            "",
+        ] {
+            let result = read_stream(events.as_bytes(), &AtomicBool::new(false));
+            assert!(result.is_err(), "{events}");
+        }
+    }
+
+    /// テスト用の依頼を送る
+    fn request(base_url: &str, cancel: &AtomicBool) -> Result<Reply, RequestError> {
+        request_translation(
+            &loopback_agent(),
+            base_url,
+            "Bearer secret",
+            "Hello.",
+            TranslationDirection::EnJa,
+            cancel,
+        )
+    }
+
+    /// 1 回だけ接続を受け、依頼を読んでから `respond` で応じるサーバーを立てる
+    ///
+    /// 戻り値は接続先と、受け取った依頼を返すスレッド
+    fn serve_once(
+        respond: impl FnOnce(&mut TcpStream) + Send + 'static,
+    ) -> (String, thread::JoinHandle<String>) {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        let server = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().expect("accept");
+            let request = read_request(&mut stream);
+            respond(&mut stream);
+            request
+        });
+        (format!("http://127.0.0.1:{port}"), server)
+    }
+
     /// ヘッダーと `Content-Length` 分の本文を読む
-    fn read_request(stream: &mut std::net::TcpStream) -> String {
+    fn read_request(stream: &mut TcpStream) -> String {
         let mut reader = BufReader::new(stream);
         let mut head = String::new();
         let mut length = 0_usize;

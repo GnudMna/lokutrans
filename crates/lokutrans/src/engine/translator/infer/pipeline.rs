@@ -1,7 +1,7 @@
 //! 判定・分割・バッチ推論・結合までの推論経路
 //!
 //! モデル読み込みと 1 バッチの推論は `InferenceBackend` に任せ、経路だけを持つ
-//! 改行・空行・行頭記号は `TextLayout` で保ち、取り消しはバッチの合間で見る
+//! 改行・空行・行頭記号は `TextLayout` で保ち、取り消しはバッチの合間で見る (推論の途中で止められる裏側は推論中も見る)
 //! 自動判定は文ごとに行い、方向ごとにまとめて訳す
 //! 長い文は `SegmentPlan` で節に分けて訳し、文ごとにまとめ直す
 
@@ -126,16 +126,18 @@ pub(super) trait InferenceBackend {
     /// * `self` - 推論バックエンド
     /// * `direction` - 使う方向
     /// * `batch` - このバッチの文
+    /// * `cancel` - 取り消し印。推論の途中で止められる裏側だけが見る
     ///
     /// # Returns
     /// * `Result<Vec<(String, bool)>, Error>` - 文ごとの翻訳と、切れたか
     ///
     /// # Errors
-    /// `translate_batch` と同じ
+    /// `translate_batch` と同じ。推論の途中で取り消された場合は `Cancelled`
     fn translate_batch_flagged(
         &mut self,
         direction: TranslationDirection,
         batch: &[&str],
+        _cancel: &AtomicBool,
     ) -> Result<Vec<(String, bool)>, Error> {
         Ok(self
             .translate_batch(direction, batch)?
@@ -499,8 +501,9 @@ impl<B: InferenceBackend> InferenceBackend for ProgressOffset<'_, B> {
         &mut self,
         direction: TranslationDirection,
         batch: &[&str],
+        cancel: &AtomicBool,
     ) -> Result<Vec<(String, bool)>, Error> {
-        self.inner.translate_batch_flagged(direction, batch)
+        self.inner.translate_batch_flagged(direction, batch, cancel)
     }
 
     fn reports_truncation(&self) -> bool {
@@ -594,7 +597,7 @@ fn translate_group(
     let translated =
         map_batches_cancellable(&batches, missing.len(), cancel, |from, to, _, batch| {
             backend.on_progress(reused + from, reused + to, pieces.len());
-            let flagged = backend.translate_batch_flagged(direction, batch)?;
+            let flagged = backend.translate_batch_flagged(direction, batch, cancel)?;
             // 切れた訳は途中経過に残さず、再開時に訳し直す
             if let Some(store) = resume
                 && flagged.len() == batch.len()

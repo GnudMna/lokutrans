@@ -110,16 +110,16 @@ impl TranslationOutput {
 
 /// 進行中の翻訳を待つハンドル
 ///
-/// `cancel` でバッチの合間に中断できる。いま推論中のバッチは最後まで走る
+/// `cancel` で中断できる。`CTranslate2` はバッチの合間で止まり、Hy-MT3 は推論の途中でも止まる
 pub struct TranslationJob {
     rx: Receiver<Result<TranslationOutput, Error>>,
     cancel: Arc<AtomicBool>,
 }
 
 impl TranslationJob {
-    /// バッチの合間で翻訳を止めるよう印を付ける
+    /// 翻訳を止めるよう印を付ける
     ///
-    /// いま推論中のバッチは最後まで走る
+    /// `CTranslate2` はいま推論中のバッチを最後まで走らせる。Hy-MT3 は推論の途中でも打ち切る
     ///
     /// # Arguments
     /// * `self` - 進行中の翻訳ハンドル
@@ -164,7 +164,7 @@ pub struct SegmentProgress {
 
 /// 進行中の段落翻訳を待つハンドル
 ///
-/// `cancel` でバッチの合間に中断できる。いま推論中のバッチは最後まで走る
+/// `cancel` で中断できる。`CTranslate2` はバッチの合間で止まり、Hy-MT3 は推論の途中でも止まる
 pub struct SegmentsJob {
     rx: Receiver<Result<SegmentsOutput, Error>>,
     progress: Receiver<SegmentProgress>,
@@ -172,7 +172,9 @@ pub struct SegmentsJob {
 }
 
 impl SegmentsJob {
-    /// バッチの合間で翻訳を止めるよう印を付ける
+    /// 翻訳を止めるよう印を付ける
+    ///
+    /// 止まる時点は `TranslationJob::cancel` と同じ
     ///
     /// # Arguments
     /// * `self` - 進行中の段落翻訳ハンドル
@@ -634,7 +636,7 @@ impl TranslatorService {
 
     /// 段落の並びを訳し終えるまで待ち、待つあいだ進捗を渡す
     ///
-    /// ファイル翻訳のスレッドから呼ぶ。`cancel` が立つと、バッチの合間で止まって取り消しになる
+    /// ファイル翻訳のスレッドから呼ぶ。`cancel` が立つと取り消しになる (止まる時点は `TranslationJob::cancel` と同じ)
     ///
     /// # Arguments
     /// * `self` - 翻訳要求を送るハンドル

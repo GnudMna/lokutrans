@@ -1,4 +1,4 @@
-//! Hy-MT3 へ送る依頼文と、応答からの訳文の取り出し
+//! Hy-MT3 へ送る依頼文と、ストリーミング応答の断片の読み取り
 //!
 //! 依頼文はモデルカードの既定の翻訳指示に従う。原文か訳文が中国語なら中国語版、それ以外は英語版にする
 //! 言語名はモデルカードの表記で、依頼文の言語に合わせる (中国語版には中国語の名前)
@@ -40,6 +40,15 @@ pub(crate) struct Reply {
     pub(crate) text: String,
     /// 出力トークン上限で切れたか
     pub(crate) truncated: bool,
+}
+
+/// ストリーミング応答の 1 断片
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(super) struct Chunk {
+    /// この断片で増えた訳文。無ければ空
+    pub(super) content: String,
+    /// 終了理由。最後の断片だけが持つ
+    pub(super) finish_reason: Option<String>,
 }
 
 // ======================================================================
@@ -94,24 +103,33 @@ pub(super) fn request_body(text: &str, direction: TranslationDirection) -> Value
         "top_k": TOP_K,
         "repeat_penalty": REPEAT_PENALTY,
         "max_tokens": max_tokens_for(text),
-        "stream": false,
+        "stream": true,
     })
 }
 
-/// 応答の本文から訳文を取り出す
+/// ストリーミング応答の `data:` 1 件を読む
 ///
 /// # Arguments
-/// * `body` - `/v1/chat/completions` の応答
+/// * `data` - `data:` に続く JSON
 ///
 /// # Returns
-/// * `Option<Reply>` - 1 件目の選択肢の訳文。形が違えば `None`
-pub(super) fn parse_reply(body: &Value) -> Option<Reply> {
-    let choice = body.get("choices")?.get(0)?;
-    let text = choice.get("message")?.get("content")?.as_str()?;
-    let truncated = choice.get("finish_reason").and_then(Value::as_str) == Some("length");
-    Some(Reply {
-        text: text.trim().to_owned(),
-        truncated,
+/// * `Option<Chunk>` - 1 件目の選択肢の差分。選択肢が空なら空の断片。形が違えば `None`
+pub(super) fn parse_chunk(data: &str) -> Option<Chunk> {
+    let body: Value = serde_json::from_str(data).ok()?;
+    let Some(choice) = body.get("choices")?.as_array()?.first() else {
+        return Some(Chunk::default());
+    };
+    // 役割だけの先頭の断片と最後の断片は、`content` が無いか `null`
+    let content = match choice.get("delta")?.get("content") {
+        None | Some(Value::Null) => "",
+        Some(value) => value.as_str()?,
+    };
+    Some(Chunk {
+        content: content.to_owned(),
+        finish_reason: choice
+            .get("finish_reason")
+            .and_then(Value::as_str)
+            .map(str::to_owned),
     })
 }
 
@@ -164,7 +182,7 @@ mod tests {
         assert_eq!(body["top_p"], json!(0.6));
         assert_eq!(body["top_k"], json!(20));
         assert_eq!(body["repeat_penalty"], json!(1.05));
-        assert_eq!(body["stream"], json!(false));
+        assert_eq!(body["stream"], json!(true));
         let messages = body["messages"].as_array().expect("messages");
         assert_eq!(messages.len(), 1);
         assert_eq!(messages[0]["role"], json!("user"));
@@ -179,33 +197,45 @@ mod tests {
         assert!(middle > MIN_MAX_TOKENS && middle < MAX_MAX_TOKENS);
     }
 
-    /// 応答から訳文と切れたかどうかを取り出すこと
+    /// 断片から訳文の差分と終了理由を取り出すこと
+    ///
+    /// 差分の空白は、つなげたあとで前後だけを除くため残す
     #[test]
-    fn parse_reply_reads_first_choice() {
-        let body = json!({
-            "choices": [{ "message": { "content": "  こんにちは。\n" }, "finish_reason": "stop" }]
-        });
+    fn parse_chunk_reads_delta_and_finish_reason() {
         assert_eq!(
-            parse_reply(&body),
-            Some(Reply {
-                text: "こんにちは。".to_owned(),
-                truncated: false
+            parse_chunk(r#"{"choices":[{"delta":{"content":" the"},"finish_reason":null}]}"#),
+            Some(Chunk {
+                content: " the".to_owned(),
+                finish_reason: None
             })
         );
-        let cut = json!({
-            "choices": [{ "message": { "content": "途中" }, "finish_reason": "length" }]
-        });
-        assert!(parse_reply(&cut).expect("reply").truncated);
+        assert_eq!(
+            parse_chunk(r#"{"choices":[{"delta":{},"finish_reason":"length"}]}"#),
+            Some(Chunk {
+                content: String::new(),
+                finish_reason: Some("length".to_owned())
+            })
+        );
+        // 役割だけの断片と選択肢の無い断片は、訳文を増やさない
+        for data in [
+            r#"{"choices":[{"delta":{"role":"assistant","content":null}}]}"#,
+            r#"{"choices":[]}"#,
+        ] {
+            assert_eq!(parse_chunk(data), Some(Chunk::default()), "{data}");
+        }
     }
 
-    /// 形の違う応答は `None` にすること
+    /// 形の違う断片は `None` にすること
     #[test]
-    fn parse_reply_rejects_unexpected_shape() {
-        assert_eq!(parse_reply(&json!({})), None);
-        assert_eq!(parse_reply(&json!({ "choices": [] })), None);
-        assert_eq!(
-            parse_reply(&json!({ "choices": [{ "message": { "content": 1 } }] })),
-            None
-        );
+    fn parse_chunk_rejects_unexpected_shape() {
+        for data in [
+            "not json",
+            "{}",
+            r#"{"error":{"message":"failed"}}"#,
+            r#"{"choices":[{}]}"#,
+            r#"{"choices":[{"delta":{"content":1}}]}"#,
+        ] {
+            assert_eq!(parse_chunk(data), None, "{data}");
+        }
     }
 }
