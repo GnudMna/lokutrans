@@ -157,7 +157,7 @@ fn download_verified_asset(
         trusted_keys,
     );
     if verified.is_err() {
-        let _ = fs::remove_file(archive_path);
+        crate::paths::remove_file_best_effort(archive_path);
     }
     verified
 }

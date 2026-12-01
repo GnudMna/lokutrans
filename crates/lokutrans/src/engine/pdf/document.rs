@@ -313,11 +313,15 @@ pub(crate) fn rewrite_page(
 /// 色を取得できないオブジェクト (画像など) はそのまま
 fn pin_colors(page: &PdfPage<'_>) {
     for mut object in page.objects().iter() {
-        if let Ok(color) = object.fill_color() {
-            let _ = object.set_fill_color(color);
+        if let Ok(color) = object.fill_color()
+            && let Err(error) = object.set_fill_color(color)
+        {
+            log::warn!("塗り色を固定できません: {error}");
         }
-        if let Ok(color) = object.stroke_color() {
-            let _ = object.set_stroke_color(color);
+        if let Ok(color) = object.stroke_color()
+            && let Err(error) = object.set_stroke_color(color)
+        {
+            log::warn!("線の色を固定できません: {error}");
         }
     }
 }

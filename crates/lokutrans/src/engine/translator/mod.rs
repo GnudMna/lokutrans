@@ -682,7 +682,7 @@ impl TranslatorService {
     /// * `self` - 翻訳要求を送るハンドル
     /// * `resident` - 読み込んだ方向をメモリに残すか
     pub fn set_resident(&self, resident: bool) {
-        let _ = self.infer.send(InferCommand::SetResident(resident));
+        self.send_infer(InferCommand::SetResident(resident));
     }
 
     /// 推論の beam 幅を切り替える
@@ -693,7 +693,7 @@ impl TranslatorService {
     /// * `self` - 翻訳要求を送るハンドル
     /// * `beam_size` - beam 幅
     pub fn set_beam_size(&self, beam_size: usize) {
-        let _ = self.infer.send(InferCommand::SetBeamSize(beam_size));
+        self.send_infer(InferCommand::SetBeamSize(beam_size));
     }
 
     /// 翻訳に使うモデルの系統を切り替える
@@ -704,7 +704,7 @@ impl TranslatorService {
     /// * `self` - 翻訳要求を送るハンドル
     /// * `family` - 英日・日英で使う系統
     pub fn set_model(&self, family: ModelFamily) {
-        let _ = self.infer.send(InferCommand::SetModel(family));
+        self.send_infer(InferCommand::SetModel(family));
     }
 
     /// 固定版モデルを Hugging Face から取り直し、メモリ上の翻訳器を捨てる
@@ -714,7 +714,7 @@ impl TranslatorService {
     /// # Arguments
     /// * `self` - 翻訳要求を送るハンドル
     pub fn refresh_models(&self) {
-        let _ = self.infer.send(InferCommand::Refresh);
+        self.send_infer(InferCommand::Refresh);
     }
 
     /// 進行中のモデル取得をチャンクの合間で止めるよう印を付ける
@@ -725,6 +725,15 @@ impl TranslatorService {
     /// * `self` - 翻訳要求を送るハンドル
     pub fn cancel_fetch(&self) {
         self.fetch_cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+impl TranslatorService {
+    /// 推論スレッドへ命令を送る。スレッドが止まっていて届かなければログに残す
+    fn send_infer(&self, command: InferCommand) {
+        if self.infer.send(command).is_err() {
+            log::warn!("推論スレッドが停止しているため、設定の変更を反映できません");
+        }
     }
 }
 

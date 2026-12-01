@@ -77,16 +77,16 @@ pub(super) fn copy_model_dir_if_needed(
         fs::remove_dir_all(&tmp)?;
     }
     if let Err(error) = copy_dir(src, &tmp) {
-        let _ = fs::remove_dir_all(&tmp);
+        crate::persist::remove_dir_best_effort(&tmp);
         return Err(error);
     }
     if evaluate_local(&tmp, spec) == LocalModelStatus::NeedsFetch {
-        let _ = fs::remove_dir_all(&tmp);
+        crate::persist::remove_dir_best_effort(&tmp);
         return Ok(false);
     }
 
     if let Err(error) = swap_into_place(&tmp, dest) {
-        let _ = fs::remove_dir_all(&tmp);
+        crate::persist::remove_dir_best_effort(&tmp);
         return Err(error);
     }
     Ok(true)
@@ -120,7 +120,7 @@ pub(super) fn download_into(
     let result = download_snapshot(spec, &snapshot, on_progress, cancel)
         .and_then(|()| install_snapshot(&snapshot, dest, spec));
     if result.is_ok() {
-        let _ = fs::remove_dir_all(&staging);
+        crate::persist::remove_dir_best_effort(&staging);
     }
     result
 }
@@ -133,20 +133,20 @@ pub(super) fn install_snapshot(src: &Path, dest: &Path, spec: &ModelSpec) -> Res
 
     copy_dir(src, &tmp)?;
     if !has_required_files(&tmp, spec) {
-        let _ = fs::remove_dir_all(&tmp);
+        crate::persist::remove_dir_best_effort(&tmp);
         return Err(ModelError::MissingInferenceFiles {
             path: src.to_path_buf(),
         }
         .into());
     }
     if let Err(error) = verify_pinned_files(&tmp, spec) {
-        let _ = fs::remove_dir_all(&tmp);
+        crate::persist::remove_dir_best_effort(&tmp);
         return Err(error);
     }
     write_manifest(&tmp, spec)?;
 
     if let Err(error) = swap_into_place(&tmp, dest) {
-        let _ = fs::remove_dir_all(&tmp);
+        crate::persist::remove_dir_best_effort(&tmp);
         return Err(error.into());
     }
     Ok(())
@@ -198,7 +198,7 @@ pub(super) fn recover_interrupted_swap(dest: &Path) {
         return;
     }
     if dest.exists() {
-        let _ = fs::remove_dir_all(&old);
+        crate::persist::remove_dir_best_effort(&old);
     } else if let Err(error) = fs::rename(&old, dest) {
         log::warn!("モデルの退避を戻せません: {}: {error}", old.display());
     }
@@ -216,13 +216,16 @@ pub(super) fn swap_into_place(tmp: &Path, dest: &Path) -> io::Result<()> {
         fs::rename(dest, &old)?;
     }
     if let Err(error) = fs::rename(tmp, dest) {
-        if had_dest {
-            let _ = fs::rename(&old, dest);
+        if had_dest && let Err(rollback) = fs::rename(&old, dest) {
+            log::warn!(
+                "モデルの差し替え失敗後に旧版を戻せません: {}: {rollback}",
+                old.display()
+            );
         }
         return Err(error);
     }
     if had_dest {
-        let _ = fs::remove_dir_all(&old);
+        crate::persist::remove_dir_best_effort(&old);
     }
     Ok(())
 }

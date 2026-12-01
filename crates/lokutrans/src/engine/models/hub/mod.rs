@@ -257,7 +257,7 @@ fn download_hub_file(
             return Ok(());
         }
         PinnedLocal::Unusable => {
-            let _ = fs::remove_file(&dest);
+            crate::persist::remove_file_best_effort(&dest);
         }
         PinnedLocal::Absent | PinnedLocal::Partial { .. } => {}
     }
@@ -271,14 +271,14 @@ fn download_hub_file(
             Ok(()) => return Ok(()),
             Err(DownloadError::Cancelled) => return Err(Error::FetchCancelled),
             Err(DownloadError::TooLarge) => {
-                let _ = fs::remove_file(&dest);
+                crate::persist::remove_file_best_effort(&dest);
                 return Err(ModelError::DownloadTooLarge {
                     name: job.pinned.name,
                 }
                 .into());
             }
             Err(DownloadError::Integrity(message)) => {
-                let _ = fs::remove_file(&dest);
+                crate::persist::remove_file_best_effort(&dest);
                 if attempt == FETCH_ATTEMPTS {
                     return Err(ModelError::Integrity {
                         name: job.pinned.name,

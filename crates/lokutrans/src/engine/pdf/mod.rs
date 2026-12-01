@@ -259,7 +259,7 @@ pub fn translate_pdf(
         if let Err(error) = store(path, bytes, output.destination.may_replace(path)) {
             // 失敗した実行の結果に載らない新規ファイルを残さない
             for created in &written {
-                let _ = std::fs::remove_file(created);
+                crate::persist::remove_file_best_effort(created);
             }
             return Err(error.into());
         }

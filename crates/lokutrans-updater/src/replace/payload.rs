@@ -316,7 +316,7 @@ impl<'a> PayloadSwap<'a> {
                 from.display(),
                 staged.display()
             );
-            let _ = fs::remove_file(&staged);
+            crate::paths::remove_file_best_effort(&staged);
             return Err(copy_error());
         }
 
@@ -324,7 +324,7 @@ impl<'a> PayloadSwap<'a> {
             let backup = self.backup_root.join(rel);
             if let Err(err) = move_file(&to, &backup) {
                 log::warn!("旧ファイルの退避に失敗: {}: {err}", to.display());
-                let _ = fs::remove_file(&staged);
+                crate::paths::remove_file_best_effort(&staged);
                 return Err(copy_error());
             }
             self.journal.push(AppliedChange::Replaced {
@@ -342,7 +342,7 @@ impl<'a> PayloadSwap<'a> {
                 staged.display(),
                 to.display()
             );
-            let _ = fs::remove_file(&staged);
+            crate::paths::remove_file_best_effort(&staged);
             copy_error()
         })
     }
@@ -635,7 +635,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
         })
         .and_then(|()| fs::rename(&tmp, path));
     if written.is_err() {
-        let _ = fs::remove_file(&tmp);
+        crate::paths::remove_file_best_effort(&tmp);
     }
     written
 }

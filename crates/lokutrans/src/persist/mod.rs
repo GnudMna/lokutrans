@@ -26,6 +26,26 @@ pub(crate) use toml::{
 #[cfg(test)]
 pub(crate) use toml::sibling_backup_path;
 
+/// 後始末としてファイルを消す。失敗しても処理は続けるが、`NotFound` 以外はログに残す
+pub(crate) fn remove_file_best_effort(path: impl AsRef<Path>) {
+    let path = path.as_ref();
+    if let Err(error) = fs::remove_file(path)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        log::warn!("ファイルを消せません: {}: {error}", path.display());
+    }
+}
+
+/// 後始末としてフォルダを消す。失敗しても処理は続けるが、`NotFound` 以外はログに残す
+pub(crate) fn remove_dir_best_effort(path: impl AsRef<Path>) {
+    let path = path.as_ref();
+    if let Err(error) = fs::remove_dir_all(path)
+        && error.kind() != io::ErrorKind::NotFound
+    {
+        log::warn!("フォルダを消せません: {}: {error}", path.display());
+    }
+}
+
 // ======================================================================
 // 定数
 // ======================================================================
@@ -122,13 +142,13 @@ fn write_with(path: &Path, bytes: &[u8], replace: bool) -> io::Result<()> {
             .create_new(true)
             .open(path)?;
         replace_file(&tmp, path).inspect_err(|_| {
-            let _ = fs::remove_file(path);
+            remove_file_best_effort(path);
         })
     });
     if result.is_err() || !replace {
         // 書き込み途中 (ディスク満杯など) でも差し替え失敗でも一時ファイルを残さない。
         // 新規出力は成功時もリンク元の一時ファイルが残るため消す
-        let _ = fs::remove_file(&tmp);
+        remove_file_best_effort(&tmp);
     }
     result
 }
@@ -240,7 +260,7 @@ fn sweep_stale_tmp_files(dir: &Path, base: Option<&OsStr>, max_age: Duration) {
             .ok()
             .and_then(|modified| now.duration_since(modified).ok());
         if meta.is_file() && age.is_some_and(|age| age >= max_age) {
-            let _ = fs::remove_file(entry.path());
+            remove_file_best_effort(entry.path());
         }
     }
 }
@@ -357,7 +377,7 @@ impl PendingRecord {
 
 impl Drop for PendingRecord {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        remove_file_best_effort(&self.0);
     }
 }
 
@@ -377,7 +397,7 @@ fn recover_journal(dir: &Path) {
             continue;
         }
         remove_recorded_tmp(&record);
-        let _ = fs::remove_file(&record);
+        remove_file_best_effort(&record);
     }
 }
 
@@ -401,7 +421,7 @@ fn remove_recorded_tmp(record: &Path) {
         && tmp.is_file()
         && tmp_time >= record_time
     {
-        let _ = fs::remove_file(tmp);
+        remove_file_best_effort(tmp);
     }
 }
 
