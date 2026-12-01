@@ -7,7 +7,6 @@ mod job;
 mod prompt;
 
 use std::fmt::Write as _;
-use std::hash::{BuildHasher, RandomState};
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
@@ -52,8 +51,8 @@ const START_ATTEMPTS: usize = 2;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// `llama-server` が API キーを受け取る環境変数名
 const API_KEY_ENV: &str = "LLAMA_API_KEY";
-/// API キーに使う乱数の個数 (1 個 64 bit)
-const API_KEY_WORDS: u64 = 4;
+/// API キーに使う乱数のバイト数 (256 bit)
+const API_KEY_BYTES: usize = 32;
 
 // ======================================================================
 // 型
@@ -140,7 +139,9 @@ impl LlamaServer {
         let port = free_port().map_err(|error| {
             StartError::Failed(format!("空いているポートを探せませんでした: {error}"))
         })?;
-        let api_key = random_api_key();
+        let api_key = random_api_key().map_err(|error| {
+            StartError::Failed(format!("API キー用の乱数を取得できませんでした: {error}"))
+        })?;
         let job = KillOnCloseJob::new().map_err(|error| {
             StartError::Failed(format!("ジョブオブジェクトを作れませんでした: {error}"))
         })?;
@@ -339,13 +340,18 @@ fn free_port() -> std::io::Result<u16> {
 
 /// 起動ごとの API キーを作る
 ///
-/// 標準ライブラリの `RandomState` (OS の乱数で初期化した鍵) で 256 bit 分を作る。同じ PC のほかの利用者からの依頼を断るため
-fn random_api_key() -> String {
-    let mut key = String::with_capacity(64);
-    for index in 0..API_KEY_WORDS {
-        let _ = write!(key, "{:016x}", RandomState::new().hash_one(index));
+/// OS の暗号用乱数 (`getrandom`) から 256 bit 分を取り、16 進で返す。同じ PC のほかの利用者からの依頼を断るため
+///
+/// # Errors
+/// OS の乱数を取得できない場合。推測されうるキーでは起動しない
+fn random_api_key() -> Result<String, getrandom::Error> {
+    let mut bytes = [0_u8; API_KEY_BYTES];
+    getrandom::fill(&mut bytes)?;
+    let mut key = String::with_capacity(API_KEY_BYTES * 2);
+    for byte in bytes {
+        let _ = write!(key, "{byte:02x}");
     }
-    key
+    Ok(key)
 }
 
 /// `/v1/chat/completions` へ 1 件の翻訳を依頼する
@@ -423,8 +429,8 @@ mod tests {
     /// API キーが 64 桁の 16 進で、作るたびに変わること
     #[test]
     fn random_api_key_is_long_hex_and_varies() {
-        let first = random_api_key();
-        let second = random_api_key();
+        let first = random_api_key().expect("first");
+        let second = random_api_key().expect("second");
         assert_eq!(first.len(), 64);
         assert!(first.chars().all(|ch| ch.is_ascii_hexdigit()));
         assert_ne!(first, second);

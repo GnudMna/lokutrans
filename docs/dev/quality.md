@@ -50,7 +50,7 @@ cargo deny --all-features check
 | クレート | 版 | 主な導入元 |
 | :--- | :--- | :--- |
 | `foldhash` | 0.1.5 / 0.2.0 | 0.1: `hashbrown` 0.15 (`whatlang`)、0.2: `cxx` (`ct2rs-sys`) |
-| `getrandom` | 0.2.17 / 0.4.3 | 0.2: `ring`、0.4: `lopdf`・`rand`・`zip` |
+| `getrandom` | 0.2.17 / 0.4.3 | 0.2: `ring`、0.4: `lokutrans`・`lopdf`・`rand`・`zip` |
 | `hashbrown` | 0.15.5 / 0.17.2 | 0.15: `whatlang`、0.17: `indexmap` |
 | `itertools` | 0.14.0 / 0.15.0 | 0.14: `allsorts`、0.15: `pdfium-render`・`prost-derive` |
 | `miniz_oxide` | 0.8.9 / 0.9.1 | 0.8: `png`、0.9: `flate2` |

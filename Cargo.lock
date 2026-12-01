@@ -2040,6 +2040,7 @@ dependencies = [
  "ct2rs",
  "encoding_rs",
  "env_logger",
+ "getrandom 0.4.3",
  "global-hotkey",
  "html5ever",
  "log",

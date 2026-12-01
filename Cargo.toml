@@ -32,6 +32,8 @@ ct2rs = { version = "0.11.3", default-features = false, features = [
 ] }
 encoding_rs = "0.8.44"
 env_logger = "0.11.12"
+# llama-server の API キー用に OS の暗号用乱数を得る (既に lopdf などが 0.4 を使う)
+getrandom = "0.4.3"
 global-hotkey = "0.10.0"
 html5ever = "0.40.1"
 log = "0.4.35"
