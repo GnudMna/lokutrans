@@ -1,0 +1,99 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 460" width="720" height="460" role="img" aria-labelledby="title">
+  <title id="title">翻訳ウィンドウの「ファイル」の画面の配置</title>
+  <style>
+    text { font-family: "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; fill: #1a1a1a; }
+    .small { font-size: 10px; }
+    .ui { font-size: 12px; }
+    .caption { font-size: 11px; fill: #5c5c5c; }
+    .status { font-size: 11px; fill: #5c5c5c; }
+    .link { font-size: 12px; fill: #005fb8; }
+    .heading { font-size: 12px; font-weight: bold; }
+    .on-accent { font-size: 12px; fill: #ffffff; }
+    .control { fill: #ffffff; stroke: #d0d0d0; }
+    .muted { fill: #5c5c5c; }
+    .icon { fill: none; stroke: #5c5c5c; stroke-width: 1.4; }
+    .marker circle { fill: #d9480f; stroke: #ffffff; stroke-width: 2; }
+    .marker text { font-size: 12px; font-weight: bold; fill: #ffffff; text-anchor: middle; }
+  </style>
+
+  <!-- ウィンドウ -->
+  <rect x="1" y="1" width="718" height="458" rx="8" fill="#f3f3f3" stroke="#bdbdbd" stroke-width="2"/>
+  <text x="16" y="23" class="ui">Lokutrans</text>
+  <text x="704" y="24" class="ui muted" text-anchor="end">—   ☐   ✕</text>
+
+  <!-- ナビゲーション -->
+  <rect x="2" y="34" width="72" height="424" fill="#ebebeb"/>
+  <rect x="31" y="50" width="16" height="16" rx="2" class="icon"/>
+  <text x="39" y="82" class="small" text-anchor="middle">テキスト</text>
+  <rect x="8" y="94" width="60" height="46" rx="4" fill="#ffffff"/>
+  <rect x="8" y="103" width="3" height="28" rx="1.5" fill="#005fb8"/>
+  <rect x="31" y="100" width="16" height="16" rx="2" class="icon"/>
+  <text x="39" y="132" class="small" text-anchor="middle">ファイル</text>
+  <rect x="31" y="150" width="16" height="16" rx="2" class="icon"/>
+  <text x="39" y="182" class="small" text-anchor="middle">履歴</text>
+  <rect x="31" y="200" width="16" height="16" rx="2" class="icon"/>
+  <text x="39" y="232" class="small" text-anchor="middle">用語集</text>
+  <rect x="31" y="410" width="16" height="16" rx="8" class="icon"/>
+  <text x="39" y="442" class="small" text-anchor="middle">設定</text>
+
+  <!-- ファイル一覧 (ドロップ領域) -->
+  <rect x="88" y="46" width="616" height="118" rx="8" fill="#fafafa" stroke="#a0a0a0" stroke-dasharray="6 4"/>
+  <rect x="100" y="56" width="592" height="26" rx="4" fill="#ffffff"/>
+  <text x="112" y="74" class="ui">report.pdf</text>
+  <text x="640" y="74" class="status" text-anchor="end">待機中</text>
+  <text x="678" y="74" class="ui muted" text-anchor="middle">✕</text>
+  <rect x="100" y="86" width="592" height="26" rx="4" fill="#ffffff"/>
+  <text x="112" y="104" class="ui">manual.docx</text>
+  <text x="640" y="104" class="status" text-anchor="end">待機中</text>
+  <text x="678" y="104" class="ui muted" text-anchor="middle">✕</text>
+  <text x="104" y="128" class="caption">C:\Users\…\Documents</text>
+  <rect x="100" y="134" width="112" height="24" rx="4" fill="#ececec"/>
+  <text x="156" y="151" class="ui" text-anchor="middle">ファイルを追加…</text>
+  <text x="224" y="151" class="link">対応形式と注意点</text>
+
+  <!-- 翻訳方向・出力形式・保存先 -->
+  <rect x="88" y="174" width="616" height="40" rx="6" fill="#ffffff" stroke="#e0e0e0"/>
+  <text x="104" y="199" class="ui">翻訳方向</text>
+  <rect x="504" y="181" width="188" height="26" rx="4" class="control"/>
+  <text x="514" y="199" class="ui">自動</text>
+  <text x="682" y="199" class="ui" text-anchor="end">▾</text>
+  <rect x="88" y="216" width="616" height="40" rx="6" fill="#ffffff" stroke="#e0e0e0"/>
+  <text x="104" y="241" class="ui">出力形式</text>
+  <rect x="504" y="223" width="188" height="26" rx="4" class="control"/>
+  <text x="514" y="241" class="ui">訳文のみ</text>
+  <text x="682" y="241" class="ui" text-anchor="end">▾</text>
+  <rect x="88" y="258" width="616" height="40" rx="6" fill="#ffffff" stroke="#e0e0e0"/>
+  <text x="104" y="283" class="ui">保存先</text>
+  <rect x="504" y="265" width="188" height="26" rx="4" class="control"/>
+  <text x="514" y="283" class="ui">元のファイルと同じフォルダ</text>
+  <text x="682" y="283" class="ui" text-anchor="end">▾</text>
+
+  <!-- 保存されるファイル -->
+  <text x="90" y="324" class="heading">保存されるファイル (元のファイルと同じフォルダ)</text>
+  <rect x="88" y="334" width="616" height="74" rx="6" fill="#ffffff" stroke="#e0e0e0"/>
+  <text x="104" y="352" class="caption">元のファイル</text>
+  <text x="300" y="352" class="caption">保存するファイル</text>
+  <text x="500" y="352" class="caption">保存先フォルダ</text>
+  <line x1="96" y1="360" x2="696" y2="360" stroke="#e8e8e8"/>
+  <text x="104" y="378" class="ui">report.pdf</text>
+  <text x="300" y="378" class="ui">report.ja.pdf</text>
+  <text x="500" y="378" class="ui">Documents</text>
+  <text x="104" y="398" class="ui">manual.docx</text>
+  <text x="300" y="398" class="ui">manual.ja.docx</text>
+  <text x="500" y="398" class="ui">Documents</text>
+
+  <!-- 操作のボタン -->
+  <line x1="74" y1="418" x2="718" y2="418" stroke="#e0e0e0"/>
+  <rect x="440" y="424" width="64" height="28" rx="4" fill="#ececec"/>
+  <text x="472" y="443" class="ui" text-anchor="middle">クリア</text>
+  <rect x="510" y="424" width="112" height="28" rx="4" fill="#ececec"/>
+  <text x="566" y="443" class="ui" text-anchor="middle">ファイルを選択…</text>
+  <rect x="628" y="424" width="76" height="28" rx="4" fill="#005fb8"/>
+  <text x="666" y="443" class="on-accent" text-anchor="middle">翻訳</text>
+
+  <!-- 番号 (本文の手順と対応) -->
+  <g class="marker"><circle cx="72" cy="96" r="11"/><text x="72" y="100">1</text></g>
+  <g class="marker"><circle cx="88" cy="46" r="11"/><text x="88" y="50">2</text></g>
+  <g class="marker"><circle cx="88" cy="174" r="11"/><text x="88" y="178">3</text></g>
+  <g class="marker"><circle cx="628" cy="424" r="11"/><text x="628" y="428">4</text></g>
+</svg>

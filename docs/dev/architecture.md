@@ -199,6 +199,7 @@ scripts/
   convert-models.py    元 FuguMT を CTranslate2 形式へ変換してローカルへ配置
   make-icon.py         アプリアイコンと MSI 用ビットマップの再生成
 docs/user/             利用者向けドキュメント (mdBook の原稿。MSI / ポータブル ZIP に HTML で同梱)
+  images/              画面の配置図と操作の流れ図 (手書きの SVG)
 docs/dev/              開発者向けドキュメント (このガイド。配布物には同梱しない)
 keys/update-signing/   更新署名の minisign 公開鍵 (`*.pub`。`crates/lokutrans-updater/build.rs` が埋め込む)
 assets/                アイコンと MSI 用ビットマップ

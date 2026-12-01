@@ -1,0 +1,65 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 280" width="780" height="280" role="img" aria-labelledby="title">
+  <title id="title">ファイル翻訳の流れと、途中から再開するときの流れ</title>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#5c5c5c"/>
+    </marker>
+  </defs>
+  <style>
+    text { font-family: "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; fill: #1a1a1a; text-anchor: middle; }
+    .title { font-size: 13px; font-weight: bold; }
+    .sub { font-size: 11px; fill: #5c5c5c; }
+    .label { font-size: 11px; fill: #5c5c5c; }
+    .step { fill: #ffffff; stroke: #8a8a8a; }
+    .main { fill: #005fb8; stroke: #005fb8; }
+    .on-accent { fill: #ffffff; }
+    .resume { fill: #fff4e5; stroke: #d9480f; stroke-dasharray: 5 3; }
+    .flow { fill: none; stroke: #5c5c5c; stroke-width: 1.5; marker-end: url(#arrow); }
+  </style>
+
+  <rect x="1" y="1" width="778" height="278" rx="8" fill="#fafafa" stroke="#bdbdbd" stroke-width="2"/>
+
+  <!-- 通常の流れ -->
+  <rect x="12" y="30" width="136" height="60" rx="6" class="step"/>
+  <text x="80" y="56" class="title">ファイルを選ぶ</text>
+  <text x="80" y="76" class="sub">選択・ドロップ</text>
+
+  <rect x="168" y="30" width="136" height="60" rx="6" class="step"/>
+  <text x="236" y="56" class="title">条件を選ぶ</text>
+  <text x="236" y="76" class="sub">方向・出力形式・保存先</text>
+
+  <rect x="324" y="30" width="136" height="60" rx="6" class="main"/>
+  <text x="392" y="56" class="title on-accent">翻訳</text>
+  <text x="392" y="76" class="sub on-accent">Ctrl+Enter</text>
+
+  <rect x="480" y="30" width="136" height="60" rx="6" class="step"/>
+  <text x="548" y="56" class="title">翻訳中</text>
+  <text x="548" y="76" class="sub">進み具合をバーで表示</text>
+
+  <rect x="636" y="30" width="136" height="60" rx="6" class="step"/>
+  <text x="704" y="56" class="title">保存</text>
+  <text x="704" y="76" class="sub">開く・フォルダを表示</text>
+
+  <path d="M148 60 H166" class="flow"/>
+  <path d="M304 60 H322" class="flow"/>
+  <path d="M460 60 H478" class="flow"/>
+  <path d="M616 60 H634" class="flow"/>
+
+  <!-- 途中から再開する流れ -->
+  <rect x="610" y="190" width="160" height="60" rx="6" class="resume"/>
+  <text x="690" y="216" class="title">途中経過を残す</text>
+  <text x="690" y="236" class="sub">訳し終えた文を保存</text>
+
+  <rect x="324" y="190" width="136" height="60" rx="6" class="resume"/>
+  <text x="392" y="216" class="title">続きから再開</text>
+  <text x="392" y="236" class="sub">主ボタンを押す</text>
+
+  <path d="M548 90 V140 H690 V188" class="flow"/>
+  <text x="619" y="132" class="label">取り消し・失敗・終了</text>
+
+  <path d="M610 220 H462" class="flow"/>
+  <text x="536" y="212" class="label">同じファイルを選ぶ</text>
+
+  <path d="M392 190 V92" class="flow"/>
+  <text x="400" y="145" class="label" style="text-anchor: start">残りの文だけ訳す</text>
+</svg>
