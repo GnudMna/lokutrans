@@ -12,13 +12,12 @@ use crate::translator::estimate_spm_tokens;
 // 定数
 // ======================================================================
 
-/// 推奨のサンプリング温度 (モデルカードの 1.8B 向け推奨値)
-const TEMPERATURE: f64 = 0.7;
-/// 推奨の top-p
-const TOP_P: f64 = 0.6;
-/// 推奨の top-k
-const TOP_K: u32 = 20;
-/// 推奨の繰り返し罰則
+/// サンプリング温度
+///
+/// 0 は貪欲デコードで、同じ原文なら毎回同じ訳になる。モデルカードの推奨値 (0.7) は
+/// 訳が毎回変わり、退避したプレースホルダが崩れる確率も上がるため採らない
+const TEMPERATURE: f64 = 0.0;
+/// 繰り返し罰則 (モデルカードの推奨値)
 const REPEAT_PENALTY: f64 = 1.05;
 /// 出力トークン上限の下限。短い見出しでも訳が切れない長さ
 const MIN_MAX_TOKENS: usize = 256;
@@ -94,13 +93,11 @@ fn max_tokens_for(text: &str) -> usize {
 /// * `direction` - 翻訳方向
 ///
 /// # Returns
-/// * `Value` - 依頼文と推奨のサンプリング設定。システムプロンプトは付けない (モデルに既定が無い)
+/// * `Value` - 依頼文と決定的なサンプリング設定。システムプロンプトは付けない (モデルに既定が無い)
 pub(super) fn request_body(text: &str, direction: TranslationDirection) -> Value {
     json!({
         "messages": [{ "role": "user", "content": build_prompt(text, direction) }],
         "temperature": TEMPERATURE,
-        "top_p": TOP_P,
-        "top_k": TOP_K,
         "repeat_penalty": REPEAT_PENALTY,
         "max_tokens": max_tokens_for(text),
         "stream": true,
@@ -174,13 +171,11 @@ mod tests {
         assert!(ja_zht.starts_with("将以下文本翻译为繁体中文，"));
     }
 
-    /// 本文が推奨のサンプリング設定と user の発言 1 つだけを持つこと
+    /// 本文が決定的なサンプリング設定と user の発言 1 つだけを持つこと
     #[test]
-    fn request_body_uses_recommended_sampling() {
+    fn request_body_uses_deterministic_sampling() {
         let body = request_body("Hello.", TranslationDirection::EnJa);
-        assert_eq!(body["temperature"], json!(0.7));
-        assert_eq!(body["top_p"], json!(0.6));
-        assert_eq!(body["top_k"], json!(20));
+        assert_eq!(body["temperature"], json!(0.0));
         assert_eq!(body["repeat_penalty"], json!(1.05));
         assert_eq!(body["stream"], json!(true));
         let messages = body["messages"].as_array().expect("messages");
