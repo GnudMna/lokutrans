@@ -13,6 +13,7 @@ fn summary(overflow_blocks: usize) -> FileSummary {
         outputs: vec![PathBuf::from(r"C:\docs\a.ja.pdf")],
         pages: 1,
         translated_blocks: 1,
+        kept_blocks: 0,
         direction: TranslationDirection::EnJa,
         overflow_blocks,
         truncated_sentences: 0,
@@ -28,6 +29,29 @@ fn text_summary(kept_original_blocks: usize) -> FileSummary {
         kept_original_blocks,
         simplified_blocks: 0,
     })
+}
+
+/// PDF で訳さず残した段落があるときだけ、保存完了の表示にその数を添えること
+#[test]
+fn saved_label_reports_kept_pdf_blocks_only_when_present() {
+    let direction = summary(0).direction().label();
+    // 残した段落が無ければ従来の文言のまま
+    assert_eq!(
+        saved_label(&summary(0)),
+        format!("保存しました (1 ページ・1 段落・{direction})")
+    );
+
+    // 残した段落があれば件数を添える
+    let FileSummary::Pdf(mut pdf) = summary(0) else {
+        unreachable!("summary は PDF の結果を返す");
+    };
+    pdf.kept_blocks = 4;
+    assert_eq!(
+        saved_label(&FileSummary::Pdf(pdf)),
+        format!(
+            "保存しました (1 ページ・1 段落・{direction}・ヘッダーや記号など 4 段落は訳さず残しました)"
+        )
+    );
 }
 
 /// 対応していない形式と重複を除き、既に選んだファイルの後ろへ選んだ順に足すこと
@@ -378,6 +402,7 @@ fn resume_note_follows_status_and_start() {
         outputs: vec![PathBuf::from(r"C:\docs\a.ja.pdf")],
         pages: 1,
         translated_blocks: 1,
+        kept_blocks: 0,
         direction: TranslationDirection::EnJa,
         overflow_blocks: 0,
         truncated_sentences: 0,

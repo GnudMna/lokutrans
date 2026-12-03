@@ -148,18 +148,49 @@ fn build_blocks_splits_heading_from_body() {
     assert!(blocks[0].bold);
 }
 
-/// ページ上下の帯と語の無いブロックは訳さないこと
+/// 帯内のブロックは候補にとどめ、語の無いブロックは訳さないこと
 #[test]
-fn build_blocks_keeps_margins_and_symbols() {
+fn build_blocks_flags_margin_band_and_symbols() {
     let runs = [
         run("Copyright 2008 ARM Limited", 175.0, 35.0, 355.0, 7.0, 0),
         run("ICDISER", 300.0, 300.0, 340.0, 9.0, 1),
         run("Interrupt handling describes:", 95.0, 200.0, 198.0, 9.0, 2),
     ];
     let blocks = build_blocks(&runs, 648.0);
-    assert_eq!(blocks[0].keep, Some(KeepReason::Margin));
+    assert!(blocks[0].in_margin_band);
+    assert_eq!(blocks[0].keep, None);
     assert_eq!(blocks[1].keep, Some(KeepReason::NoWords));
     assert_eq!(blocks[2].keep, None);
+}
+
+/// 複数ページで繰り返される帯内のブロックだけをヘッダ・フッタとして訳さないこと
+///
+/// ページ番号など数字の違いは同じ文字列とみなし、1 回しか現れない帯内の見出しは訳す
+#[test]
+fn mark_repeated_margins_skips_only_repeated_blocks() {
+    let page = |footer: &str, heading: &str| {
+        build_blocks(
+            &[
+                run(heading, 95.0, 620.0, 300.0, 9.0, 0),
+                run(footer, 175.0, 20.0, 355.0, 7.0, 1),
+            ],
+            648.0,
+        )
+    };
+    let mut pages = vec![
+        page("Confidential draft 1", "Opening remarks"),
+        page("Confidential draft 2", "Second heading"),
+    ];
+    mark_repeated_margins(&mut pages);
+    // 上端の見出しは文字列が違うので訳す。下端のフッタは繰り返しなので残す
+    assert_eq!(pages[0][0].keep, None);
+    assert_eq!(pages[0][1].keep, Some(KeepReason::Margin));
+    assert_eq!(pages[1][1].keep, Some(KeepReason::Margin));
+
+    // 1 ページだけなら繰り返しの根拠が無く、訳す
+    let mut single = vec![page("Confidential draft 1", "Opening remarks")];
+    mark_repeated_margins(&mut single);
+    assert!(single[0].iter().all(Block::translates));
 }
 
 /// 行末のハイフンを取り除き、和文は空白なしでつなぐこと

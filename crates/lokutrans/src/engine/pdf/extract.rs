@@ -35,8 +35,10 @@ const LEADING_RATIO_MAX: f32 = 1.7;
 const SIZE_TOLERANCE: f32 = 0.6;
 /// 左端がそろっているとみなす差 (pt)
 const ALIGN_TOLERANCE: f32 = 3.5;
-/// ヘッダ・フッタとみなすページ上下の帯 (ページ高さ比)
+/// ヘッダ・フッタの候補とみなすページ上下の帯 (ページ高さ比)
 const MARGIN_BAND_RATIO: f32 = 0.07;
+/// 別ページの同じブロックとみなす位置のずれ (pt)
+const REPEAT_TOLERANCE: f32 = 3.0;
 
 // ======================================================================
 // 型
@@ -156,7 +158,7 @@ pub(crate) struct Line {
 /// 訳さずに残す理由
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum KeepReason {
-    /// ページ上下の帯にある
+    /// ページ上下の帯にあり、複数ページで同じ位置・同じ文字列が繰り返される (ヘッダ・フッタ)
     Margin,
     /// 訳す語が無い (記号・番号・識別子だけ)
     NoWords,
@@ -183,6 +185,8 @@ pub(crate) struct Block {
     pub body: String,
     /// 訳さない理由。訳すブロックは `None`
     pub keep: Option<KeepReason>,
+    /// ページ上下の帯にある (ヘッダ・フッタの候補)
+    pub in_margin_band: bool,
     /// 含むオブジェクト番号
     pub objects: BTreeSet<usize>,
 }
@@ -433,7 +437,9 @@ fn finish_block(lines: Vec<Line>, page_height: f32) -> Block {
     } else {
         rect.left
     };
-    let keep = keep_reason(rect, &body, page_height);
+    let band = page_height * MARGIN_BAND_RATIO;
+    let in_margin_band = rect.top < band || rect.bottom > page_height - band;
+    let keep = keep_reason(&body);
     Block {
         lines,
         rect,
@@ -444,20 +450,76 @@ fn finish_block(lines: Vec<Line>, page_height: f32) -> Block {
         body_left,
         body,
         keep,
+        in_margin_band,
         objects,
     }
 }
 
 /// 訳さない理由を返す
-fn keep_reason(rect: Rect, body: &str, page_height: f32) -> Option<KeepReason> {
-    let band = page_height * MARGIN_BAND_RATIO;
-    if rect.top < band || rect.bottom > page_height - band {
-        return Some(KeepReason::Margin);
-    }
+fn keep_reason(body: &str) -> Option<KeepReason> {
     if !has_words(body) {
         return Some(KeepReason::NoWords);
     }
     None
+}
+
+/// 複数ページで繰り返される帯内のブロックをヘッダ・フッタとして訳さない印を付ける
+///
+/// 帯にあり、別のページに同じ位置 (左端・上端) と同じ文字列 (数字は区別しない) のブロックがあるものだけを対象にする。
+/// 1 ページしかない PDF や、繰り返されない帯内のブロックは訳す
+///
+/// # Arguments
+/// * `pages` - ページごとのブロック
+pub(crate) fn mark_repeated_margins(pages: &mut [Vec<Block>]) {
+    // 先に全ページ分の候補の署名を集め、同じページ内の重複は数えない
+    let signatures: Vec<Vec<Option<(String, Rect)>>> = pages
+        .iter()
+        .map(|blocks| {
+            blocks
+                .iter()
+                .map(|block| {
+                    (block.in_margin_band && block.keep.is_none())
+                        .then(|| (normalize_digits(&block.body), block.rect))
+                })
+                .collect()
+        })
+        .collect();
+    for (page, blocks) in pages.iter_mut().enumerate() {
+        for (block, signature) in blocks.iter_mut().zip(&signatures[page]) {
+            let Some((text, rect)) = signature else {
+                continue;
+            };
+            let repeated = signatures.iter().enumerate().any(|(other, candidates)| {
+                other != page
+                    && candidates.iter().flatten().any(|(other_text, other_rect)| {
+                        other_text == text
+                            && (other_rect.left - rect.left).abs() <= REPEAT_TOLERANCE
+                            && (other_rect.top - rect.top).abs() <= REPEAT_TOLERANCE
+                    })
+            });
+            if repeated {
+                block.keep = Some(KeepReason::Margin);
+            }
+        }
+    }
+}
+
+/// 数字の連なりを `#` 1 文字にそろえる (ページ番号違いを同じ文字列として扱う)
+fn normalize_digits(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut in_digits = false;
+    for ch in text.chars() {
+        if ch.is_ascii_digit() {
+            if !in_digits {
+                out.push('#');
+            }
+            in_digits = true;
+        } else {
+            out.push(ch);
+            in_digits = false;
+        }
+    }
+    out
 }
 
 /// 訳す語があるか
