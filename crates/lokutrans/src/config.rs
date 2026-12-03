@@ -27,6 +27,16 @@ pub const MIN_BEAM_SIZE: usize = 1;
 pub const MAX_BEAM_SIZE: usize = 8;
 /// beam 幅の既定。既定の 2 より広く、CPU 対話では 5〜6 より軽い
 pub const DEFAULT_BEAM_SIZE: usize = 4;
+/// Word 文書の部品 1 つを展開してよい上限の下限 (MiB)
+pub const MIN_MAX_DOCX_PART_MIB: u64 = 1;
+/// Word 文書の部品 1 つを展開してよい上限の上限 (MiB)
+pub const MAX_MAX_DOCX_PART_MIB: u64 = 1024;
+/// Word 文書の部品 1 つを展開してよい上限の既定 (MiB)
+pub const DEFAULT_MAX_DOCX_PART_MIB: u64 = 64;
+/// Word 文書の部品 1 つを展開してよい上限の既定 (バイト)
+pub const DEFAULT_MAX_PART_BYTES: u64 = DEFAULT_MAX_DOCX_PART_MIB * BYTES_PER_MIB;
+/// 1 MiB のバイト数
+const BYTES_PER_MIB: u64 = 1024 * 1024;
 /// 保存する内側サイズの上限 (異常値を捨てる)
 const MAX_WINDOW_SIZE: u32 = 8_000;
 /// 保存する外側位置の絶対値上限
@@ -277,6 +287,11 @@ pub struct AppConfig {
     /// 翻訳したファイルの出力形式
     #[serde(default)]
     pub file_layout: FileLayout,
+    /// Word 文書の部品 1 つを展開してよい上限 (MiB。`MIN_MAX_DOCX_PART_MIB` 〜 `MAX_MAX_DOCX_PART_MIB`)
+    ///
+    /// 展開すると巨大になる細工された文書でメモリを使い切らないための歯止め。超える部品を含む文書は訳さない
+    #[serde(default = "default_max_docx_part_mib")]
+    pub max_docx_part_mib: u64,
     /// 前回の翻訳ウィンドウ位置とサイズ
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub window: Option<WindowGeometry>,
@@ -288,6 +303,10 @@ const fn default_resident() -> bool {
 
 const fn default_true() -> bool {
     true
+}
+
+const fn default_max_docx_part_mib() -> u64 {
+    DEFAULT_MAX_DOCX_PART_MIB
 }
 
 const fn default_beam_size() -> usize {
@@ -313,6 +332,7 @@ impl Default for AppConfig {
             file_output: FileOutputMode::BesideInput,
             file_output_dir: None,
             file_layout: FileLayout::Translated,
+            max_docx_part_mib: DEFAULT_MAX_DOCX_PART_MIB,
             window: None,
         }
     }
@@ -469,6 +489,20 @@ impl AppConfig {
         )
     }
 
+    /// Word 文書の部品 1 つを展開してよい上限をバイトで返す
+    ///
+    /// # Arguments
+    /// * `self` - 読み込んだ設定
+    ///
+    /// # Returns
+    /// * `u64` - 上限 (バイト)。範囲外の値は収める
+    #[must_use]
+    pub fn max_docx_part_bytes(&self) -> u64 {
+        self.max_docx_part_mib
+            .clamp(MIN_MAX_DOCX_PART_MIB, MAX_MAX_DOCX_PART_MIB)
+            * BYTES_PER_MIB
+    }
+
     /// 起動時の外側左上を返す
     ///
     /// # Arguments
@@ -500,6 +534,9 @@ impl AppConfig {
         crate::persist::read_toml_lenient::<Self>(path, |config| {
             config.hotkeys.sanitize();
             config.beam_size = config.beam_size.clamp(MIN_BEAM_SIZE, MAX_BEAM_SIZE);
+            config.max_docx_part_mib = config
+                .max_docx_part_mib
+                .clamp(MIN_MAX_DOCX_PART_MIB, MAX_MAX_DOCX_PART_MIB);
             config.window = config.window.and_then(WindowGeometry::sanitized);
         })
     }

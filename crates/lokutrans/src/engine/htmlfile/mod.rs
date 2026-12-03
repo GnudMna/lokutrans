@@ -18,7 +18,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::config::FileLayout;
 use crate::detect::{DirectionMode, TranslationDirection};
-use crate::engine::pipeline::{self, FileHandler, LoadedFile, Outcome, Rendering};
+use crate::engine::pipeline::{self, FileHandler, LoadLimits, LoadedFile, Outcome, Rendering};
 use crate::error::{Error, TextFileError};
 use crate::glossary::Glossary;
 use crate::output::{self, OutputPaths, OutputSpec};
@@ -288,7 +288,7 @@ impl<'a> Source<'a> {
 impl FileHandler for Html {
     type File<'a> = HtmlFile<'a>;
 
-    fn load<'a>(input: &Path, bytes: &'a [u8]) -> Result<HtmlFile<'a>, Error> {
+    fn load<'a>(input: &Path, bytes: &'a [u8], _limits: LoadLimits) -> Result<HtmlFile<'a>, Error> {
         let format = HtmlFormat::from_path(input).unwrap_or(HtmlFormat::Html);
         let source = Source::load(bytes, format)?;
         let page = Page::parse(&source.text, source.syntax);

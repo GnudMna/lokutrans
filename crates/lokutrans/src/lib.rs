@@ -34,8 +34,9 @@ pub use engine::{
 pub const APP_NAME: &str = "Lokutrans";
 
 pub use config::{
-    AppConfig, ColorScheme, ConfigLoad, DEFAULT_BEAM_SIZE, FileLayout, FileOutputMode, FontScale,
-    MAX_BEAM_SIZE, MIN_BEAM_SIZE, WindowGeometry,
+    AppConfig, ColorScheme, ConfigLoad, DEFAULT_BEAM_SIZE, DEFAULT_MAX_DOCX_PART_MIB, FileLayout,
+    FileOutputMode, FontScale, MAX_BEAM_SIZE, MAX_MAX_DOCX_PART_MIB, MIN_BEAM_SIZE,
+    MIN_MAX_DOCX_PART_MIB, WindowGeometry,
 };
 pub use detect::{
     DetectionConfidence, DirectionMode, Language, LanguagePair, TranslationDirection,

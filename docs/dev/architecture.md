@@ -12,7 +12,7 @@ crates/
       lib.rs           ライブラリ。設定・パス・ログ・ホットキー・自動起動
                        ・同梱文書・用語集・履歴・エンジンの公開 API (`persist` は非公開)。
                        更新は `crates/lokutrans-updater` を `update` として再公開する
-      config.rs        config.toml (表示・起動・通知・beam 幅 (1〜8。読み込み時に範囲へ収める) / 履歴のプライバシー・ホットキー・ファイル翻訳の出力形式と保存先・ウィンドウ位置。TOML として壊れ時は .bak、不正な項目だけなら該当項目のみ既定へ戻す)
+      config.rs        config.toml (表示・起動・通知・beam 幅 (1〜8。読み込み時に範囲へ収める) / 履歴のプライバシー・ホットキー・ファイル翻訳の出力形式と保存先・docx の部品の展開上限 (`max_docx_part_mib`、1〜1024 MiB、既定 64。読み込み時に範囲へ収め、`SourceFile::with_max_part_bytes` 経由で `wordfile` の `read_entry` に渡す。全部品の合計は上限の 4 倍まで)・ウィンドウ位置。TOML として壊れ時は .bak、不正な項目だけなら該当項目のみ既定へ戻す)
       glossary.rs      用語集の読み書きと翻訳前後の退避 / 戻し (最大 200 件)
       history.rs       翻訳履歴 (最大 80 件。記録ごとに DPAPI で暗号化した追記形式で保存)
       history/

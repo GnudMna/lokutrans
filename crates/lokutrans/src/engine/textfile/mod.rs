@@ -19,7 +19,7 @@ use std::sync::atomic::AtomicBool;
 
 use crate::config::FileLayout;
 use crate::detect::{DirectionMode, TranslationDirection};
-use crate::engine::pipeline::{self, FileHandler, LoadedFile, Outcome, Rendering};
+use crate::engine::pipeline::{self, FileHandler, LoadLimits, LoadedFile, Outcome, Rendering};
 use crate::error::{Error, TextFileError};
 use crate::glossary::Glossary;
 use crate::output::{self, OutputDestination, OutputPaths, OutputSpec};
@@ -347,7 +347,7 @@ fn restore_translations(protected: &[Protected], indices: &[usize], texts: &[Str
 impl FileHandler for Text {
     type File<'a> = TextFile;
 
-    fn load(input: &Path, bytes: &[u8]) -> Result<TextFile, Error> {
+    fn load(input: &Path, bytes: &[u8], _limits: LoadLimits) -> Result<TextFile, Error> {
         let format = TextFormat::from_path(input).unwrap_or(TextFormat::Plain);
         let decoded = encoding::decode(bytes)?;
         let document = Document::parse(&decoded.text, format);

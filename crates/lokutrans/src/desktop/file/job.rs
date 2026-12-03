@@ -94,6 +94,7 @@ impl FileSession {
             },
             mode: config.direction,
             beam_size: config.beam_size,
+            max_docx_part_bytes: config.max_docx_part_bytes(),
             family: config.model,
             policy,
             resume_dir: resume::default_dir(),
@@ -302,6 +303,8 @@ struct Batch {
     mode: DirectionMode,
     /// beam 幅 (途中経過を使える条件に含める)
     beam_size: usize,
+    /// Word 文書の部品 1 つを展開してよい上限 (バイト)
+    max_docx_part_bytes: u64,
     /// モデルの系統 (途中経過を使える条件に含める)
     family: ModelFamily,
     /// 前回の途中経過から続けるか
@@ -335,7 +338,7 @@ fn run_batch(
         };
         // 1 度だけ読み、途中経過の識別子と翻訳に同じ内容を使う (読んだ後の書き換えで食い違わない)
         let source = match SourceFile::read(input) {
-            Ok(source) => source,
+            Ok(source) => source.with_max_part_bytes(batch.max_docx_part_bytes),
             Err(error) => {
                 let _ = events.send(FileEvent::FileDone(index, Err(error)));
                 wake();
