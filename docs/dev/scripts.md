@@ -71,7 +71,7 @@ PDF の翻訳は [pdfium-render](https://crates.io/crates/pdfium-render) から 
 | 項目 | 内容 |
 | :--- | :--- |
 | 取得 | `scripts/common/pdfium.ps1` の `Get-PdfiumPackage`。target triple ごとのアーカイブを SHA-256 で検証し、`{target}/pdfium/{triple}/` へ展開する。検証済みのアーカイブがあれば取得し直さない |
-| 版 | `pdfium.ps1` の `$PdfiumRelease` とルートの `Cargo.toml` (`[workspace.dependencies]`) の pdfium-render の feature (`pdfium_7881`) をそろえる。版を上げるときは SHA-256 と `scripts/templates/pdfium-notices.txt` の版の記載も変える (記載が無いと `THIRD_PARTY_NOTICES` の生成で止まる) |
+| 版 | `pdfium.ps1` の `$PdfiumRelease` とルートの `Cargo.toml` (`[workspace.dependencies]`) の pdfium-render の feature (`pdfium_8125`) をそろえる。版を上げるときは SHA-256 と `scripts/templates/pdfium-notices.txt` の版の記載も変える (記載が無いと `THIRD_PARTY_NOTICES` の生成で止まる) |
 | 同梱 | MSI は [`wix/main.wxs`](../../wix/main.wxs) の Component `Pdfium` (`$(var.CargoTargetDir)\pdfium\$(var.TargetTriple)\bin\pdfium.dll`)。ポータブル ZIP は `build-portable.ps1` が実行ファイルの隣へコピーする |
 | ライセンス | `THIRD_PARTY_NOTICES` の 3 節。見出しと説明は `pdfium-notices.txt`、本文はアーカイブの `LICENSE` と `licenses/` を転記する |
 | 開発時 | `fetch-pdfium.ps1` で `target/debug` / `target/release` に置く。デバッグビルドは環境変数 `LOKUTRANS_PDFIUM` に DLL のパスを入れても読める |

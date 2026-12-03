@@ -3,7 +3,7 @@
 ================================================================================
 
 PDF の翻訳では、実行ファイルと同じフォルダの pdfium.dll を読み込みます。
-pdfium.dll は bblanchon/pdfium-binaries の chromium/7881 を改変せずに同梱したもので、
+pdfium.dll は bblanchon/pdfium-binaries の chromium/8125 を改変せずに同梱したもので、
 Google の PDFium と、それに組み込まれた以下のライブラリを含みます。
 
 ソースコード:
