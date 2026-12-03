@@ -196,6 +196,7 @@ scripts/
   windows/             開発者向けエントリポイント (build / check / release など)
   common/              共通ヘルパー (バージョン更新、WiX 検証、target 解決、更新署名、同梱文書の生成、PDFium・llama.cpp・OpenMP ランタイムの取得など)
   templates/           THIRD_PARTY_NOTICES の雛形と、cargo-about が扱わない素材の表示
+  git/hooks/           Git フック (pre-commit で cargo fmt --check、pre-push で check.ps1。install-hooks.ps1 で有効化)
   convert-models.py    元 FuguMT を CTranslate2 形式へ変換してローカルへ配置
   make-icon.py         アプリアイコンと MSI 用ビットマップの再生成
 docs/user/             利用者向けドキュメント (mdBook の原稿。MSI / ポータブル ZIP に HTML で同梱)
@@ -211,9 +212,8 @@ rust-toolchain.toml    Rust の版 (1.100) と rustfmt / clippy / rust-src
 rustfmt.toml           整形設定 (edition 2024、行幅 100)
 clippy.toml            Clippy の設定 (`doc_markdown` で識別子とみなさない製品名)
 .cargo/config.toml     静的 CRT と `rust-lld` の指定
-.gitea/                Gitea のマージメッセージのテンプレート (default_merge_message/。Squash 時のコミット本文)
+.gitea/                Gitea のマージメッセージのテンプレート (default_merge_message/。Squash は件名だけ、Merge Commit は件名と本文)
 .github/               Pull Request のテンプレート
-scripts/git/hooks/     Git フック (pre-commit で cargo fmt --check、pre-push で check.ps1。install-hooks.ps1 で有効化)
 .editorconfig          文字コード (UTF-8)・改行 (LF)・字下げの共通設定
 .gitattributes         テキストと判定したファイルの改行を LF にそろえ (`text=auto`)、画像・PDF・Office 文書・DLL・フォントをバイナリとして扱う
 .vscode/               推奨拡張・保存時フォーマット / Clippy・デバッグ構成 (`launch.json`)
@@ -257,7 +257,7 @@ scripts/git/hooks/     Git フック (pre-commit で cargo fmt --check、pre-pus
 `TranslatorService` が取得スレッド (`lokutrans-hub`) と推論スレッド (`lokutrans-mt`) を起こす。スレッドを作れなければパニックせず、翻訳不可としてバナーと通知を出す。
 
 - **モデルの系統:** 取得元・ファイル構成・トークナイザの扱いは系統 (`ModelFamily`) と方向ごとの固定版 (`models::spec`) にまとめ、取得と読み込みはそれに従う。系統は `FuguMT` (既定)・`quickmt`・Hy-MT3 で、設定 (`model`) で英日・日英まとめて選ぶ。`FuguMT` は入力末尾に `</s>` を付け、`quickmt` は入出力別の `SentencePiece` で `</s>` を付けない。`quickmt` は `models/quickmt/{en-ja,ja-en}` に置く。Hy-MT3 は両方向で同じ GGUF 1 ファイル (トークナイザを含む) を `models/hy-mt3` に置き (`ModelFamily::shares_directions`)、再取得も 1 回で済ませる
-- **Hy-MT3 (`infer::llama`):** CTranslate2 と同じプロセスへ別の OpenMP (`libomp.dll`) と ggml を読み込まないよう、実行ファイルの隣の `llama\` にある `llama-server.exe` を子プロセスで起動する。待ち受けは `127.0.0.1` の空きポートで、起動ごとの API キーを環境変数で渡し (コマンドラインは他のプロセスから見えるため)、本体が異常終了しても止まるようジョブオブジェクトへ入れる。依頼は OpenAI 互換の HTTP で 1 件ずつ送り、依頼文とサンプリング設定はモデルカードの推奨に従う (`llama::prompt`。beam 幅は使わない)。応答はストリーミング (Server-Sent Events) で別のスレッド (`lokutrans-llama`) が読み、推論スレッドは待つあいだ取り消し印を確かめる。取り消すと推論スレッドはすぐ戻り、読むスレッドは次のデータが届いた時点で接続を閉じる。`llama-server` は切断を見て推論をやめるので、サーバーは落とさず、次の依頼でモデルを読み込み直さない。訳す単位は文ではなく行 (段落) で (`Granularity::Paragraph`)、英日・日英以外の言語の組も扱う (`InferenceBackend::multilingual`。原文の推定は `detect::multilingual`)。常駐 OFF なら訳し終えるたびにサーバーを止める。デバッグビルドは環境変数 `LOKUTRANS_LLAMA` で `llama-server.exe` の場所を上書きできる
+- **Hy-MT3 (`infer::llama`):** CTranslate2 と同じプロセスへ別の OpenMP (`libomp.dll`) と ggml を読み込まないよう、実行ファイルの隣の `llama\` にある `llama-server.exe` を子プロセスで起動する。待ち受けは `127.0.0.1` の空きポートで、起動ごとの API キーを環境変数で渡し (コマンドラインは他のプロセスから見えるため)、本体が異常終了しても止まるようジョブオブジェクトへ入れる。依頼は OpenAI 互換の HTTP で 1 件ずつ送り、依頼文はモデルカードの推奨に従う。サンプリングは同じ原文で毎回同じ訳になるよう温度 0 (貪欲デコード) とし、モデルカードの推奨 (0.7) は採らない (訳が揺れ、用語集の退避した印が崩れやすくなるため)。繰り返しは `repeat_penalty` で抑える (`llama::prompt`。beam 幅は使わない)。応答はストリーミング (Server-Sent Events) で別のスレッド (`lokutrans-llama`) が読み、推論スレッドは待つあいだ取り消し印を確かめる。取り消すと推論スレッドはすぐ戻り、読むスレッドは次のデータが届いた時点で接続を閉じる。`llama-server` は切断を見て推論をやめるので、サーバーは落とさず、次の依頼でモデルを読み込み直さない。訳す単位は文ではなく行 (段落) で (`Granularity::Paragraph`)、英日・日英以外の言語の組も扱う (`InferenceBackend::multilingual`。原文の推定は `detect::multilingual`)。常駐 OFF なら訳し終えるたびにサーバーを止める。デバッグビルドは環境変数 `LOKUTRANS_LLAMA` で `llama-server.exe` の場所を上書きできる
 - **系統の切り替え:** テキストの画面の上端と設定の「モデル」から変える。`SetModel` で推論スレッドへ送り、載っているモデルを外して次の依頼から切り替えた系統を取得・読み込みする。UI は再取得・ファイル翻訳・更新の最中は切り替えさせず、テキスト翻訳中なら取り消す。途中経過の識別子には系統ごとの固定 revision を含める (`FuguMT` の値は系統を足す前と同じ)
 - **取得:** 翻訳する方向だけを取得する。取得前に配置先の空き容量を確認し、空き不足または空き確認失敗なら書き込み前に止める。取得は接続・無通信タイムアウト付きで、設定またはトレイからチャンクの合間に中断できる
 - **読み込み:** 常駐 ON なら読み込んだ方向をメモリに残す。方向を切り替えても、前の方向は外さない。読み込み時は保存形式 (英日 float16 / 日英 float32) に依らず `ComputeType::INT8` で量子化し、CPU で推論する (`infer` の `cpu_config`)。CTranslate2 は oneDNN (行列演算) と MSVC の OpenMP (並列化) でビルドし、ruy より約 5 倍速い
