@@ -322,20 +322,36 @@ fn download_hub_file_inner(
     let mut resume_from = resume_offset(existing_len, job.pinned.size);
 
     let url = file_url(job.endpoint, job.repo, job.revision, job.pinned.name);
-    let mut request = hub_agent(&url)
-        .get(&url)
-        .header("User-Agent", HF_USER_AGENT);
+    let mut response = match send_hub_request(&url, resume_from) {
+        Ok(response) => response,
+        // 部分ファイルが範囲外 (サーバ側の差し替えなど) のときは最初から取り直す
+        Err(ureq::Error::StatusCode(416)) if resume_from > 0 => {
+            log::info!(
+                "{} の Range が範囲外 (HTTP 416) のため最初から取り直します",
+                job.pinned.name
+            );
+            resume_from = 0;
+            send_hub_request(&url, 0).map_err(map_ureq_error)?
+        }
+        Err(error) => return Err(map_ureq_error(error)),
+    };
     if resume_from > 0 {
-        request = request.header("Range", &format!("bytes={resume_from}-"));
-    }
-    let mut response = request.call().map_err(map_ureq_error)?;
-    let status = response.status().as_u16();
-    if resume_from > 0 && status != 206 {
-        log::info!(
-            "{} は Range に対応しないため最初から取り直します (HTTP {status})",
-            job.pinned.name
-        );
-        resume_from = 0;
+        let status = response.status().as_u16();
+        if status != 206 {
+            log::info!(
+                "{} は Range に対応しないため最初から取り直します (HTTP {status})",
+                job.pinned.name
+            );
+            resume_from = 0;
+        } else if content_range_start(&response) != Some(resume_from) {
+            // 要求と違う位置から返ると本文を継ぎ足せないので、Range なしで取り直す
+            log::info!(
+                "{} の Content-Range が要求位置と一致しないため最初から取り直します",
+                job.pinned.name
+            );
+            resume_from = 0;
+            response = send_hub_request(&url, 0).map_err(map_ureq_error)?;
+        }
     }
 
     let (mut file, mut hasher) =
@@ -391,6 +407,38 @@ fn download_hub_file_inner(
         )));
     }
     Ok(())
+}
+
+/// Hugging Face へ GET を送る
+///
+/// # Arguments
+/// * `url` - 要求する URL
+/// * `resume_from` - `0` なら Range なし、それ以外は `bytes={resume_from}-` を付ける
+///
+/// # Returns
+/// * `Result<ureq::http::Response<ureq::Body>, ureq::Error>` - 応答。HTTP エラーは `ureq::Error::StatusCode`
+fn send_hub_request(
+    url: &str,
+    resume_from: u64,
+) -> Result<ureq::http::Response<ureq::Body>, ureq::Error> {
+    let mut request = hub_agent(url).get(url).header("User-Agent", HF_USER_AGENT);
+    if resume_from > 0 {
+        request = request.header("Range", &format!("bytes={resume_from}-"));
+    }
+    request.call()
+}
+
+/// 206 応答の `Content-Range` から開始位置を取り出す
+///
+/// # Arguments
+/// * `response` - 検査する応答
+///
+/// # Returns
+/// * `Option<u64>` - `bytes {start}-{end}/{total}` の `start`。無い・読めない場合は `None`
+fn content_range_start(response: &ureq::http::Response<ureq::Body>) -> Option<u64> {
+    let value = response.headers().get("Content-Range")?.to_str().ok()?;
+    let range = value.trim().strip_prefix("bytes")?.trim_start();
+    range.split('-').next()?.trim().parse().ok()
 }
 
 fn classify_copy_error(error: CopyError) -> DownloadError {
