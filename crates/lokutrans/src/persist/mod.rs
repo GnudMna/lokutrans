@@ -7,12 +7,13 @@ mod dpapi;
 mod sealed_log;
 mod toml;
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, SystemTime};
 
 use crate::paths;
@@ -72,6 +73,9 @@ const REPLACE_RETRY_DELAYS: [Duration; 4] = [
 /// 書き込み記録を置くフォルダ。`cleanup_stale_tmp_files` を呼ぶまでは記録しない
 static JOURNAL_DIR: OnceLock<PathBuf> = OnceLock::new();
 
+/// 書き込み先のフォルダごとに、走査で見つけた古い一時ファイルのうち、まだ消していないもの
+static STALE_CANDIDATES: Mutex<BTreeMap<PathBuf, Vec<PathBuf>>> = Mutex::new(BTreeMap::new());
+
 // ======================================================================
 // 公開関数
 // ======================================================================
@@ -121,7 +125,7 @@ fn write_with(path: &Path, bytes: &[u8], replace: bool) -> io::Result<()> {
         fs::create_dir_all(parent)?;
         // 過去に異常終了で残った同名の一時ファイルを片づける (利用者の出力先にも残り得る)
         if let Some(base) = path.file_name() {
-            sweep_stale_tmp_files(parent, Some(base), STALE_TMP_AGE);
+            sweep_stale_tmp_of(parent, base);
         }
     }
     // 差し替えか削除まで記録を持ち、強制終了で残った一時ファイルを次の起動で消せるようにする
@@ -233,6 +237,35 @@ pub(crate) fn cleanup_stale_tmp_files_in(dir: &Path) {
 // プライベート関数
 // ======================================================================
 
+/// 書き込む本ファイルと同名の、古い一時ファイルを消す
+///
+/// フォルダの走査はプロセスにつき 1 回だけ行い、見つけた候補を覚える。以降は覚えた候補のうち
+/// 書き込む本ファイルと同名のものだけを消すため、書き込みごとにフォルダを走査しない。
+/// 他の名前の一時ファイルは、利用者のファイルと区別できないので消さない
+///
+/// # Arguments
+/// * `dir` - 書き込み先のフォルダ
+/// * `base` - 書き込む本ファイル名
+fn sweep_stale_tmp_of(dir: &Path, base: &OsStr) {
+    let mine: Vec<PathBuf> = {
+        let mut scanned = STALE_CANDIDATES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let candidates = scanned
+            .entry(dir.to_path_buf())
+            .or_insert_with(|| collect_stale_tmp_files(dir, None, STALE_TMP_AGE));
+        candidates
+            .extract_if(.., |path| {
+                path.file_name()
+                    .is_some_and(|name| is_tmp_name(name, Some(base)))
+            })
+            .collect()
+    };
+    for path in mine {
+        remove_file_best_effort(path);
+    }
+}
+
 /// ディレクトリ直下の古い一時ファイルを消す
 ///
 /// `<名前>.<数字>-<数字>.tmp` の形で、最終更新から `max_age` 以上経ったファイルだけを消す。
@@ -243,10 +276,28 @@ pub(crate) fn cleanup_stale_tmp_files_in(dir: &Path) {
 /// * `base` - 指定した場合は、この本ファイル名に対する一時ファイルだけを対象にする
 /// * `max_age` - 残骸とみなす経過時間
 fn sweep_stale_tmp_files(dir: &Path, base: Option<&OsStr>, max_age: Duration) {
+    for path in collect_stale_tmp_files(dir, base, max_age) {
+        remove_file_best_effort(path);
+    }
+}
+
+/// ディレクトリ直下の古い一時ファイルを列挙する
+///
+/// 対象は `sweep_stale_tmp_files` と同じ。失敗した項目は飛ばす
+///
+/// # Arguments
+/// * `dir` - 走査するディレクトリ
+/// * `base` - 指定した場合は、この本ファイル名に対する一時ファイルだけを対象にする
+/// * `max_age` - 残骸とみなす経過時間
+///
+/// # Returns
+/// * `Vec<PathBuf>` - 残骸とみなした一時ファイルのパス
+fn collect_stale_tmp_files(dir: &Path, base: Option<&OsStr>, max_age: Duration) -> Vec<PathBuf> {
     let Ok(entries) = fs::read_dir(dir) else {
-        return;
+        return Vec::new();
     };
     let now = SystemTime::now();
+    let mut found = Vec::new();
     for entry in entries.flatten() {
         let name = entry.file_name();
         if !is_tmp_name(&name, base) {
@@ -260,9 +311,10 @@ fn sweep_stale_tmp_files(dir: &Path, base: Option<&OsStr>, max_age: Duration) {
             .ok()
             .and_then(|modified| now.duration_since(modified).ok());
         if meta.is_file() && age.is_some_and(|age| age >= max_age) {
-            remove_file_best_effort(entry.path());
+            found.push(entry.path());
         }
     }
+    found
 }
 
 /// `create_tmp_file` が付ける名前の形か判定する
@@ -735,7 +787,42 @@ mod tests {
         assert_eq!(file_names(&dir), ["out.md.99999-1.tmp", "out.md.tmp"]);
     }
 
-    /// 書き込み時に同名の古い一時ファイルを掃除すること
+    /// 書き込み時の走査はフォルダにつき 1 回だけとすること
+    #[test]
+    fn write_atomic_scans_each_folder_once() {
+        let dir = TempDir::new("persist-sweep-once");
+        write_atomic(&dir.join("a.md"), b"a").expect("first");
+        // 2 回目以降は走査しないため、あとから現れた古い一時ファイルは残る
+        let stale = dir.join("b.md.99999-0.tmp");
+        fs::write(&stale, b"half").expect("seed");
+        backdate(&stale, Duration::from_hours(2));
+        write_atomic(&dir.join("b.md"), b"b").expect("second");
+        assert_eq!(file_names(&dir), ["a.md", "b.md", "b.md.99999-0.tmp"]);
+    }
+
+    /// 初回の走査で見つけた別名の一時ファイルも、その名前を書くときに消すこと
+    ///
+    /// 同名でない一時ファイルと、形の合う利用者のファイルは消さない
+    #[test]
+    fn write_atomic_sweeps_only_same_name_candidates() {
+        let dir = TempDir::new("persist-sweep-names");
+        let stale = dir.join("b.md.99999-0.tmp");
+        let user = dir.join("backup.2023-12.tmp");
+        for file in [&stale, &user] {
+            fs::write(file, b"x").expect("seed");
+            backdate(file, Duration::from_hours(2));
+        }
+        write_atomic(&dir.join("a.md"), b"a").expect("first");
+        // 別名の候補は a.md の書き込みでは消さない
+        assert_eq!(
+            file_names(&dir),
+            ["a.md", "b.md.99999-0.tmp", "backup.2023-12.tmp"]
+        );
+        write_atomic(&dir.join("b.md"), b"b").expect("second");
+        assert_eq!(file_names(&dir), ["a.md", "b.md", "backup.2023-12.tmp"]);
+    }
+
+    /// 書き込み時に古い一時ファイルを掃除すること
     #[test]
     fn write_atomic_sweeps_stale_tmp_of_same_file() {
         let dir = TempDir::new("persist-sweep-write");
