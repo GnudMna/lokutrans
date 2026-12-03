@@ -3,7 +3,7 @@
 // DOM にも `call` にも触れない純粋な関数だけを置き、`test/` から `node --test` で検査する
 // Node の型の除去で直接読み込むため、ここからの import は `import type` だけにする
 
-import type { ViewState, WorkspaceMode } from "./state";
+import type { ViewState, WorkspaceMode } from "./state.ts";
 
 // ======================================================================
 // キー操作

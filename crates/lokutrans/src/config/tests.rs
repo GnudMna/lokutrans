@@ -57,6 +57,7 @@ fn roundtrip_persists_values() {
         file_output: FileOutputMode::Ask,
         file_output_dir: Some(PathBuf::from(r"D:\翻訳済み")),
         file_layout: FileLayout::Both,
+        max_docx_part_mib: 128,
         window: Some(WindowGeometry {
             x: 120,
             y: 80,
@@ -93,6 +94,7 @@ fn save_to_overwrites_existing_without_leaving_tmp() {
         file_output: FileOutputMode::BesideInput,
         file_output_dir: None,
         file_layout: FileLayout::SideBySide,
+        max_docx_part_mib: 8,
         window: None,
     };
     second.save_to(&path).expect("second save");
@@ -197,6 +199,33 @@ fn clamps_out_of_range_beam_size_on_load() {
         fs::write(&path, format!("beam_size = {written}\n")).expect("write");
         let loaded = AppConfig::load_from(&path).expect("load");
         assert_eq!(loaded.beam_size, expected, "書いた値: {written}");
+    }
+}
+
+/// docx の部品の上限は未指定なら既定になり、範囲外は読み込み時に収めること
+#[test]
+fn clamps_out_of_range_docx_part_limit_on_load() {
+    let dir = TempDir::new("config-docx-limit");
+    let path = dir.join("config.toml");
+    fs::write(&path, "").expect("write");
+    let loaded = AppConfig::load_from(&path).expect("load");
+    assert_eq!(loaded.max_docx_part_mib, DEFAULT_MAX_DOCX_PART_MIB);
+    assert_eq!(loaded.max_docx_part_bytes(), DEFAULT_MAX_PART_BYTES);
+    for (written, expected) in [
+        (0, MIN_MAX_DOCX_PART_MIB),
+        (200, 200),
+        (99_999, MAX_MAX_DOCX_PART_MIB),
+    ] {
+        fs::write(
+            &path,
+            format!(
+                "max_docx_part_mib = {written}
+"
+            ),
+        )
+        .expect("write");
+        let loaded = AppConfig::load_from(&path).expect("load");
+        assert_eq!(loaded.max_docx_part_mib, expected, "書いた値: {written}");
     }
 }
 

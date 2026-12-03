@@ -25,7 +25,7 @@ use crate::persist;
 use crate::source::SourceFile;
 use crate::translator::TranslatorService;
 use compose::{Measures, compose_page};
-use extract::{Block, build_blocks};
+use extract::{Block, build_blocks, mark_repeated_margins};
 use font::{FontStack, Weight};
 
 pub use document::{PDFIUM_DLL, library_path};
@@ -126,6 +126,8 @@ pub struct PdfSummary {
     pub pages: usize,
     /// 訳した段落の数
     pub translated_blocks: usize,
+    /// 訳さずに残した段落の数 (ヘッダ・フッタと、訳す語の無い段落)
+    pub kept_blocks: usize,
     /// 主に使った方向
     pub direction: TranslationDirection,
     /// 縮小の下限でも枠に収まらなかった段落の数
@@ -218,6 +220,11 @@ pub fn translate_pdf(
         })
         .collect();
 
+    let kept_blocks = pages
+        .iter()
+        .flat_map(|page| page.blocks.iter())
+        .filter(|block| !block.translates())
+        .count();
     let overflow_blocks = write_pages(
         &mut doc,
         &pages,
@@ -259,7 +266,7 @@ pub fn translate_pdf(
         if let Err(error) = store(path, bytes, output.destination.may_replace(path)) {
             // 失敗した実行の結果に載らない新規ファイルを残さない
             for created in &written {
-                let _ = std::fs::remove_file(created);
+                crate::persist::remove_file_best_effort(created);
             }
             return Err(error.into());
         }
@@ -271,6 +278,7 @@ pub fn translate_pdf(
         outputs,
         pages: pages.len(),
         translated_blocks,
+        kept_blocks,
         direction,
         overflow_blocks,
         truncated_sentences: translated.truncated_sentences,
@@ -320,6 +328,15 @@ fn read_pages(
             page: index + 1,
             pages: count,
         });
+    }
+    // ヘッダ・フッタは全ページを読んでから、繰り返しで見分ける
+    let mut blocks: Vec<Vec<Block>> = pages
+        .iter_mut()
+        .map(|page| std::mem::take(&mut page.blocks))
+        .collect();
+    mark_repeated_margins(&mut blocks);
+    for (page, page_blocks) in pages.iter_mut().zip(blocks) {
+        page.blocks = page_blocks;
     }
     Ok(pages)
 }

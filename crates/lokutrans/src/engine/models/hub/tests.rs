@@ -148,6 +148,10 @@ struct SeenRequest {
 struct HubRoutes {
     files: HashMap<String, Vec<u8>>,
     honor_range: bool,
+    /// Range 付きの要求に 416 を返す
+    range_unsatisfiable: bool,
+    /// 206 の `Content-Range` 開始位置を要求とずらす
+    shift_content_range: bool,
     failures_left: usize,
     seen: Vec<SeenRequest>,
 }
@@ -268,10 +272,20 @@ fn serve(stream: &mut TcpStream, routes: &Mutex<HubRoutes>) -> std::io::Result<(
             http_response("503 Service Unavailable", &[], b"busy")
         } else if let Some(body) = guard.files.get(name) {
             match range_from {
+                Some(_) if guard.range_unsatisfiable => http_response(
+                    "416 Range Not Satisfiable",
+                    &[&format!("Content-Range: bytes */{}", body.len())],
+                    b"",
+                ),
                 Some(from) if guard.honor_range => {
                     let from = usize::try_from(from).unwrap_or(usize::MAX).min(body.len());
+                    let reported = if guard.shift_content_range {
+                        from.saturating_sub(1)
+                    } else {
+                        from
+                    };
                     let content_range = format!(
-                        "Content-Range: bytes {from}-{}/{}",
+                        "Content-Range: bytes {reported}-{}/{}",
                         body.len() - 1,
                         body.len()
                     );
@@ -405,6 +419,45 @@ fn download_hub_file_restarts_when_range_is_ignored() {
     // 先頭から書き直しているので重複なく一致する
     assert_eq!(fs::read(dir.join("model.bin")).expect("read"), body);
     assert_eq!(server.seen().len(), 1);
+}
+
+/// Range が 416 になったら部分ファイルを捨てて最初から取り直すこと
+#[test]
+fn download_hub_file_restarts_on_range_not_satisfiable() {
+    let server = HubServer::start();
+    server.routes().range_unsatisfiable = true;
+    let body = payload(1000);
+    server.put("model.bin", &body);
+    let file = pinned("model.bin", &body);
+    let dir = TempDir::new("hub-416");
+    fs::write(dir.join("model.bin"), &body[..400]).expect("partial");
+    let cancel = AtomicBool::new(false);
+
+    download_hub_file(&job(&server, &file, &cancel), dir.path(), &mut |_| {}).expect("restart");
+
+    assert_eq!(fs::read(dir.join("model.bin")).expect("read"), body);
+    // Range 付き (416) の後に Range なしで 1 回取り直す
+    let ranges: Vec<_> = server.seen().iter().map(|r| r.range_from).collect();
+    assert_eq!(ranges, vec![Some(400), None]);
+}
+
+/// Content-Range の開始位置が要求と違えば最初から取り直すこと
+#[test]
+fn download_hub_file_restarts_on_mismatched_content_range() {
+    let server = HubServer::start();
+    server.routes().shift_content_range = true;
+    let body = payload(1000);
+    server.put("model.bin", &body);
+    let file = pinned("model.bin", &body);
+    let dir = TempDir::new("hub-content-range");
+    fs::write(dir.join("model.bin"), &body[..400]).expect("partial");
+    let cancel = AtomicBool::new(false);
+
+    download_hub_file(&job(&server, &file, &cancel), dir.path(), &mut |_| {}).expect("restart");
+
+    assert_eq!(fs::read(dir.join("model.bin")).expect("read"), body);
+    let ranges: Vec<_> = server.seen().iter().map(|r| r.range_from).collect();
+    assert_eq!(ranges, vec![Some(400), None]);
 }
 
 /// 取得済みのファイルは通信せずにスキップすること

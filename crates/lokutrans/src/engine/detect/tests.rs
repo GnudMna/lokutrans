@@ -1,5 +1,6 @@
 //! `detect` のテスト
 
+use super::script::{ScriptCounts, is_hiragana, is_kanji, is_katakana};
 use super::*;
 
 /// 日本語らしい文字列を日本語と判定すること

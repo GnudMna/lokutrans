@@ -91,6 +91,16 @@ pub(crate) fn find_portable_exe(source_dir: &Path) -> Option<PathBuf> {
 // テスト
 // ======================================================================
 
+/// 後始末としてファイルを消す。失敗しても処理は続けるが、`NotFound` 以外はログに残す
+pub(crate) fn remove_file_best_effort(path: impl AsRef<Path>) {
+    let path = path.as_ref();
+    if let Err(error) = std::fs::remove_file(path)
+        && error.kind() != std::io::ErrorKind::NotFound
+    {
+        log::warn!("ファイルを消せません: {}: {error}", path.display());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -153,6 +153,10 @@ pub(crate) fn resume_note(
 pub(crate) fn saved_label(summary: &FileSummary) -> String {
     let direction = summary.direction().label();
     match summary {
+        FileSummary::Pdf(pdf) if pdf.kept_blocks > 0 => format!(
+            "保存しました ({} ページ・{} 段落・{direction}・ヘッダーや記号など {} 段落は訳さず残しました)",
+            pdf.pages, pdf.translated_blocks, pdf.kept_blocks
+        ),
         FileSummary::Pdf(pdf) => format!(
             "保存しました ({} ページ・{} 段落・{direction})",
             pdf.pages, pdf.translated_blocks

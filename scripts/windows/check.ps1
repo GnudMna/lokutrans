@@ -1,6 +1,6 @@
 # ========================================================================
 # Script Name : check.ps1
-# Description : Windows用の品質チェックスクリプト(fmt / 画面のビルド・整形検証・ESLint・テスト / 画面の型の最新性 / clippy / ライセンス一致 / deny / test / doc)
+# Description : Windows用の品質チェックスクリプト(fmt / 画面のビルド・整形検証・ESLint・テスト / 画面の型の最新性 / clippy / ライセンス一致 / 表示の版 / deny / test / doc)
 # Usage       : ./check.ps1
 # Requires    : PowerShell 7.0+, cargo-deny, Node.js 26
 # ========================================================================
@@ -84,6 +84,11 @@ Invoke-ScriptMain {
     # 許可ライセンスの一致を検証
     Write-Host '許可ライセンスの一致を検証中...'
     . (Join-Path $PSScriptRoot '..\common\check-license-sync.ps1')
+    Write-Host ''
+
+    # C / C++ ライブラリの表示の版を検証
+    Write-Host 'C / C++ ライブラリの表示の版を検証中...'
+    . (Join-Path $PSScriptRoot '..\common\check-native-notices.ps1')
     Write-Host ''
 
     # サプライチェーン監査を実行

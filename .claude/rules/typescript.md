@@ -33,12 +33,13 @@ paths:
 - モジュールの値は `const` を基本にし、`let` は直前に描いた状態など必要なものに限る。`var` は使わない
 - `==` / `!=` は使わず `===` / `!==` を使う。`null` との比較も同じ
 - `console.*` を残さない
-- 状態に依存する判定 (キー操作の振り分け・バックエンドの書き換えを反映するかなど) は、DOM と `call` に触れない関数として `main-logic.ts` のような別ファイルに切り出し、`test/*.test.ts` で `node --test` から確かめる。切り出したファイルからの import は `import type` だけにする (Node の型の除去で直接読み込むため)
+- 状態に依存する判定 (キー操作の振り分け・バックエンドの書き換えを反映するかなど) は、DOM と `call` に触れない関数として `main-logic.ts` のような別ファイルに切り出し、`test/*.test.ts` で `node --test` から確かめる。切り出したファイルからの import は `import type` だけにする (Node の型の除去で直接読み込むため)。描画と操作は `test/dom-harness.ts` の `installDom()` のあとに動的 `import` して確かめる (`test/history.test.ts` が見本)。画面が送る操作を足す・引数名を変えるときは `test/fixtures/ipc-messages.json` の見本も直す
 - 規約のうち機械的に確かめられるもの (`any`・`!`・`enum`・`innerHTML`・`console.*`・`var`・`==`・`document.getElementById`・import の名前の並び) は `eslint.config.js` が検査する。`eslint-disable` で黙らせない
 
 ## import
 
 - `verbatimModuleSyntax` のため、型だけの import は `import type` を使う
+- 相対 import は拡張子 `.ts` まで書く (`"./bridge.ts"`。`generated/` からの再公開は型だけなので対象外)
 - 並びは外部パッケージ → 相対パスの順で、グループの間に空行を 1 行入れる。相対パスは `import` と `import type` を分けて書いてよいが、同じモジュールの値と型は `import` → `import type` の順で続ける
 - 名前の並びはアルファベット順にする
 - `export` は他のファイルから使うものだけに付ける
@@ -54,8 +55,8 @@ paths:
 //
 // 状態はバックエンドが持ち、届いたものをそのまま描く
 
-import { call, element, iconButton, textElement } from "./bridge";
-import type { HistoryRowView, HistoryView } from "./state";
+import { call, element, iconButton, textElement } from "./bridge.ts";
+import type { HistoryRowView, HistoryView } from "./state.ts";
 
 // ======================================================================
 // 描画

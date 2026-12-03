@@ -233,7 +233,6 @@ mod tests {
         .expect("copy");
         assert_eq!(written, payload.len() as u64);
         assert_eq!(*seen.last().expect("progress"), written);
-        let _ = seen;
     }
 
     /// 取り消し印があればコピーを中断すること

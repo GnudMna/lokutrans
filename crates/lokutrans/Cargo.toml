@@ -35,6 +35,7 @@ arboard.workspace = true
 ct2rs.workspace = true
 encoding_rs.workspace = true
 env_logger.workspace = true
+getrandom.workspace = true
 global-hotkey.workspace = true
 html5ever.workspace = true
 log.workspace = true

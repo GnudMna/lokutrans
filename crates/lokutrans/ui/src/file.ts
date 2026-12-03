@@ -3,7 +3,7 @@
 // ファイルの選択はダイアログとドロップで行い、どちらもバックエンドが受ける (WebView2 はドロップしたファイルのパスをページへ渡さない)
 // 押せるかどうかと押せない理由は、届いた状態をそのまま使う
 
-import { call, element, fillOptions, glyph, iconButton, infoBar, textElement } from "./bridge";
+import { call, element, fillOptions, glyph, iconButton, infoBar, textElement } from "./bridge.ts";
 import {
   canCancel,
   canTranslate,
@@ -12,8 +12,8 @@ import {
   popoverPosition,
   resultKind,
   resumeNoteText,
-} from "./file-logic";
-import type { FileView, OptionView, PathView } from "./state";
+} from "./file-logic.ts";
+import type { FileView, OptionView, PathView } from "./state.ts";
 
 // ======================================================================
 // 要素

@@ -159,8 +159,9 @@ fn register_windows() -> Result<(), Error> {
         if key
             .get_value::<String, _>("IconUri")
             .is_ok_and(|current| current == icon_uri)
+            && let Err(error) = key.delete_value("IconUri")
         {
-            let _ = key.delete_value("IconUri");
+            log::warn!("IconUri を消せません: {error}");
         }
     } else {
         key.set_value("IconUri", &icon_uri)

@@ -53,6 +53,15 @@ pub enum Rendering {
     SideBySide,
 }
 
+/// 読み込み時に守る上限
+///
+/// 細工されたファイルでメモリを使い切らないための歯止め。形式によっては使わない
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LoadLimits {
+    /// ZIP の部品 1 つを展開してよい上限 (バイト。Word 文書で使う)
+    pub max_part_bytes: u64,
+}
+
 /// ファイルの形式ごとの読み込みと保存先
 ///
 /// 形式を表す型 (値を持たない) に実装する
@@ -65,13 +74,15 @@ pub trait FileHandler {
     /// # Arguments
     /// * `input` - 翻訳するファイル (種類の判別に使う)
     /// * `bytes` - ファイルの内容
+    /// * `limits` - 読み込み時に守る上限
     ///
     /// # Returns
     /// * `Result<Self::File<'a>, Error>` - 読み込んだ文書
     ///
     /// # Errors
     /// 文字コードを判別できない、形式として読めない場合
-    fn load<'a>(input: &Path, bytes: &'a [u8]) -> Result<Self::File<'a>, Error>;
+    fn load<'a>(input: &Path, bytes: &'a [u8], limits: LoadLimits)
+    -> Result<Self::File<'a>, Error>;
 
     /// 出力形式と保存先から、保存するファイルのパスを決める
     ///
@@ -204,7 +215,13 @@ pub fn run<H: FileHandler>(
     mut on_progress: impl FnMut(TextProgress),
 ) -> Result<TextSummary, Error> {
     on_progress(TextProgress::Reading);
-    let mut file = H::load(input.path(), input.bytes())?;
+    let mut file = H::load(
+        input.path(),
+        input.bytes(),
+        LoadLimits {
+            max_part_bytes: input.max_part_bytes(),
+        },
+    )?;
     let segments = file.segments();
     if segments.is_empty() {
         return Err(TextFileError::NoText.into());
@@ -256,7 +273,7 @@ pub fn run<H: FileHandler>(
         if let Err(error) = store(path, bytes, output.destination.may_replace(path)) {
             // 失敗した実行の結果に載らない新規ファイルを残さない
             for created in &written {
-                let _ = std::fs::remove_file(created);
+                crate::persist::remove_file_best_effort(created);
             }
             return Err(error.into());
         }

@@ -318,6 +318,8 @@ impl Part<'_> {
 fn parse_fields(bytes: &[u8]) -> (Vec<Field<'_>>, usize) {
     let mut fields: Vec<Field<'_>> = Vec::new();
     let mut pos = 0;
+    // 最後の項目の開始位置。折り返しの `raw` はここから取り直す
+    let mut field_start = 0;
     while pos < bytes.len() {
         let end = bytes[pos..]
             .iter()
@@ -334,9 +336,11 @@ fn parse_fields(bytes: &[u8]) -> (Vec<Field<'_>>, usize) {
             if let Some(last) = fields.last_mut() {
                 last.value.push(' ');
                 last.value.push_str(text.trim());
-                last.raw = &bytes[pos - last.raw.len()..end];
+                // 間に `:` の無い壊れた行があれば、それも含めて元のまま残す
+                last.raw = &bytes[field_start..end];
             }
         } else if let Some((name, value)) = text.split_once(':') {
+            field_start = pos;
             fields.push(Field {
                 name: name.trim().to_ascii_lowercase(),
                 value: value.trim().to_owned(),
@@ -410,7 +414,8 @@ fn strip_angles(value: &str) -> &str {
 
 /// 本文を境界で前置き・各部分・後置きに分ける
 ///
-/// 境界の行は行頭の `--境界` で始まる。部分の直後の改行は境界の一部として外す
+/// 境界の行は行頭の `--境界` で始まり、直後が改行・空白・`--`・本文の終わりのいずれかになる
+/// 部分の直後の改行は境界の一部として外す
 fn split_parts<'b>(body: &'b [u8], boundary: &str) -> Option<Sections<'b>> {
     let delimiter = format!("--{boundary}");
     let delimiter = delimiter.as_bytes();
@@ -421,10 +426,13 @@ fn split_parts<'b>(body: &'b [u8], boundary: &str) -> Option<Sections<'b>> {
         .position(|window| window == delimiter)
     {
         let at = pos + offset;
-        if at == 0 || body[at - 1] == b'\n' {
+        pos = at + delimiter.len();
+        let rest = &body[pos..];
+        let terminated = matches!(rest.first(), None | Some(b'\r' | b'\n' | b' ' | b'\t'))
+            || rest.starts_with(b"--");
+        if (at == 0 || body[at - 1] == b'\n') && terminated {
             starts.push(at);
         }
-        pos = at + delimiter.len();
     }
     let first = *starts.first()?;
     let preamble = &body[..first];
@@ -666,6 +674,35 @@ mod tests {
         assert!(
             Archive::parse(b"Content-Type: multipart/related; boundary=z\r\n\r\nnone").is_err()
         );
+    }
+
+    /// 境界で始まるだけの本文の行は区切りとみなさないこと
+    #[test]
+    fn split_ignores_lines_that_only_share_the_boundary_prefix() {
+        let text = concat!(
+            "Content-Type: multipart/related; boundary=abc\r\n\r\n",
+            "--abc \t\r\nContent-Type: text/html\r\n\r\none\r\n--abcdef\r\n--abc-x\r\ntwo\r\n",
+            "--abc\nContent-Type: text/plain\n\nthree\n",
+            "--abc--"
+        );
+        let archive = Archive::parse(text.as_bytes()).expect("parse");
+        // 行末の空白、LF だけの改行、改行の無い終わりの境界は区切りとして扱う
+        assert_eq!(archive.parts.len(), 2);
+        assert_eq!(
+            archive.root_html().bytes,
+            b"one\r\n--abcdef\r\n--abc-x\r\ntwo"
+        );
+        assert_eq!(archive.parts[1].body, b"three");
+    }
+
+    /// 壊れた行を挟んだ折り返しでもヘッダーの元のバイト列が欠けないこと
+    #[test]
+    fn folded_field_raw_survives_a_broken_line() {
+        let header = b"Subject: a\r\nbroken\r\n b\r\n";
+        let (fields, _) = parse_fields(header);
+        assert_eq!(fields.len(), 1);
+        assert_eq!(fields[0].value, "a b");
+        assert_eq!(fields[0].raw, header);
     }
 
     /// quoted-printable を往復させても元に戻り、1 行の上限を守ること

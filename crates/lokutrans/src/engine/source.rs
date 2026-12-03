@@ -6,6 +6,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::config::DEFAULT_MAX_PART_BYTES;
 use crate::error::{Error, TextFileError};
 
 // ======================================================================
@@ -19,6 +20,8 @@ pub struct SourceFile {
     path: PathBuf,
     /// ファイルの内容
     bytes: Vec<u8>,
+    /// ZIP の部品 1 つを展開してよい上限 (バイト。Word 文書で使う)
+    max_part_bytes: u64,
 }
 
 impl SourceFile {
@@ -56,7 +59,34 @@ impl SourceFile {
         Self {
             path: path.to_path_buf(),
             bytes,
+            max_part_bytes: DEFAULT_MAX_PART_BYTES,
         }
+    }
+
+    /// 展開してよい部品の上限を差し替える
+    ///
+    /// # Arguments
+    /// * `self` - 翻訳するファイル
+    /// * `max_part_bytes` - ZIP の部品 1 つを展開してよい上限 (バイト)
+    ///
+    /// # Returns
+    /// * `Self` - 上限を差し替えたファイル
+    #[must_use]
+    pub const fn with_max_part_bytes(mut self, max_part_bytes: u64) -> Self {
+        self.max_part_bytes = max_part_bytes;
+        self
+    }
+
+    /// ZIP の部品 1 つを展開してよい上限
+    ///
+    /// # Arguments
+    /// * `self` - 翻訳するファイル
+    ///
+    /// # Returns
+    /// * `u64` - 上限 (バイト)
+    #[must_use]
+    pub const fn max_part_bytes(&self) -> u64 {
+        self.max_part_bytes
     }
 
     /// ファイルのパス

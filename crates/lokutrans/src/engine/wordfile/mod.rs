@@ -21,7 +21,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter};
 
 use crate::config::FileLayout;
 use crate::detect::{DirectionMode, TranslationDirection};
-use crate::engine::pipeline::{self, FileHandler, LoadedFile, Outcome, Rendering};
+use crate::engine::pipeline::{self, FileHandler, LoadLimits, LoadedFile, Outcome, Rendering};
 use crate::error::{Error, TextFileError};
 use crate::glossary::Glossary;
 use crate::output::{self, OutputPaths, OutputSpec};
@@ -55,6 +55,8 @@ const TRANSLATED_PARTS: [&str; 5] = [
     "footnotes+xml",
     "endnotes+xml",
 ];
+/// 全部品の展開量の上限が、部品ごとの上限の何倍か
+const TOTAL_LIMIT_FACTOR: u64 = 4;
 /// Word の部品の種類の接頭辞
 const WORD_TYPE_PREFIX: &str = "application/vnd.openxmlformats-officedocument.wordprocessingml.";
 
@@ -70,6 +72,37 @@ struct Loaded {
     part: Part,
     /// 本文の名前空間の接頭辞
     names: Names,
+}
+
+/// 部品を展開してよい量の残り
+///
+/// 部品ごとの上限に加え、全部品の合計にも上限 (部品ごとの上限の `TOTAL_LIMIT_FACTOR` 倍) を置く
+/// ヘッダーなどを大量に持つ細工された文書でも、メモリを使い切らないようにする
+struct ReadBudget {
+    /// 部品 1 つを展開してよい上限 (バイト)
+    per_part: u64,
+    /// 全部品であと展開してよい量 (バイト)
+    remaining: u64,
+}
+
+impl ReadBudget {
+    /// 部品ごとの上限から作る
+    fn new(per_part: u64) -> Self {
+        Self {
+            per_part,
+            remaining: per_part.saturating_mul(TOTAL_LIMIT_FACTOR),
+        }
+    }
+
+    /// 次の部品を展開してよい上限を返す
+    fn limit(&self) -> u64 {
+        self.per_part.min(self.remaining)
+    }
+
+    /// 展開した分を引く
+    fn spend(&mut self, bytes: u64) {
+        self.remaining = self.remaining.saturating_sub(bytes);
+    }
 }
 
 /// Word 文書の読み込みと保存先
@@ -111,7 +144,7 @@ struct WordFile<'a> {
 /// * `Result<TextSummary, Error>` - 保存したパスと件数
 ///
 /// # Errors
-/// Word 文書として読めない、訳す文字が無い、翻訳に失敗した、保存できない、または取り消した場合
+/// Word 文書として読めない (`input` の `max_part_bytes` を超えて展開される部品を含む場合も含む)、訳す文字が無い、翻訳に失敗した、保存できない、または取り消した場合
 pub fn translate_word_file(
     input: &SourceFile,
     output: &OutputSpec,
@@ -205,13 +238,14 @@ pub fn suggested_output_path(
 /// 本文・ヘッダー・フッター・脚注・文末脚注の順に並べる。本文が無ければ Word 文書として扱わない
 /// 部品の種類は `Override` を優先し、無ければ拡張子ごとの `Default` で決める
 /// パッケージの関係 (`_rels/.rels`) が本文を指していれば、本文の種類の部品はそれだけを本文とする
-fn load_parts(bytes: &[u8]) -> Result<Vec<Loaded>, TextFileError> {
+fn load_parts(bytes: &[u8], max_part_bytes: u64) -> Result<Vec<Loaded>, TextFileError> {
+    let mut budget = ReadBudget::new(max_part_bytes);
     let mut archive =
         ZipArchive::new(Cursor::new(bytes)).map_err(|_| TextFileError::InvalidWord)?;
-    let types = read_entry(&mut archive, CONTENT_TYPES)
+    let types = read_entry(&mut archive, CONTENT_TYPES, &mut budget)
         .and_then(|text| Part::parse(&text))
         .ok_or(TextFileError::InvalidWord)?;
-    let main = main_part_name(&mut archive);
+    let main = main_part_name(&mut archive, &mut budget);
     let entries: Vec<String> = archive
         .file_names()
         .filter_map(|name| name.ok().map(Cow::into_owned))
@@ -235,7 +269,7 @@ fn load_parts(bytes: &[u8]) -> Result<Vec<Loaded>, TextFileError> {
     }
     let mut parts = Vec::with_capacity(names.len());
     for (order, name) in names {
-        let part = read_entry(&mut archive, &name).and_then(|text| Part::parse(&text));
+        let part = read_entry(&mut archive, &name, &mut budget).and_then(|text| Part::parse(&text));
         match part {
             Some(part) => parts.push(Loaded {
                 names: Names::of(&part.root),
@@ -276,8 +310,12 @@ fn content_type(types: &Element, name: &str) -> Option<String> {
 /// パッケージの関係 (`_rels/.rels`) が指す本文の部品名を返す
 ///
 /// 関係が無い・読めない・本文を指していなければ `None` を返す
-fn main_part_name(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Option<String> {
-    let rels = read_entry(archive, PACKAGE_RELATIONSHIPS).and_then(|text| Part::parse(&text))?;
+fn main_part_name(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    budget: &mut ReadBudget,
+) -> Option<String> {
+    let rels =
+        read_entry(archive, PACKAGE_RELATIONSHIPS, budget).and_then(|text| Part::parse(&text))?;
     rels.root.child_elements().iter().find_map(|element| {
         let is_main = element
             .attr("Type")
@@ -292,10 +330,26 @@ fn main_part_name(archive: &mut ZipArchive<Cursor<&[u8]>>) -> Option<String> {
 /// ZIP の中の部品を UTF-8 の文字列として読む
 ///
 /// 無い・読めない・UTF-8 でなければ `None` を返す。先頭の BOM は除く
-fn read_entry(archive: &mut ZipArchive<Cursor<&[u8]>>, name: &str) -> Option<String> {
-    let mut entry = archive.by_name(name).ok()?;
+/// 展開後のサイズが部品ごとの上限か、全部品の合計の残りを超える部品は、宣言の大きさにかかわらず読まず `None` を返す
+/// 読んだ分は `budget` から引く
+fn read_entry(
+    archive: &mut ZipArchive<Cursor<&[u8]>>,
+    name: &str,
+    budget: &mut ReadBudget,
+) -> Option<String> {
+    let limit = budget.limit();
+    let entry = archive.by_name(name).ok()?;
+    if entry.size() > limit {
+        return None;
+    }
     let mut bytes = Vec::new();
-    entry.read_to_end(&mut bytes).ok()?;
+    // 宣言の大きさを偽る部品に備え、実際に読む量も上限で切る
+    entry.take(limit + 1).read_to_end(&mut bytes).ok()?;
+    let read = bytes.len() as u64;
+    if read > limit {
+        return None;
+    }
+    budget.spend(read);
     let text = String::from_utf8(bytes).ok()?;
     Some(
         text.strip_prefix('\u{feff}')
@@ -351,8 +405,8 @@ fn package(
 impl FileHandler for Word {
     type File<'a> = WordFile<'a>;
 
-    fn load<'a>(_input: &Path, bytes: &'a [u8]) -> Result<WordFile<'a>, Error> {
-        let parts = load_parts(bytes)?;
+    fn load<'a>(_input: &Path, bytes: &'a [u8], limits: LoadLimits) -> Result<WordFile<'a>, Error> {
+        let parts = load_parts(bytes, limits.max_part_bytes)?;
         let units = parts
             .iter()
             .flat_map(|loaded| paragraph::collect(&loaded.part.root, &loaded.names))
@@ -417,7 +471,12 @@ impl LoadedFile for WordFile<'_> {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::*;
+
+    /// テストで使う展開後の上限 (バイト)
+    const TEST_LIMIT: u64 = 4 * 1024 * 1024;
 
     /// 拡張子で見分け、大文字小文字を問わないこと
     #[test]
@@ -475,7 +534,7 @@ mod tests {
         let bytes = writer.finish().expect("finish").into_inner();
 
         // 本文・ヘッダーの順に並び、部品名の大文字小文字の違いは問わない
-        let names: Vec<String> = load_parts(&bytes)
+        let names: Vec<String> = load_parts(&bytes, TEST_LIMIT)
             .expect("load")
             .into_iter()
             .map(|loaded| loaded.name)
@@ -487,7 +546,7 @@ mod tests {
     #[test]
     fn rejects_non_word_packages() {
         assert!(matches!(
-            load_parts(b"not a zip"),
+            load_parts(b"not a zip", TEST_LIMIT),
             Err(TextFileError::InvalidWord)
         ));
         let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
@@ -499,8 +558,99 @@ mod tests {
             .expect("write");
         let bytes = writer.finish().expect("finish").into_inner();
         assert!(matches!(
-            load_parts(&bytes),
+            load_parts(&bytes, TEST_LIMIT),
             Err(TextFileError::InvalidWord)
         ));
+    }
+
+    /// 展開後に上限を超える部品は読まず、Word 文書として扱わないこと
+    ///
+    /// 圧縮後は小さくても、展開するとメモリを使い切る文書を想定する
+    #[test]
+    fn rejects_oversized_entry() {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        writer.start_file(CONTENT_TYPES, deflated).expect("start");
+        writer
+            .write_all(b"<Types xmlns=\"urn:t\"><Default Extension=\"xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>")
+            .expect("write");
+        writer
+            .start_file("word/document.xml", deflated)
+            .expect("start");
+        // 上限を 1 バイト超える空白で埋めた本文
+        let chunk = vec![b' '; 1024 * 1024];
+        let chunks = usize::try_from(TEST_LIMIT / 1024 / 1024).expect("chunks");
+        for _ in 0..chunks {
+            writer.write_all(&chunk).expect("write");
+        }
+        writer.write_all(b" ").expect("write");
+        let bytes = writer.finish().expect("finish").into_inner();
+
+        // 圧縮後は小さいこと
+        assert!(bytes.len() < 1024 * 1024);
+        assert!(matches!(
+            load_parts(&bytes, TEST_LIMIT),
+            Err(TextFileError::InvalidWord)
+        ));
+    }
+
+    /// 部品ごとの上限に収まっていても、合計が上限を超えたら残りの部品は読まないこと
+    ///
+    /// 本文は読み、合計を使い切ったあとのヘッダーは訳さない
+    #[test]
+    fn stops_reading_parts_after_total_budget() {
+        let paragraph = "<w:document xmlns:w=\"urn:w\"><w:body><w:p><w:r><w:t>Hi</w:t></w:r></w:p></w:body></w:document>";
+        let body = format!("{paragraph}{}", " ".repeat(2000));
+        let headers: Vec<String> = (1..=8)
+            .map(|index| format!("word/header{index}.xml"))
+            .collect();
+        let mut types = String::from(
+            "<Types xmlns=\"urn:t\"><Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/>",
+        );
+        for header in &headers {
+            write!(
+                types,
+                "<Override PartName=\"/{header}\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.header+xml\"/>"
+            )
+            .expect("write");
+        }
+        types.push_str("</Types>");
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let deflated = SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
+        writer.start_file(CONTENT_TYPES, deflated).expect("start");
+        writer.write_all(types.as_bytes()).expect("write");
+        for name in std::iter::once(&"word/document.xml".to_owned()).chain(&headers) {
+            writer.start_file(name, deflated).expect("start");
+            writer.write_all(body.as_bytes()).expect("write");
+        }
+        let bytes = writer.finish().expect("finish").into_inner();
+
+        // どの部品も 1 つの上限には収まるが、合計 (上限の 4 倍) には全部は収まらない
+        let per_part = u64::try_from(body.len())
+            .expect("len")
+            .max(types.len() as u64);
+        let loaded = load_parts(&bytes, per_part).expect("load");
+        assert_eq!(loaded[0].name, "word/document.xml");
+        assert!(
+            loaded.len() < headers.len() + 1,
+            "読んだ部品: {}",
+            loaded.len()
+        );
+        // 上限を広げれば全部読める
+        assert_eq!(
+            load_parts(&bytes, per_part * 16).expect("load").len(),
+            headers.len() + 1
+        );
+    }
+
+    /// 合計の残りが部品ごとの上限より少なければ、残りを上限にすること
+    #[test]
+    fn budget_limit_shrinks_with_spending() {
+        let mut budget = ReadBudget::new(100);
+        assert_eq!(budget.limit(), 100);
+        budget.spend(100 * (TOTAL_LIMIT_FACTOR - 1) + 10);
+        assert_eq!(budget.limit(), 90);
+        budget.spend(1000);
+        assert_eq!(budget.limit(), 0);
     }
 }

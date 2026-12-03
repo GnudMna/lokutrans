@@ -4,48 +4,48 @@
 //! メインスレッドだけで動かし、操作のたびに `publish` で画面へ状態を送る。
 //! 翻訳とモデルは `translate`、ファイル翻訳は `file`、画面の切り替えは `page`、履歴の画面は `history`、
 //! 用語集の画面は `glossary`、設定画面は `settings`、保存と通知は `persist`、
-//! 起動時の準備は `startup` に置く
+//! 起動時の準備は `startup`、画面からの個別の操作は `input`、入力欄の案内は `hints`、
+//! 画面へ送る状態の組み立ては `state`、ウィンドウの表示と終了は `window` に置く
 
 mod file;
 mod glossary;
+mod hints;
 mod history;
+mod input;
 mod page;
 mod persist;
 mod settings;
 mod startup;
+mod state;
 mod translate;
 mod update;
+mod window;
 
 use std::sync::Arc;
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use lokutrans::models::ModelFamily;
 use lokutrans::update::UpdateCheckSource;
 use lokutrans::{
     APP_NAME, AppConfig, ConfigLoad, DirectionMode, EngineEvent, Glossary, History, HistoryLog,
-    MAX_BEAM_SIZE, MIN_BEAM_SIZE, TranslationJob, TranslatorService,
+    TranslationJob, TranslatorService,
 };
 
 use super::ipc::UiMessage;
-use super::view::{
-    BannerTone, BannerView, FileContext, StatusView, ViewState, WorkspaceMode, beam_blocker,
-    beam_options, file_footer_hint, file_view, footer_hint, language_select, model_options,
-    parse_choice, persist_blocked_banner, target_name,
-};
+use super::view::{ViewState, WorkspaceMode, parse_choice};
 use super::window::WebWindow;
-use crate::desktop::clipboard::{self, ClipboardSnapshot};
+use crate::desktop::clipboard::ClipboardSnapshot;
 use crate::desktop::events::install_event_wakers;
 use crate::desktop::file::FileSession;
 use crate::desktop::history_writer::HistoryWriter;
 use crate::desktop::hotkey::HotkeySession;
-use crate::desktop::messages::{auto_detection_hint, input_length_risk_hint};
 use crate::desktop::notify;
 use crate::desktop::status::StatusTone;
-use crate::desktop::tray::{ModelMenuState, TrayAction, TrayHub, TrayState, hides_on_close};
-use crate::desktop::update::{UpdateSession, UpdateSummary};
+use crate::desktop::tray::{TrayAction, TrayHub};
+use crate::desktop::update::UpdateSession;
 use crate::desktop::wakeup::{self, ShowListener};
 use glossary::NewTerm;
+use hints::InputHints;
 use startup::{create_tray, register_hotkeys, spawn_history_writer, start_engine};
 
 // ======================================================================
@@ -193,62 +193,6 @@ pub(super) struct Controller {
     hints: InputHints,
     /// 打鍵が続いているとみなす期限。過ぎるまで案内を作り直さない
     typing_until: Option<Instant>,
-}
-
-/// 入力欄から決まる案内
-///
-/// 作ったときの方向と入力を覚え、変わっていなければ使い回す
-struct InputHints {
-    /// 作ったときの方向
-    direction: DirectionMode,
-    /// 作ったときに多言語を訳せる系統だったか
-    multilingual: bool,
-    /// 作ったときの入力
-    input: String,
-    /// 訳し先の表示名
-    target_label: &'static str,
-    /// 自動判定の案内
-    detection: Option<String>,
-    /// 長い文の注意
-    length: Option<String>,
-}
-
-impl InputHints {
-    /// 入力から案内を作る
-    ///
-    /// # Arguments
-    /// * `direction` - 選んでいる翻訳方向
-    /// * `input` - 入力欄の文字列
-    ///
-    /// # Returns
-    /// * `Self` - 案内
-    fn compute(direction: DirectionMode, multilingual: bool, input: &str) -> Self {
-        Self {
-            direction,
-            multilingual,
-            input: input.to_owned(),
-            target_label: target_name(direction, input, multilingual),
-            detection: auto_detection_hint(direction, input, multilingual),
-            length: input_length_risk_hint(input, multilingual),
-        }
-    }
-
-    /// 同じ方向と入力から作った案内か
-    ///
-    /// # Arguments
-    /// * `direction` - 選んでいる翻訳方向
-    /// * `input` - 入力欄の文字列
-    ///
-    /// # Returns
-    /// * `bool` - 使い回せるなら `true`
-    fn matches(&self, direction: DirectionMode, multilingual: bool, input: &str) -> bool {
-        self.same_scope(direction, multilingual) && self.input == input
-    }
-
-    /// 同じ方向と系統の範囲で作った案内か
-    fn same_scope(&self, direction: DirectionMode, multilingual: bool) -> bool {
-        self.direction == direction && self.multilingual == multilingual
-    }
 }
 
 impl Controller {
@@ -417,232 +361,12 @@ impl Controller {
         self.published = Some(view);
     }
 
-    /// 入力欄から決まる案内を作り直す
-    ///
-    /// 全文の言語判定と文の走査は重いので、打鍵が続いている間は前の案内のまま待つ。
-    /// 方向が変わったときは待たずに作り直す
-    fn refresh_hints(&mut self) {
-        let multilingual = self.config.model.uses_llama();
-        if self
-            .hints
-            .matches(self.config.direction, multilingual, &self.input)
-        {
-            self.typing_until = None;
-            return;
-        }
-        let typing = self.typing_until.is_some_and(|due| Instant::now() < due);
-        if typing && self.hints.same_scope(self.config.direction, multilingual) {
-            return;
-        }
-        self.typing_until = None;
-        self.hints = InputHints::compute(self.config.direction, multilingual, &self.input);
-    }
-
     /// 終了を依頼済みか
     ///
     /// # Returns
     /// * `bool` - イベントループを抜けてよければ `true`
     pub(super) const fn exiting(&self) -> bool {
         self.shell.exiting
-    }
-
-    /// トレイメニューへ映す状態を組み立てる
-    ///
-    /// # Returns
-    /// * `TrayState` - 現在の状態
-    fn tray_state(&self) -> TrayState {
-        TrayState {
-            direction: self.config.direction,
-            model: ModelMenuState {
-                family: self.config.model,
-                switchable: self.model_switch_blocker().is_none(),
-                resident: self.config.resident,
-                fetching: self.model_refreshing || self.fetch_percent.is_some(),
-            },
-            file_running: self.file.is_running(),
-            update_available: match self.updates.summary() {
-                UpdateSummary::Available(version) => Some(version),
-                _ => None,
-            },
-        }
-    }
-
-    /// 画面へ送る状態を組み立てる
-    ///
-    /// # Returns
-    /// * `ViewState` - 現在の状態
-    fn view(&self) -> ViewState {
-        let mut banners = Vec::new();
-        if !self.tray.is_available() {
-            banners.push(BannerView {
-                tone: BannerTone::Error,
-                text: "トレイを作成できませんでした。ウィンドウを閉じると終了します。ショートカットは使えます"
-                    .to_owned(),
-            });
-        }
-        if !self.engine_available {
-            banners.push(BannerView {
-                tone: BannerTone::Error,
-                text: "翻訳エンジンを起動できませんでした。翻訳は使えません".to_owned(),
-            });
-        }
-        if let Some(text) = persist_blocked_banner(
-            self.persist.config,
-            self.persist.glossary,
-            self.persist.history,
-        ) {
-            banners.push(BannerView {
-                tone: BannerTone::Error,
-                text,
-            });
-        }
-        if self.fetch_percent.is_some() {
-            banners.push(BannerView {
-                tone: BannerTone::Info,
-                text: "Hugging Face から固定版を取得しています。中断はトレイの「モデル」→「取得を中止」です。完了後の推論はオフラインです。途中で切れても「再取得」で続きから再開できます"
-                    .to_owned(),
-            });
-        }
-        let translating = self.pending.is_some();
-        let file_running = self.file.is_running();
-        let footer_hint = match self.workspace {
-            WorkspaceMode::File => {
-                file_footer_hint(file_running, translating, self.file.can_resume()).to_owned()
-            }
-            WorkspaceMode::Text if file_running => {
-                "ファイル翻訳が終わるまで、テキストは翻訳できません".to_owned()
-            }
-            WorkspaceMode::Text => {
-                footer_hint(translating, &self.config.hotkeys.translate.to_string())
-            }
-            WorkspaceMode::History | WorkspaceMode::Glossary | WorkspaceMode::Settings => {
-                String::new()
-            }
-        };
-        ViewState {
-            theme: self.config.color_scheme,
-            font_scale: self.config.font_scale.multiplier(),
-            workspace: self.workspace,
-            status: StatusView {
-                text: self.status.clone(),
-                tone: self.status_tone,
-            },
-            banners,
-            fetch_percent: self.fetch_percent,
-            languages: language_select(
-                self.config.direction,
-                self.config.model.uses_llama(),
-                self.hints.target_label,
-            ),
-            // 画面は `input_rev` が変わったときしか読まないので、それ以外は全文を載せない
-            input: self
-                .published
-                .as_ref()
-                .is_none_or(|sent| sent.input_rev != self.input_rev)
-                .then(|| self.input.clone()),
-            input_rev: self.input_rev,
-            // 入力欄と同じく、版が進んだときしか全文を載せない
-            output: self
-                .published
-                .as_ref()
-                .is_none_or(|sent| sent.output_rev != self.output_rev)
-                .then(|| self.output.clone()),
-            output_rev: self.output_rev,
-            truncated: self.last_truncated,
-            detection_hint: self.hints.detection.clone(),
-            length_hint: self.hints.length.clone(),
-            translating,
-            text_blocker: self.text_translate_blocker(),
-            engine_available: self.engine_available,
-            beam_size: self.config.beam_size,
-            beam_blocker: beam_blocker(self.config.model, file_running),
-            beam_options: beam_options(),
-            model: self.config.model,
-            model_options: model_options(),
-            model_blocker: self.model_switch_blocker(),
-            footer_hint,
-            copy_count: self.copy_count,
-            file: file_view(&FileContext {
-                session: &self.file,
-                config: &self.config,
-                blocker: self.file_translate_blocker(),
-                drop_hover: self.drop_hover,
-            }),
-            history: (self.workspace == WorkspaceMode::History).then(|| self.history_page()),
-            glossary: (self.workspace == WorkspaceMode::Glossary).then(|| self.glossary_page()),
-            settings: (self.workspace == WorkspaceMode::Settings).then(|| self.settings_page()),
-        }
-    }
-
-    // ======================================================================
-    // ウィンドウ
-    // ======================================================================
-
-    /// 翻訳ウィンドウを開いて前面へ出す
-    pub(super) fn show_window(&mut self) {
-        self.host.show();
-        self.shell.window_open = true;
-    }
-
-    /// 翻訳ウィンドウを隠し、位置とサイズを保存する
-    ///
-    /// ホットキーのキー入力待ちはグローバルホットキーを止めるため、隠すときにやめる
-    fn hide_window(&mut self) {
-        self.hotkeys.capturing = None;
-        self.remember_geometry();
-        self.host.hide();
-        self.shell.window_open = false;
-    }
-
-    /// ウィンドウの閉じる操作を受ける
-    ///
-    /// トレイがあれば隠すだけにし、無ければ終了する
-    pub(super) fn close_requested(&mut self) {
-        if hides_on_close(self.tray.is_available()) {
-            self.hide_window();
-        } else {
-            self.request_exit();
-        }
-    }
-
-    /// 位置とサイズを設定へ書く
-    ///
-    /// 変わっていなければ保存しない
-    fn remember_geometry(&mut self) {
-        let Some(geometry) = self.host.read_geometry() else {
-            return;
-        };
-        if self.config.window == Some(geometry) {
-            return;
-        }
-        self.config.window = Some(geometry);
-        self.persist_config();
-    }
-
-    /// イベントループの終了時に、保存していない状態を書き切る
-    ///
-    /// ログオフ・シャットダウンでは tao が `Controller` を破棄せずにプロセスを終えるため、
-    /// 開いたままのウィンドウの位置とサイズと、履歴の書き込みスレッドに溜まった分をここで保存する。
-    /// 何度呼んでもよい
-    pub(super) fn finish_session(&mut self) {
-        if !self.shell.exiting && self.shell.window_open {
-            self.remember_geometry();
-        }
-        self.history_writer.flush();
-    }
-
-    /// 位置とサイズを保存して終了する
-    ///
-    /// ファイル翻訳の途中なら確認し、続けるを選ばれたら終了しない
-    fn request_exit(&mut self) {
-        if self.shell.exiting || !self.file.confirm_exit() {
-            return;
-        }
-        if self.shell.window_open {
-            self.remember_geometry();
-        }
-        self.shell.exiting = true;
-        self.cancel_in_flight();
     }
 
     // ======================================================================
@@ -721,183 +445,6 @@ impl Controller {
             UiMessage::CheckUpdate => self.start_update_check(UpdateCheckSource::Window),
             UiMessage::ApplyUpdate => self.start_update_apply(),
         }
-    }
-
-    /// 入力欄の内容を受け取る
-    ///
-    /// 画面が持つ入力欄をそのまま写すだけなので、`input_rev` は進めない。
-    /// 案内の作り直しは打鍵が止まってからにする
-    ///
-    /// # Arguments
-    /// * `text` - 入力欄の文字列
-    fn set_input(&mut self, text: String) {
-        self.input = text;
-        self.typing_until = Some(Instant::now() + HINT_DEBOUNCE);
-    }
-
-    /// 入力欄を翻訳する
-    ///
-    /// # Arguments
-    /// * `text` - 入力欄の文字列 (画面からの最新)
-    fn translate_input(&mut self, text: String) {
-        self.input.clone_from(&text);
-        self.request_translate(PendingKind::Gui, text);
-    }
-
-    /// 方向を切り替えて保存する
-    ///
-    /// # Arguments
-    /// * `mode` - 新しい方向
-    fn set_direction(&mut self, mode: DirectionMode) {
-        if self.config.direction == mode {
-            return;
-        }
-        self.config.direction = mode;
-        self.persist_config();
-    }
-
-    /// beam 幅を切り替えて保存する
-    ///
-    /// 実行中の翻訳は変えず、次の依頼から効く。ファイル翻訳中は途中経過の条件とずれるため変えず、
-    /// beam 幅を使わない Hy-MT3 を選んでいる間も変えない
-    ///
-    /// # Arguments
-    /// * `beam_size` - 新しい beam 幅。範囲外は収める
-    fn set_beam_size(&mut self, beam_size: usize) {
-        let beam_size = beam_size.clamp(MIN_BEAM_SIZE, MAX_BEAM_SIZE);
-        if self.config.beam_size == beam_size
-            || beam_blocker(self.config.model, self.file.is_running()).is_some()
-        {
-            return;
-        }
-        self.config.beam_size = beam_size;
-        self.engine.set_beam_size(beam_size);
-        self.persist_config();
-    }
-
-    /// モデルの系統を切り替えて保存する
-    ///
-    /// 訳している途中なら取り消す。切り替えた系統は次に訳すときに読み込み、未取得なら取得する
-    ///
-    /// # Arguments
-    /// * `family` - 英日・日英で使う系統
-    fn set_model(&mut self, family: ModelFamily) {
-        if self.config.model == family {
-            return;
-        }
-        if let Some(message) = self.model_switch_blocker() {
-            self.set_status(message, StatusTone::Busy);
-            return;
-        }
-        self.cancel_translate();
-        self.config.model = family;
-        self.engine.set_model(family);
-        // 英語と日本語だけを訳す系統へ戻したら、ほかの言語を含む方向は使えないので直す
-        let narrowed = !family.uses_llama() && self.config.direction.is_multilingual();
-        if narrowed {
-            self.config.direction = self.config.direction.bilingual();
-        }
-        let saved = self.persist_config();
-        // 書き込みの失敗は報告済み。壊れて保存を禁じているときだけ、切り替えの結果を伝える
-        if !saved && self.persist.config {
-            return;
-        }
-        let note = match (saved, narrowed) {
-            (true, false) => "",
-            (true, true) => {
-                "。英語・日本語以外の言語は Hy-MT3 だけが訳せるため、翻訳方向を自動に戻しました"
-            }
-            (false, _) => "。設定ファイルが壊れているため、この切り替えは保存されません",
-        };
-        self.set_status(
-            format!(
-                "翻訳モデルを {} に切り替えました。次に訳すときに読み込みます{note}",
-                family.label()
-            ),
-            StatusTone::Ok,
-        );
-    }
-
-    /// 出力をクリップボードへコピーする
-    fn copy_output(&mut self) {
-        if self.output.is_empty() {
-            return;
-        }
-        match clipboard::write_text(&self.output) {
-            Ok(()) => {
-                self.copy_count += 1;
-                self.set_status("出力をコピーしました", StatusTone::Ok);
-            }
-            Err(error) => self.set_status(error.to_string(), StatusTone::Error),
-        }
-    }
-
-    /// クリップボードの文字を入力欄へ入れる
-    fn paste_input(&mut self) {
-        match clipboard::read_text() {
-            Ok(text) => {
-                self.replace_input(text);
-                self.set_status("クリップボードから貼り付けました", StatusTone::Neutral);
-            }
-            Err(error) => self.set_status(error.to_string(), StatusTone::Error),
-        }
-    }
-
-    /// 入力欄と出力欄を空にする
-    ///
-    /// 訳している途中は、あとから届く結果が空の欄へ戻るため何もしない
-    fn clear_panes(&mut self) {
-        if self.reject_while_translating() {
-            return;
-        }
-        self.replace_input(String::new());
-        self.clear_output_pane();
-        self.set_status("入力と翻訳結果を消しました", StatusTone::Neutral);
-    }
-
-    /// 入力と出力を入れ替える
-    ///
-    /// 固定方向なら向きも反転する。訳している途中は出力欄が空のため何もしない
-    fn swap_sides(&mut self) {
-        if self.reject_while_translating() {
-            return;
-        }
-        let output = std::mem::take(&mut self.output);
-        self.output = std::mem::replace(&mut self.input, output);
-        self.input_rev += 1;
-        self.output_rev += 1;
-        if let Some(direction) = self.config.direction.fixed() {
-            self.set_direction(direction.opposite().as_mode());
-        }
-        self.last_truncated = 0;
-        self.set_status("入力と出力を入れ替えました", StatusTone::Neutral);
-    }
-
-    /// 訳している途中なら、欄を書き換える操作を断って伝える
-    ///
-    /// # Returns
-    /// * `bool` - 断った場合は `true`
-    fn reject_while_translating(&mut self) -> bool {
-        if self.pending.is_none() {
-            return false;
-        }
-        self.set_status(
-            "翻訳中は操作できません。終わるか取り消してから行ってください",
-            StatusTone::Busy,
-        );
-        true
-    }
-
-    /// 進行中の翻訳を取り消し、待ちも捨てる
-    fn cancel_translate(&mut self) {
-        // 取り消しはすでに依頼済み。`Refresh` を `Discard` で上書きせず再取得へ進ませる
-        if self.pending.is_none() || matches!(self.follow_up, FollowUp::Refresh) {
-            return;
-        }
-        self.follow_up = FollowUp::Discard;
-        self.cancel_in_flight();
-        self.set_status("翻訳を取り消しています…", StatusTone::Busy);
-        self.tray.set_tooltip(&format!("{APP_NAME} - 取り消し中"));
     }
 
     // ======================================================================

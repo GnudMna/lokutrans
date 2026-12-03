@@ -2,7 +2,7 @@
 //
 // 状態はバックエンドが `window.lokutrans.receive` へ渡す。操作は `window.ipc.postMessage` で送る (src/webui/ipc.rs の `UiMessage`)
 
-import type { OptionView } from "./state";
+import type { OptionView } from "./state.ts";
 
 declare global {
   interface Window {

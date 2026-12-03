@@ -12,9 +12,13 @@ crates/
       lib.rs           ライブラリ。設定・パス・ログ・ホットキー・自動起動
                        ・同梱文書・用語集・履歴・エンジンの公開 API (`persist` は非公開)。
                        更新は `crates/lokutrans-updater` を `update` として再公開する
-      config.rs        config.toml (表示・起動・通知・beam 幅 (1〜8。読み込み時に範囲へ収める) / 履歴のプライバシー・ホットキー・ファイル翻訳の出力形式と保存先・ウィンドウ位置。TOML として壊れ時は .bak、不正な項目だけなら該当項目のみ既定へ戻す)
+      config.rs        config.toml (表示・起動・通知・beam 幅 (1〜8。読み込み時に範囲へ収める) / 履歴のプライバシー・ホットキー・ファイル翻訳の出力形式と保存先・docx の部品の展開上限 (`max_docx_part_mib`、1〜1024 MiB、既定 64。読み込み時に範囲へ収め、`SourceFile::with_max_part_bytes` 経由で `wordfile` の `read_entry` に渡す。全部品の合計は上限の 4 倍まで)・ウィンドウ位置。TOML として壊れ時は .bak、不正な項目だけなら該当項目のみ既定へ戻す)
       glossary.rs      用語集の読み書きと翻訳前後の退避 / 戻し (最大 200 件)
-      history.rs       翻訳履歴の読み書き (最大 80 件。記録ごとに DPAPI で暗号化した追記形式で保存)
+      history.rs       翻訳履歴 (最大 80 件。記録ごとに DPAPI で暗号化した追記形式で保存)
+      history/
+        entry.rs       履歴 1 件の画面向けの表示 (照合キー・経過表示・プレビュー)
+        log.rs         書き込みスレッドへ渡す変更 (`HistoryChange`) と、追記・書き直しを使い分ける書き込み先 (`HistoryLog`)
+        storage.rs     履歴ファイルの読み込み (記録の復号と再生、追記できるかの判定)
       persist/         原子的差し替え・壊れた TOML の退避・記録ごとに暗号化する追記形式 (`sealed_log`。履歴と途中経過が使う) (クレート非公開)
         mod.rs         一時ファイル + `fs::rename` による原子的差し替え
         dpapi.rs       DPAPI による暗号化・復号
@@ -54,6 +58,10 @@ crates/
         controller.rs  状態と操作 (ウィンドウの開閉、画面からの操作、クリップボード往復、トレイ・ホットキー)
           translate.rs  テキスト翻訳の依頼・取り消し・差し替えとクリップボード翻訳の書き戻し、モデルの再取得、翻訳スレッドの通知
           page.rs      翻訳ウィンドウの中の画面 (テキスト・ファイル・履歴・用語集・設定) の切り替えと経過時間の数え直し
+          input.rs     入力欄・方向・ビーム幅・モデルの変更、コピー・貼り付け・入れ替え、翻訳の取り消し
+          hints.rs     入力欄から決まる案内 (自動判定・長い文の注意) の作り直し
+          state.rs     画面とトレイメニューへ送る状態の組み立て
+          window.rs    翻訳ウィンドウの表示・非表示・終了
           history.rs   履歴の画面 (戻す・消す)
           glossary.rs  用語集の画面 (追加・削除・保存)
           file.rs      ファイル翻訳の画面 (ドロップ・ダイアログ・ジョブの開始と取り消し・保存したファイルを開く)
@@ -70,6 +78,8 @@ crates/
       engine/          言語判定・文分割・取得 / 推論スレッド・PDF・テキスト・HTML・Word ファイルの翻訳
         detect.rs      日英の自動判定と翻訳方向 (`TranslationDirection` / `DirectionMode`) の解決
         detect/
+          direction.rs   翻訳方向の型 (`TranslationDirection` / `DirectionMode`) の表示名・コード・変換
+          script.rs      文字種 (仮名・漢字・ハングル) による日英の判定と自信
           languages.rs   訳せる 30 言語 (`Language`) と言語の組。保存と画面には言語コードを使う
           multilingual.rs  Hy-MT3 向けの多言語の原文推定 (whatlang と仮名・ハングル・簡体字と繁体字の字)
         hyphen.rs      行末ハイフンが単語の分割か複合語かの判定 (PDF 抽出と折り返し結合で共用)
@@ -122,9 +132,12 @@ crates/
           token.rs     トークン見積もり (読み込み前の長文注意)
         models/
           spec.rs      モデルの系統 (`ModelFamily`) と方向ごとの Hugging Face 固定 revision・ピンしたファイル・トークナイザの読み込み方
+            pins.rs    固定 revision・SHA-256・サイズ・ファイル名の定数と、`model.bin` 以外に取得するファイルの一覧
+            verify.rs  配置したファイルの有無と、ピンしたサイズ・SHA-256 との照合
           hub/         Hugging Face からの取得 (ピンしたサイズ・SHA-256 との照合)
             local.rs   ローカルにある取得途中のファイルの判定 (完了 / 途中 / 使えない) と続きからの再開
             transfer.rs  取り消しと再試行待ち。コピー本体は `lokutrans_updater::digest` に委ねる
+          install.rs   配置の取り込み・取得・検証後の差し替え・中断した差し替えの復旧
           disk.rs      配置先の空き容量確認
           manifest.rs  `lokutrans-manifest.toml`
     tests/             公開 API の結合テスト
@@ -137,7 +150,7 @@ crates/
       index.html       翻訳ウィンドウのページ (左端のナビゲーションと、テキスト・ファイル・履歴・用語集・設定の各画面)
       src/             外枠とテキストの画面 (`main.ts`。状態に依存する判定は `main-logic.ts` / `file-logic.ts` / `settings-logic.ts`)・画面ごとの描画と操作 (`file.ts` / `history.ts` / `glossary.ts` / `settings.ts`)・バックエンドとのやり取りと共通の部品 (`bridge.ts`)・右クリックのメニュー (`context-menu.ts`)・状態の型 (`state.ts` が公開する、Rust から生成した `generated/`)・見た目 (Fluent に寄せた共通の `style.css`、画面ごとの `file.css` / `history.css` / `glossary.css` / `settings.css`)
       scripts/        npm 依存のライセンス確認 (`check-licenses.mjs`)
-      test/           画面の判定のテスト (`node --test`。`*.test.ts`)
+      test/           画面のテスト (`node --test`。`*.test.ts`。判定は `*-logic.test.ts`、描画と操作は happy-dom へ `index.html` を読み込む `history.test.ts` などで、土台は `dom-harness.ts`。`ipc-contract.test.ts` は `fixtures/ipc-messages.json` で画面が送る操作を Rust の `UiMessage` と突き合わせる)
   lokutrans-updater/   更新の確認・検証・適用と更新プログラム (`lokutrans-updater.exe`)。
                        更新プログラムは単体で `%TEMP%` へコピーして動かすため、翻訳エンジンなど本体の依存を持たない
     Cargo.toml         更新処理のパッケージ (ライブラリ `lokutrans_updater` とバイナリ `lokutrans-updater`)
@@ -183,9 +196,11 @@ scripts/
   windows/             開発者向けエントリポイント (build / check / release など)
   common/              共通ヘルパー (バージョン更新、WiX 検証、target 解決、更新署名、同梱文書の生成、PDFium・llama.cpp・OpenMP ランタイムの取得など)
   templates/           THIRD_PARTY_NOTICES の雛形と、cargo-about が扱わない素材の表示
+  git/hooks/           Git フック (pre-commit で cargo fmt --check、pre-push で check.ps1。install-hooks.ps1 で有効化)
   convert-models.py    元 FuguMT を CTranslate2 形式へ変換してローカルへ配置
   make-icon.py         アプリアイコンと MSI 用ビットマップの再生成
 docs/user/             利用者向けドキュメント (mdBook の原稿。MSI / ポータブル ZIP に HTML で同梱)
+  images/              画面の配置図と操作の流れ図 (手書きの SVG)
 docs/dev/              開発者向けドキュメント (このガイド。配布物には同梱しない)
 keys/update-signing/   更新署名の minisign 公開鍵 (`*.pub`。`crates/lokutrans-updater/build.rs` が埋め込む)
 assets/                アイコンと MSI 用ビットマップ
@@ -197,9 +212,7 @@ rust-toolchain.toml    Rust の版 (1.100) と rustfmt / clippy / rust-src
 rustfmt.toml           整形設定 (edition 2024、行幅 100)
 clippy.toml            Clippy の設定 (`doc_markdown` で識別子とみなさない製品名)
 .cargo/config.toml     静的 CRT と `rust-lld` の指定
-.gitea/                Gitea のマージメッセージのテンプレート (default_merge_message/。Squash 時のコミット本文)
-.github/               Pull Request のテンプレート
-scripts/git/hooks/     Git フック (pre-commit で cargo fmt --check、pre-push で check.ps1。install-hooks.ps1 で有効化)
+.gitea/                Pull Request のテンプレートと、Gitea のマージメッセージのテンプレート (default_merge_message/。Squash は件名だけ、Merge Commit は件名と本文)
 .editorconfig          文字コード (UTF-8)・改行 (LF)・字下げの共通設定
 .gitattributes         テキストと判定したファイルの改行を LF にそろえ (`text=auto`)、画像・PDF・Office 文書・DLL・フォントをバイナリとして扱う
 .vscode/               推奨拡張・保存時フォーマット / Clippy・デバッグ構成 (`launch.json`)
@@ -243,7 +256,7 @@ scripts/git/hooks/     Git フック (pre-commit で cargo fmt --check、pre-pus
 `TranslatorService` が取得スレッド (`lokutrans-hub`) と推論スレッド (`lokutrans-mt`) を起こす。スレッドを作れなければパニックせず、翻訳不可としてバナーと通知を出す。
 
 - **モデルの系統:** 取得元・ファイル構成・トークナイザの扱いは系統 (`ModelFamily`) と方向ごとの固定版 (`models::spec`) にまとめ、取得と読み込みはそれに従う。系統は `FuguMT` (既定)・`quickmt`・Hy-MT3 で、設定 (`model`) で英日・日英まとめて選ぶ。`FuguMT` は入力末尾に `</s>` を付け、`quickmt` は入出力別の `SentencePiece` で `</s>` を付けない。`quickmt` は `models/quickmt/{en-ja,ja-en}` に置く。Hy-MT3 は両方向で同じ GGUF 1 ファイル (トークナイザを含む) を `models/hy-mt3` に置き (`ModelFamily::shares_directions`)、再取得も 1 回で済ませる
-- **Hy-MT3 (`infer::llama`):** CTranslate2 と同じプロセスへ別の OpenMP (`libomp.dll`) と ggml を読み込まないよう、実行ファイルの隣の `llama\` にある `llama-server.exe` を子プロセスで起動する。待ち受けは `127.0.0.1` の空きポートで、起動ごとの API キーを環境変数で渡し (コマンドラインは他のプロセスから見えるため)、本体が異常終了しても止まるようジョブオブジェクトへ入れる。依頼は OpenAI 互換の HTTP で 1 件ずつ送り、依頼文とサンプリング設定はモデルカードの推奨に従う (`llama::prompt`。beam 幅は使わない)。訳す単位は文ではなく行 (段落) で (`Granularity::Paragraph`)、英日・日英以外の言語の組も扱う (`InferenceBackend::multilingual`。原文の推定は `detect::multilingual`)。常駐 OFF なら訳し終えるたびにサーバーを止める。デバッグビルドは環境変数 `LOKUTRANS_LLAMA` で `llama-server.exe` の場所を上書きできる
+- **Hy-MT3 (`infer::llama`):** CTranslate2 と同じプロセスへ別の OpenMP (`libomp.dll`) と ggml を読み込まないよう、実行ファイルの隣の `llama\` にある `llama-server.exe` を子プロセスで起動する。待ち受けは `127.0.0.1` の空きポートで、起動ごとの API キーを環境変数で渡し (コマンドラインは他のプロセスから見えるため)、本体が異常終了しても止まるようジョブオブジェクトへ入れる。依頼は OpenAI 互換の HTTP で 1 件ずつ送り、依頼文はモデルカードの推奨に従う。サンプリングは同じ原文で毎回同じ訳になるよう温度 0 (貪欲デコード) とし、モデルカードの推奨 (0.7) は採らない (訳が揺れ、用語集の退避した印が崩れやすくなるため)。繰り返しは `repeat_penalty` で抑える (`llama::prompt`。beam 幅は使わない)。応答はストリーミング (Server-Sent Events) で別のスレッド (`lokutrans-llama`) が読み、推論スレッドは待つあいだ取り消し印を確かめる。取り消すと推論スレッドはすぐ戻り、読むスレッドは次のデータが届いた時点で接続を閉じる。`llama-server` は切断を見て推論をやめるので、サーバーは落とさず、次の依頼でモデルを読み込み直さない。訳す単位は文ではなく行 (段落) で (`Granularity::Paragraph`)、英日・日英以外の言語の組も扱う (`InferenceBackend::multilingual`。原文の推定は `detect::multilingual`)。常駐 OFF なら訳し終えるたびにサーバーを止める。デバッグビルドは環境変数 `LOKUTRANS_LLAMA` で `llama-server.exe` の場所を上書きできる
 - **系統の切り替え:** テキストの画面の上端と設定の「モデル」から変える。`SetModel` で推論スレッドへ送り、載っているモデルを外して次の依頼から切り替えた系統を取得・読み込みする。UI は再取得・ファイル翻訳・更新の最中は切り替えさせず、テキスト翻訳中なら取り消す。途中経過の識別子には系統ごとの固定 revision を含める (`FuguMT` の値は系統を足す前と同じ)
 - **取得:** 翻訳する方向だけを取得する。取得前に配置先の空き容量を確認し、空き不足または空き確認失敗なら書き込み前に止める。取得は接続・無通信タイムアウト付きで、設定またはトレイからチャンクの合間に中断できる
 - **読み込み:** 常駐 ON なら読み込んだ方向をメモリに残す。方向を切り替えても、前の方向は外さない。読み込み時は保存形式 (英日 float16 / 日英 float32) に依らず `ComputeType::INT8` で量子化し、CPU で推論する (`infer` の `cpu_config`)。CTranslate2 は oneDNN (行列演算) と MSVC の OpenMP (並列化) でビルドし、ruy より約 5 倍速い
@@ -258,7 +271,7 @@ scripts/git/hooks/     Git フック (pre-commit で cargo fmt --check、pre-pus
 2. `TextLayout` で行構成 (改行・空行・字下げ・行頭記号) を取り出し、行の本文だけを文分割する
 3. 自動方向は仮名を重視した文字種スコアを文ごとに当てて日英を決め (`resolve_sentence_direction`)、自信が低い文・語数の少ない英語は文書全体の方向に従わせる
 4. 用語集は文ごとの方向でプレースホルダへ退避し、訳したあとにエンジンが戻す (アプリは用語集の複製と方向モードを渡すだけ)。長い語句から当て、同じ語句 (大文字小文字違いを含む) は方向を絞った登録を「両方向」より優先して 1 件だけ使う
-5. 同じ方向の文をまとめて、1 つの作業単位あたり最大 8 文 (目安 2,000 文字) をモデルの複製の数だけ束ねたバッチ (複製なしなら 8 文、2 つなら 16 文) ずつ翻訳し、CTranslate2 が `max_batch_size` = 8 で分けて複製ごとに並列に処理させる。取り消しはバッチの合間に効くので、複製があるとき反応は遅くなる。文書全体の方向を最後に訳す (モデルの入れ替えを減らし、常駐で残る方向をそろえる)
+5. 同じ方向の文をまとめて、1 つの作業単位あたり最大 8 文 (目安 2,000 文字) をモデルの複製の数だけ束ねたバッチ (複製なしなら 8 文、2 つなら 16 文) ずつ翻訳し、CTranslate2 が `max_batch_size` = 8 で分けて複製ごとに並列に処理させる。CTranslate2 では取り消しがバッチの合間に効くので、複製があるとき反応は遅くなる (Hy-MT3 は推論の途中でも止まる)。文書全体の方向を最後に訳す (モデルの入れ替えを減らし、常駐で残る方向をそろえる)
 6. 結合は同じ行の文を前後の方向に応じた区切り (`join_directed_translations`) でつなぎ、元の行構成へ戻して結果にする。成功した翻訳は、設定が ON なら履歴へ残す
 7. エンジンの進捗・完了は `EngineEvent` の `tone` で色を渡し、UI は文言から推測しない
 
@@ -306,7 +319,7 @@ UI のファイル翻訳スレッド (`lokutrans-file`) が、拡張子で次の
 #### PDF
 
 - **読み込み:** `pdfium.dll` (実行ファイルと同じフォルダ。デバッグビルドは環境変数 `LOKUTRANS_PDFIUM` で上書き可) をプロセスで一度だけ結び付け、PDF をメモリへ読む
-- **抽出:** ページのテキストオブジェクトを文字単位で取り出して列の切れ目で片に分け、行・段落ブロックへまとめる。ページ上下の帯と、語の無いブロックは訳さない
+- **抽出:** ページのテキストオブジェクトを文字単位で取り出して列の切れ目で片に分け、行・段落ブロックへまとめる。ページ上下の帯にあり、別のページに同じ位置・同じ文字列 (数字は区別しない) があるブロック (ヘッダ・フッタ) と、語の無いブロックは訳さない。訳さなかった数は `PdfSummary::kept_blocks` に載せる
 - **翻訳:** 訳すブロックの本文を `TranslatorService::translate_segments` へまとめて渡し、推論スレッドは全段落の文を方向ごとにバッチ翻訳して段落ごとに組み直す (進捗は `SegmentProgress` で返す)
 - **書き込み:** 訳したブロックのオブジェクトを消し、ブロックの左上から右・下へほかのブロックに重ならない範囲へ訳文を流し込む (まず元の段落の高さで 85% まで縮小、無理なら下の空きへ広げて 50% まで)。PDFium はページを作り直すときに ICC などの色空間の色を落として黒にすることがあるため、書き換え前に全オブジェクトの塗り・線の色を RGB で明示し直す。訳文の書体は使った文字だけにサブセット化して埋め込み、`persist::write_atomic` で保存する
 - **左右に並べる:** 出力形式 (`FileLayout`) が並べる形式を含むときは、書き換え前の PDF をもう一度開いておき、`document::side_by_side_bytes` で別ファイルにも保存する。50 ページずつの塊ごとに、原文と訳文のページを 1 回ずつまとめて取り込んで交互に重ね、`FPDF_ImportNPagesToOne` で 2 ページ 1 枚に並べ直す (中央に縦線を引く)。ページを 1 枚ずつ取り込むとフォントなどの共有資源が複製されて出力が膨らみ、全ページを 1 つの文書に入れるとページの再生成が文書の大きさに比例して遅くなるため、塊で処理する。PDFium にしおりを作る API が無いので、元のしおりは `outline::attach` が lopdf で並べた PDF へ付け直す (付け直しに失敗しても並べた PDF は保存する)

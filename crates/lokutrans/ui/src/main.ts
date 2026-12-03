@@ -5,14 +5,14 @@
 // 左端のナビゲーションで開く画面 (テキスト・ファイル・履歴・用語集・設定) もバックエンドが持ち、
 // 開いている画面の状態だけが届く。各画面の描画は画面ごとのファイルに分ける
 
-import { applyAppearance, call, connect, element, fillOptions, infoBar } from "./bridge";
-import { installContextMenu } from "./context-menu";
-import { cancelFiles, renderFile, translateFiles } from "./file";
-import { renderGlossary } from "./glossary";
-import { renderHistory } from "./history";
-import { keyAction, pendingInput, pendingOutput } from "./main-logic";
-import { renderSettings } from "./settings";
-import type { ViewState, WorkspaceMode } from "./state";
+import { applyAppearance, call, connect, element, fillOptions, infoBar } from "./bridge.ts";
+import { installContextMenu } from "./context-menu.ts";
+import { cancelFiles, renderFile, translateFiles } from "./file.ts";
+import { renderGlossary } from "./glossary.ts";
+import { renderHistory } from "./history.ts";
+import { keyAction, pendingInput, pendingOutput } from "./main-logic.ts";
+import { renderSettings } from "./settings.ts";
+import type { ViewState, WorkspaceMode } from "./state.ts";
 
 // ======================================================================
 // 定数と要素

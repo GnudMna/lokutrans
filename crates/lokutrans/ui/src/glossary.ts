@@ -5,8 +5,8 @@
 // 消すには語句と方向を添え、操作のあいだに一覧が変わっていればバックエンドが断る
 // 検索は届いた一覧を画面で絞るだけで、位置は絞る前のものを送る
 
-import { call, element, iconButton, textElement } from "./bridge";
-import type { GlossaryRowView, GlossaryView } from "./state";
+import { call, element, iconButton, textElement } from "./bridge.ts";
+import type { GlossaryRowView, GlossaryView } from "./state.ts";
 
 // ======================================================================
 // 要素

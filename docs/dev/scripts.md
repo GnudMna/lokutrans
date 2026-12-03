@@ -18,7 +18,7 @@
 | `scripts/convert-models.py` | 元 FuguMT を CTranslate2 形式へ変換してローカルへ配置 (`uv run scripts/convert-models.py`) |
 | `scripts/make-icon.py` | アプリアイコンと MSI 用ビットマップ (`assets/`) の再生成 (`uv run scripts/make-icon.py`) |
 
-`scripts/common/` は上記スクリプトから読む共通ヘルパーです (プロジェクトルート移動、外部コマンドの終了コード検証、バージョン更新、WiX 検証、`cargo-deny` 呼び出し、`deny.toml` と `about.toml` の許可ライセンスの一致検証、画面 (`crates/lokutrans/ui/`) のビルド (cargo を呼ぶスクリプトはどれも先に行う)、更新アセットへの minisign 署名と検証、Cargo target / host triple の解決、`THIRD_PARTY_NOTICES` の生成、利用者向けドキュメントの mdBook ビルドと WiX 断片の生成、PDFium と llama.cpp の取得と検証、OpenMP ランタイム (`vcomp140.dll`) の検出と署名確認、ダブルクリック時の待機など)。`scripts/templates/` は `THIRD_PARTY_NOTICES` の雛形と、cargo-about が扱わない素材の表示です。
+`scripts/common/` は上記スクリプトから読む共通ヘルパーです (プロジェクトルート移動、外部コマンドの終了コード検証、バージョン更新、WiX 検証、`cargo-deny` 呼び出し、`deny.toml` と `about.toml` の許可ライセンスの一致検証、`native-notices.txt` の版の検証、画面 (`crates/lokutrans/ui/`) のビルド (cargo を呼ぶスクリプトはどれも先に行う)、更新アセットへの minisign 署名と検証、Cargo target / host triple の解決、`THIRD_PARTY_NOTICES` の生成、利用者向けドキュメントの mdBook ビルドと WiX 断片の生成、PDFium と llama.cpp の取得と検証、OpenMP ランタイム (`vcomp140.dll`) の検出と署名確認、ダブルクリック時の待機など)。`scripts/templates/` は `THIRD_PARTY_NOTICES` の雛形と、cargo-about が扱わない素材の表示です。
 
 このページの `{target}` は Cargo の target ディレクトリです。環境変数 `CARGO_TARGET_DIR` → Cargo の設定の `build.target-dir` (親ディレクトリの `.cargo/config.toml` を含む。`cargo metadata` で読む) → プロジェクト直下の `target` の順に決めます (`scripts/common/cargo-target.ps1`)。`-SkipBuild` で再利用する成果物と、`release.ps1` が署名するアセットも同じ場所から探すため、一連の作業では `CARGO_TARGET_DIR` を同じ値にしてください。
 
@@ -71,7 +71,7 @@ PDF の翻訳は [pdfium-render](https://crates.io/crates/pdfium-render) から 
 | 項目 | 内容 |
 | :--- | :--- |
 | 取得 | `scripts/common/pdfium.ps1` の `Get-PdfiumPackage`。target triple ごとのアーカイブを SHA-256 で検証し、`{target}/pdfium/{triple}/` へ展開する。検証済みのアーカイブがあれば取得し直さない |
-| 版 | `pdfium.ps1` の `$PdfiumRelease` とルートの `Cargo.toml` (`[workspace.dependencies]`) の pdfium-render の feature (`pdfium_7881`) をそろえる。版を上げるときは SHA-256 と `scripts/templates/pdfium-notices.txt` の版の記載も変える (記載が無いと `THIRD_PARTY_NOTICES` の生成で止まる) |
+| 版 | `pdfium.ps1` の `$PdfiumRelease` とルートの `Cargo.toml` (`[workspace.dependencies]`) の pdfium-render の feature (`pdfium_8125`) をそろえる。版を上げるときは SHA-256 と `scripts/templates/pdfium-notices.txt` の版の記載も変える (記載が無いと `THIRD_PARTY_NOTICES` の生成で止まる) |
 | 同梱 | MSI は [`wix/main.wxs`](../../wix/main.wxs) の Component `Pdfium` (`$(var.CargoTargetDir)\pdfium\$(var.TargetTriple)\bin\pdfium.dll`)。ポータブル ZIP は `build-portable.ps1` が実行ファイルの隣へコピーする |
 | ライセンス | `THIRD_PARTY_NOTICES` の 3 節。見出しと説明は `pdfium-notices.txt`、本文はアーカイブの `LICENSE` と `licenses/` を転記する |
 | 開発時 | `fetch-pdfium.ps1` で `target/debug` / `target/release` に置く。デバッグビルドは環境変数 `LOKUTRANS_PDFIUM` に DLL のパスを入れても読める |
@@ -104,7 +104,7 @@ cargo-about は Rust の依存 (クレート) だけを扱います。それ以�
 
 | 素材 | 表示 | 扱い |
 | --- | --- | --- |
-| CTranslate2 とともに組み込まれる C / C++ ライブラリ (CTranslate2・cpu_features・spdlog・{fmt}・BS::thread_pool・数学関数ヘッダ) | `native-notices.txt` | `ct2rs` に同梱されたソースからビルドされ、実行ファイルに組み込まれる。ライセンス本文は同梱ソースから転記した |
+| CTranslate2 とともに組み込まれる C / C++ ライブラリ (CTranslate2・cpu_features・spdlog・{fmt}・BS::thread_pool・数学関数ヘッダ) | `native-notices.txt` | `ct2rs-sys` に同梱されたソースからビルドされ、実行ファイルに組み込まれる。ライセンス本文は同梱ソースから転記した |
 | oneDNN とその同梱ライブラリ (Xbyak・Instrumentation and Tracing Technology API・spdlog・Boost の一部) | `native-notices.txt` | `onednn-src` に同梱されたソースからビルドされる。x64 の CPU 向けに組み込まれるものだけを、同梱の `THIRD-PARTY-PROGRAMS` から転記した (GPU・ARM・RISC-V 向けとテスト用は組み込まれない) |
 | SentencePiece とその同梱ライブラリ (Abseil・Protocol Buffers lite・Darts-clone・esaxx) | `native-notices.txt` | `sentencepiece-sys` に同梱されたソースからビルドされる |
 | mdBook のテーマ (ページの雛形・`book.js`・`toc.js`・CSS・favicon) | `user-docs-notices.txt` | MPL-2.0。改変せずに同梱し、ライセンス全文とソースの入手先を表示する |
@@ -113,5 +113,5 @@ cargo-about は Rust の依存 (クレート) だけを扱います。それ以�
 | llama.cpp・ggml・nlohmann/json・LLVM OpenMP (`libomp.dll`) | `llama-notices.txt` + 配布物とソースのライセンス | MIT / MIT / Apache-2.0 WITH LLVM-exception。`llama\` に改変せずに同梱する |
 | Open Sans / Source Code Pro (mdBook 既定の Web フォント) | なし | 同梱しない。[`docs/user/theme/fonts/fonts.css`](../user/theme/fonts/fonts.css) を空にして外している |
 
-- **版の検証:** `generate-third-party-notices.ps1` は、`Cargo.lock` の `ct2rs` / `sentencepiece-sys` / `onednn-src` の版が `native-notices.txt` に書かれていなければ失敗します。これらの版を上げたら、組み込まれるライブラリ (ビルド時の CMake 設定) とライセンスを確認して表示を更新してください。`build-user-docs.ps1` は、出力にフォントが含まれないことと、mdBook・highlight.js・clipboard.js・Font Awesome の版が `user-docs-notices.txt` に書かれていることを確かめます
+- **版の検証:** `check.ps1` と `generate-third-party-notices.ps1` は、`Cargo.lock` の `ct2rs-sys` / `sentencepiece-sys` / `onednn-src` の版が `native-notices.txt` に書かれていなければ失敗します (`scripts/common/check-native-notices.ps1`)。これらの版を上げたら、組み込まれるライブラリ (ビルド時の CMake 設定) とライセンスを確認して表示を更新してください。`build-user-docs.ps1` は、出力にフォントが含まれないことと、mdBook・highlight.js・clipboard.js・Font Awesome の版が `user-docs-notices.txt` に書かれていることを確かめます
 - **MPL-2.0 の扱い:** `deny.toml` の方針では MPL を許可しませんが、これは Rust の依存クレートに対するものです。mdBook のテーマはリンクしない別ファイルで、改変せずにソースのまま配るため、ファイル単位の義務 (ライセンス全文とソースの入手先の表示) を満たせば本体のライセンスに影響しません。テーマのファイルを改変 (`docs/user/theme/` で上書き) すると、改変したファイルも MPL-2.0 で提供する必要があるため、フォントの無効化 (空の `fonts.css`) 以外の上書きは避けてください

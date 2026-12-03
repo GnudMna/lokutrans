@@ -250,6 +250,7 @@ pub(crate) fn embed_fonts(
 ///
 /// # Errors
 /// オブジェクトの削除・追加またはコンテンツの再生成に失敗した場合
+/// 文字列の run に対応する埋め込み書体が無い場合は `PdfError::Font`
 pub(crate) fn rewrite_page(
     page: &mut PdfPage<'_>,
     remove: &[usize],
@@ -278,9 +279,7 @@ pub(crate) fn rewrite_page(
         // グリフを持つ書体ごとに文字列を分け、前の部分の幅だけずらして並べる
         let mut x = placement.x;
         for (face, text) in metrics.runs(&placement.text) {
-            let Some(&font) = tokens.get(face) else {
-                continue;
-            };
+            let font = font_for_run(tokens, face)?;
             let mut object = page
                 .objects_mut()
                 .create_text_object(
@@ -307,17 +306,42 @@ pub(crate) fn rewrite_page(
         .map_err(|error| PdfError::Edit(error.to_string()))
 }
 
+/// 書体の番号に対応する埋め込み書体を返す
+///
+/// run を捨てると訳文の一部が黙って消えるため、見つからない場合はエラーにする
+///
+/// # Arguments
+/// * `tokens` - 埋め込んだ書体
+/// * `face` - 書体の番号
+///
+/// # Returns
+/// * `Result<PdfFontToken, PdfError>` - 文字列を置くときに使う書体
+///
+/// # Errors
+/// 番号に対応する書体が無い場合は `PdfError::Font`
+fn font_for_run(tokens: &[PdfFontToken], face: usize) -> Result<PdfFontToken, PdfError> {
+    tokens.get(face).copied().ok_or_else(|| {
+        PdfError::Font(format!(
+            "書体の番号 {face} に対応する埋め込み書体がありません"
+        ))
+    })
+}
+
 /// 全オブジェクトの塗り・線の色を RGB で明示し直す
 ///
 /// `PDFium` はページを作り直すとき、ICC や特色などの色空間の色を落として黒にすることがある
 /// 色を取得できないオブジェクト (画像など) はそのまま
 fn pin_colors(page: &PdfPage<'_>) {
     for mut object in page.objects().iter() {
-        if let Ok(color) = object.fill_color() {
-            let _ = object.set_fill_color(color);
+        if let Ok(color) = object.fill_color()
+            && let Err(error) = object.set_fill_color(color)
+        {
+            log::warn!("塗り色を固定できません: {error}");
         }
-        if let Ok(color) = object.stroke_color() {
-            let _ = object.set_stroke_color(color);
+        if let Ok(color) = object.stroke_color()
+            && let Err(error) = object.set_stroke_color(color)
+        {
+            log::warn!("線の色を固定できません: {error}");
         }
     }
 }
@@ -517,4 +541,20 @@ fn draw_divider(page: &mut PdfPage<'_>) -> Result<(), PdfError> {
 /// 書き出しに失敗した場合は詳細
 pub(crate) fn save_bytes(document: &PdfDocument<'_>) -> Result<Vec<u8>, String> {
     document.save_to_bytes().map_err(|error| error.to_string())
+}
+
+// ======================================================================
+// テスト
+// ======================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 対応する書体が無い番号はエラーにし、文字を黙って捨てないこと
+    #[test]
+    fn font_for_run_rejects_missing_face() {
+        let result = font_for_run(&[], 0);
+        assert!(matches!(result, Err(PdfError::Font(_))));
+    }
 }

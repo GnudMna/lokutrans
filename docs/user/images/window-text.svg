@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 400" width="720" height="400" role="img" aria-labelledby="title">
+  <title id="title">翻訳ウィンドウの「テキスト」の画面の配置</title>
+  <style>
+    text { font-family: "Yu Gothic UI", "Meiryo UI", "Segoe UI", sans-serif; fill: #1a1a1a; }
+    .small { font-size: 10px; }
+    .ui { font-size: 12px; }
+    .hint { font-size: 12px; fill: #8a8a8a; }
+    .on-accent { font-size: 12px; fill: #ffffff; }
+    .control { fill: #ffffff; stroke: #d0d0d0; }
+    .muted { fill: #5c5c5c; }
+    .icon { fill: none; stroke: #5c5c5c; stroke-width: 1.4; }
+    .marker circle { fill: #d9480f; stroke: #ffffff; stroke-width: 2; }
+    .marker text { font-size: 12px; font-weight: bold; fill: #ffffff; text-anchor: middle; }
+  </style>
+
+  <!-- ウィンドウ -->
+  <rect x="1" y="1" width="718" height="398" rx="8" fill="#f3f3f3" stroke="#bdbdbd" stroke-width="2"/>
+  <text x="16" y="23" class="ui">Lokutrans</text>
+  <text x="704" y="24" class="ui muted" text-anchor="end">—   ☐   ✕</text>
+
+  <!-- ナビゲーション -->
+  <rect x="2" y="34" width="72" height="364" fill="#ebebeb"/>
+  <rect x="8" y="44" width="60" height="46" rx="4" fill="#ffffff"/>
+  <rect x="8" y="53" width="3" height="28" rx="1.5" fill="#005fb8"/>
+  <rect x="31" y="50" width="16" height="16" rx="2" class="icon"/>
+  <text x="39" y="82" class="small" text-anchor="middle">テキスト</text>
+  <rect x="31" y="100" width="16" height="16" rx="2" class="icon"/>
+  <text x="39" y="132" class="small" text-anchor="middle">ファイル</text>
+  <rect x="31" y="150" width="16" height="16" rx="2" class="icon"/>
+  <text x="39" y="182" class="small" text-anchor="middle">履歴</text>
+  <rect x="31" y="200" width="16" height="16" rx="2" class="icon"/>
+  <text x="39" y="232" class="small" text-anchor="middle">用語集</text>
+  <rect x="31" y="350" width="16" height="16" rx="8" class="icon"/>
+  <text x="39" y="382" class="small" text-anchor="middle">設定</text>
+
+  <!-- 言語とモデル -->
+  <rect x="88" y="46" width="112" height="28" rx="4" class="control"/>
+  <text x="98" y="65" class="ui">英語</text>
+  <text x="190" y="65" class="ui" text-anchor="end">▾</text>
+  <rect x="208" y="46" width="28" height="28" rx="4" class="control"/>
+  <text x="222" y="65" class="ui" text-anchor="middle">⇄</text>
+  <rect x="244" y="46" width="112" height="28" rx="4" class="control"/>
+  <text x="254" y="65" class="ui">日本語</text>
+  <text x="346" y="65" class="ui" text-anchor="end">▾</text>
+  <text x="568" y="65" class="ui" text-anchor="end">モデル</text>
+  <rect x="576" y="46" width="128" height="28" rx="4" class="control"/>
+  <text x="586" y="65" class="ui">FuguMT</text>
+  <text x="694" y="65" class="ui" text-anchor="end">▾</text>
+
+  <!-- 入力欄 -->
+  <rect x="88" y="86" width="304" height="300" rx="8" fill="#ffffff" stroke="#e0e0e0"/>
+  <text x="102" y="110" class="hint">翻訳したい文章を入力、または貼り付け</text>
+  <rect x="98" y="348" width="28" height="28" rx="4" fill="#f5f5f5"/>
+  <rect x="106" y="354" width="12" height="16" rx="1.5" class="icon"/>
+  <rect x="109" y="352" width="6" height="4" rx="1" fill="#5c5c5c"/>
+  <rect x="130" y="348" width="28" height="28" rx="4" fill="#f5f5f5"/>
+  <text x="144" y="367" class="ui muted" text-anchor="middle">✕</text>
+  <rect x="318" y="348" width="64" height="28" rx="4" fill="#005fb8"/>
+  <text x="350" y="367" class="on-accent" text-anchor="middle">翻訳</text>
+
+  <!-- 訳文の欄 -->
+  <rect x="400" y="86" width="304" height="300" rx="8" fill="#f9f9f9" stroke="#e0e0e0"/>
+  <text x="414" y="110" class="hint">翻訳結果がここに表示されます</text>
+  <rect x="614" y="348" width="80" height="28" rx="4" class="control"/>
+  <text x="654" y="367" class="ui" text-anchor="middle">コピー</text>
+
+  <!-- 番号 (本文の説明と対応) -->
+  <g class="marker"><circle cx="72" cy="140" r="11"/><text x="72" y="144">1</text></g>
+  <g class="marker"><circle cx="88" cy="46" r="11"/><text x="88" y="50">2</text></g>
+  <g class="marker"><circle cx="576" cy="46" r="11"/><text x="576" y="50">3</text></g>
+  <g class="marker"><circle cx="88" cy="94" r="11"/><text x="88" y="98">4</text></g>
+  <g class="marker"><circle cx="98" cy="342" r="11"/><text x="98" y="346">5</text></g>
+  <g class="marker"><circle cx="318" cy="342" r="11"/><text x="318" y="346">6</text></g>
+  <g class="marker"><circle cx="400" cy="94" r="11"/><text x="400" y="98">7</text></g>
+  <g class="marker"><circle cx="614" cy="342" r="11"/><text x="614" y="346">8</text></g>
+</svg>

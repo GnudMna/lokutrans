@@ -67,16 +67,32 @@ git branch -m <prefix>/<kebab-case>
 
 - コミットメッセージは `<Type>: <日本語の要約>`。Type は上表の `Feat` / `Update` / `Fix` / `Refactor` / `Perf` / `Test` / `Docs` / `Chore` / `Security` (リリースは `Release: v{version}`)
 - 要約は体言止めで、不具合は症状と修正を書く。句点は付けない
-- 1 コミット 1 目的にする。コードを変えたら、対応するテスト・ドキュメントと、[CLAUDE.md のドキュメント同期](../../CLAUDE.md#ドキュメント同期) の対象を同じコミットに含める
+- 1 コミット 1 目的にする。コードを変えたら、対応するテスト・ドキュメントと、[ドキュメントの同期](#ドキュメントの同期) の対象を同じコミットに含める
 - 利用者に影響する変更は [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` に同じコミットで追記する。書き方は CHANGELOG.md 冒頭の規約に従う
 - [Git フック](quality.md#git-フック) を有効にしておく。`--no-verify` や `LOKUTRANS_SKIP_HOOK` でのスキップは、原因が分かっていて Pull Request に理由を書けるときだけにする
+
+### ドキュメントの同期
+
+変更と同じブランチで、対応する文書も更新します。この表が同期の対象を定める唯一の場所です (CLAUDE.md や他の文書には複製しません)。
+
+| 変更 | 更新先 |
+| :--- | :--- |
+| 利用者に見える変更 | [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` (スキル `/changelog`) |
+| 挙動の説明が変わる | `docs/user/` の該当ページ |
+| 「テキスト」「ファイル」の画面の配置・ボタンの文言、ファイル翻訳の流れ | `docs/user/images/` の SVG と、図の番号を説明する本文 (`usage.md`・`files.md`) |
+| `crates/lokutrans/src/engine/models/spec.rs` の固定 revision・SHA-256 | [`docs/user/models.md`](../user/models.md) の表 (インストール済み環境で再取得が走る点にも注意) |
+| ディレクトリ構成・アーキテクチャ | [構成とアーキテクチャ](architecture.md) の「ディレクトリ構成」「アーキテクチャ」 |
+| 画面へ送る Rust の型 (`webui/view*`) | `cargo test -p lokutrans --features ts-export --bin lokutrans export_bindings` で `crates/lokutrans/ui/src/generated/` を書き出し直してコミット |
+| `unsafe` を許可するファイル | [品質チェック](quality.md#lint-方針) の「Lint 方針」 |
+| Git 運用 (ブランチ・コミット・PR・フック) | このページ |
+| `.claude/` の構成 | [構成とアーキテクチャ](architecture.md) のディレクトリ構成 |
 
 ### Pull Request
 
 - 作成前に [品質チェック](quality.md) を通す。通せなかった項目は本文に書く
 - 向き先は `develop`。リリースのときだけ [ブランチの流れ](#ブランチの流れ) の向きに従う
-- タイトルはコミットメッセージと同じ `<Type>: <日本語の要約>` にする。`develop` への Squash で、タイトルとその参照番号がコミットの件名、本文がコミットの本文になる (`.gitea/default_merge_message/SQUASH_TEMPLATE.md`)
-- 本文は [テンプレート](../../.github/PULL_REQUEST_TEMPLATE.md) に沿って書く。項目は次のとおり
+- タイトルはコミットメッセージと同じ `<Type>: <日本語の要約>` にする。`develop` への Squash で、タイトルとその参照番号がコミットの件名、本文がコミットの本文になる。テンプレート (`.gitea/default_merge_message/SQUASH_TEMPLATE.md`) は件名だけを定める。本文は Gitea が Pull Request の本文と `Co-authored-by:` から組み立てるため、テンプレートに `${PullRequestDescription}` を入れると本文が二重になる。リリースの Merge Commit は `MERGE_TEMPLATE.md` が件名と本文 (Pull Request の本文) を定める
+- 本文は [テンプレート](../../.gitea/PULL_REQUEST_TEMPLATE.md) に沿って書く。項目は次のとおり
 
 | 項目 | 内容 |
 | :--- | :--- |

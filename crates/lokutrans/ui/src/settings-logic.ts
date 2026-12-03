@@ -3,7 +3,7 @@
 // DOM にも `call` にも触れない純粋な関数だけを置き、`test/` から `node --test` で検査する
 // Node の型の除去で直接読み込むため、ここからの import は `import type` だけにする
 
-import type { OptionView, SettingsView } from "./state";
+import type { OptionView, SettingsView } from "./state.ts";
 
 /** 修飾キーだけの押下 (割り当てるキーではない) */
 const MODIFIER_CODES = new Set([

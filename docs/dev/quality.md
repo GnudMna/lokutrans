@@ -6,14 +6,16 @@
 ./scripts/windows/check.ps1
 ```
 
-内容は rustfmt 検証、画面のビルド (`crates/lokutrans/ui/` で `npm ci`・npm 依存のライセンス確認・型検査・`vite build`。`scripts/common/ui-frontend.ps1`)、画面の整形検証 (`npm run format:check`)・ESLint・Stylelint・テスト (`npm run lint`・`npm run lint:css`・`npm run test`)、Clippy (`-D warnings`)、`deny.toml` の `allow` と `about.toml` の `accepted` の一致検証 (`scripts/common/check-license-sync.ps1`)、`cargo deny check`、`cargo test --all-targets`、`cargo test --doc`、`cargo doc --no-deps` (警告をエラー) です。Cargo.lock の更新漏れを検出するため `cargo` は `--locked` で実行します。doctest は Clippy の対象外のため、`lib.rs` の `#![doc(test(attr(deny(warnings))))]` で警告をエラーにしています。結合テストは実モデルを使わず、判定から用語集・文分割・結合までの推論経路と、テキスト・Markdown・字幕・HTML・MHTML・Word の読み込みから保存までも覆います。
+内容は rustfmt 検証、画面のビルド (`crates/lokutrans/ui/` で `npm ci`・npm 依存のライセンス確認・型検査・`vite build`。`scripts/common/ui-frontend.ps1`)、画面の整形検証 (`npm run format:check`)・ESLint・Stylelint・テスト (`npm run lint`・`npm run lint:css`・`npm run test`)、Clippy (`-D warnings`)、`deny.toml` の `allow` と `about.toml` の `accepted` の一致検証 (`scripts/common/check-license-sync.ps1`)、`native-notices.txt` と `Cargo.lock` の版の一致検証 (`scripts/common/check-native-notices.ps1`。[版の検証](scripts.md#同梱する第三者素材とライセンス))、`cargo deny check`、`cargo test --all-targets`、`cargo test --doc`、`cargo doc --no-deps` (警告をエラー) です。Cargo.lock の更新漏れを検出するため `cargo` は `--locked` で実行します。doctest は Clippy の対象外のため、`lib.rs` の `#![doc(test(attr(deny(warnings))))]` で警告をエラーにしています。結合テストは実モデルを使わず、判定から用語集・文分割・結合までの推論経路と、テキスト・Markdown・字幕・HTML・MHTML・Word の読み込みから保存までも覆います。
 
 テストを書くときの補助:
 
 - 一時ファイルはライブラリ側の `test_support::TempDir` を使います。テストが失敗しても片付きます
 - 通信はローカル HTTP のモックで再現します (更新は `crates/lokutrans-updater/src/mock.rs`、モデル取得は `engine/models/hub` のテスト内サーバ)
 - 文言や通知の出し分けは副作用のない関数に切り出してテストします (`desktop/update.rs` の `UpdateFeedback` など)
-- 画面 (`crates/lokutrans/ui/`) の状態に依存する判定 (キー操作の振り分け・入力欄へ反映するかなど) は、DOM に触れない関数として `crates/lokutrans/ui/src/main-logic.ts` などの `*-logic.ts` に切り出し、`crates/lokutrans/ui/test/*.test.ts` で確かめます。Node 標準のテストランナー (`node --test`) が型を除いて `.ts` を直接読むため、テスト用の依存は足しません (Node.js 26 以降)。切り出した側は値の `import` を持てません (拡張子なしの相対 import を Node が解決できないため。`import type` は消えるので使えます)
+- 画面 (`crates/lokutrans/ui/`) の状態に依存する判定 (キー操作の振り分け・入力欄へ反映するかなど) は、DOM に触れない関数として `crates/lokutrans/ui/src/main-logic.ts` などの `*-logic.ts` に切り出し、`crates/lokutrans/ui/test/*.test.ts` で確かめます。Node 標準のテストランナー (`node --test`) が型を除いて `.ts` を直接読みます (Node.js 26 以降)。相対 import は拡張子 `.ts` まで書きます (Node が拡張子なしを解決できないため。`tsconfig.json` の `allowImportingTsExtensions` と Vite が受け付けます)
+- 画面の描画と操作 (`file.ts` / `history.ts` / `glossary.ts` / `settings.ts` / `main.ts`) は、`crates/lokutrans/ui/test/dom-harness.ts` が `index.html` を happy-dom (開発用依存。`check-licenses.mjs` の許可リスト内) へ読み込み、`*.test.ts` が状態を渡して DOM を調べ、クリックやキー操作で送られる `call` の引数を確かめます。画面のモジュールは読み込み時に要素を引くため、`installDom()` のあとに動的 `import` します。状態の見本は `generated/` の型を満たす形で作ります (型が変わればテストの型検査が落ちます)
+- 画面が送る操作 (`call` / `act`) は `crates/lokutrans/ui/test/fixtures/ipc-messages.json` に見本を置きます。`ipc-contract.test.ts` がソースの呼び出しと見本を突き合わせ、`src/webui/ipc.rs` のテストが同じ見本を `UiMessage` として読みます。操作を足す・引数名を変えるときは見本も直します
 - 画面が受け取る状態の型 (`crates/lokutrans/ui/src/generated/`) は、`webui/view.rs` などの Rust の型から [ts-rs](https://crates.io/crates/ts-rs) (MIT) で生成します。ts-rs は optional な依存で、feature `ts-export` のときだけ組み込むため、製品のビルドには入りません。Rust の型や serde の名前を変えたら `cargo test -p lokutrans --features ts-export --bin lokutrans export_bindings` で書き出し直し、`crates/lokutrans/ui/src/generated/` をコミットします (`state.ts` は画面が使う型を公開するだけで、手では書きません)。書き出し先と大きい整数の扱いは `.cargo/config.toml` の `[env]` が決めます。`check.ps1` は書き出し直して差分が出ないことを確かめます。画面へ送る文字列は、`&'static str` ではなく serde の enum で持ち、TypeScript の union にします
 - UI は、画面へ送る状態 (`webui/view.rs`)・画面から届く操作の読み取り (`webui/ipc.rs`)・画面の配信 (`webui/assets.rs`) を単体テストで確かめます。画面そのものを動かして確かめるときは、環境変数 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222` を付けて debug ビルドを起動し、Chrome DevTools Protocol で操作できます
 - ファイル翻訳の結合テストは `TranslatorService::with_stub_translator` で固定応答の翻訳器を使います。判定・分割・用語集・記法の退避と復元は本番と同じ経路を通り、モデルの取得と推論だけが入れ替わります (`crates/lokutrans/tests/file_translation.rs`)
@@ -37,23 +39,26 @@ cargo deny --all-features check
 
 ## 保守放棄の検知と ignore
 
-`unmaintained = "all"` で、直接依存だけでなく推移依存の保守放棄 (RUSTSEC の unmaintained) も検知します。避けられない警告は、`deny.toml` の `[advisories]` の `ignore` に `{ id = "RUSTSEC-...", reason = "..." }` の形で理由付きで入れます。解消できるものは依存の更新で外します。現状は該当なしで、`ignore` は空です。
+`unmaintained = "all"` で、直接依存だけでなく推移依存の保守放棄 (RUSTSEC の unmaintained) も検知します。避けられない警告は、`deny.toml` の `[advisories]` の `ignore` に `{ id = "RUSTSEC-...", reason = "..." }` の形で理由付きで入れます。解消できるものは依存の更新で外します。現状の `ignore` は次の 1 件です。
+
+- `RUSTSEC-2026-0543` — `pdfium-render` が `chrono` に無条件で依存するため回避できません (`chrono` は注釈の日付 API 用で、lokutrans はその API を使いません)。上流で `chrono` が optional になるか別のクレートへ替わったら外します
 
 ## 重複バージョンの記録
 
 `multiple-versions = "warn"` は `check` を止めないため、重複が増えても見逃しやすくなります。ct2rs・allsorts・whatlang・WebView2 周りの重複は避けにくいので、現状を次に控えます。`cargo update` や依存の追加・更新のあとに `cargo deny --all-features check bans` を実行し、この表と比べて増減を確かめてください。増えた場合は、導入元の更新で解消できないかを先に調べます。
 
-2026-11-28 時点 (wry 0.58 / tao 0.38 / tray-icon 0.27 / ct2rs 0.11 / `x86_64-pc-windows-msvc`、`Cargo.lock` の版):
+2026-12-03 時点 (wry 0.58 / tao 0.38 / tray-icon 0.28 / ct2rs 0.11 / `x86_64-pc-windows-msvc`、`Cargo.lock` の版):
 
 | クレート | 版 | 主な導入元 |
 | :--- | :--- | :--- |
 | `foldhash` | 0.1.5 / 0.2.0 | 0.1: `hashbrown` 0.15 (`whatlang`)、0.2: `cxx` (`ct2rs-sys`) |
-| `getrandom` | 0.2.17 / 0.4.3 | 0.2: `ring`、0.4: `lopdf`・`rand`・`zip` |
+| `getrandom` | 0.2.17 / 0.4.3 | 0.2: `ring`、0.4: `lokutrans`・`lopdf`・`rand`・`zip` |
 | `hashbrown` | 0.15.5 / 0.17.2 | 0.15: `whatlang`、0.17: `indexmap` |
 | `itertools` | 0.14.0 / 0.15.0 | 0.14: `allsorts`、0.15: `pdfium-render`・`prost-derive` |
 | `miniz_oxide` | 0.8.9 / 0.9.1 | 0.8: `png`、0.9: `flate2` |
 | `syn` | 2.0.119 / 3.0.10 | 2: `windows-implement`・`prost-derive` など、3: `serde_derive`・`thiserror-impl` など |
-| `windows-sys` | 0.59.0 / 0.61.2 | 0.59: `global-hotkey` (0.10.0 が最新)、0.61: `tray-icon`・`arboard`・`rfd` ほか多数 |
+| `windows-link` | 0.2.1 / 0.101.0 | 0.2: `windows-sys` 0.61・`windows-core` 0.62 ほか、0.101: `windows-sys` 0.101 |
+| `windows-sys` | 0.59.0 / 0.61.2 / 0.101.0 | 0.59: `global-hotkey` (0.11.0 が最新)、0.61: `tray-icon`・`arboard`・`rfd` ほか多数、0.101: `anstream` (`env_logger`) |
 
 ## Lint 方針
 

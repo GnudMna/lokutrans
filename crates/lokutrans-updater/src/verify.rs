@@ -1,4 +1,4 @@
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{Read, Write};
 use std::path::Path;
 
@@ -83,7 +83,7 @@ pub(crate) fn download_and_verify(
 ) -> Result<(), UpdateError> {
     let result = download_and_verify_inner(url, dest, expected_size, expected_sha256, on_progress);
     if result.is_err() {
-        let _ = fs::remove_file(dest);
+        crate::paths::remove_file_best_effort(dest);
     }
     result
 }
@@ -190,6 +190,7 @@ fn copy_and_hash_limited<R: Read, W: Write>(
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::io::Cursor;
 
     use super::*;
