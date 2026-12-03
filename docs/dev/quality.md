@@ -6,7 +6,7 @@
 ./scripts/windows/check.ps1
 ```
 
-内容は rustfmt 検証、画面のビルド (`crates/lokutrans/ui/` で `npm ci`・npm 依存のライセンス確認・型検査・`vite build`。`scripts/common/ui-frontend.ps1`)、画面の整形検証 (`npm run format:check`)・ESLint・Stylelint・テスト (`npm run lint`・`npm run lint:css`・`npm run test`)、Clippy (`-D warnings`)、`deny.toml` の `allow` と `about.toml` の `accepted` の一致検証 (`scripts/common/check-license-sync.ps1`)、`cargo deny check`、`cargo test --all-targets`、`cargo test --doc`、`cargo doc --no-deps` (警告をエラー) です。Cargo.lock の更新漏れを検出するため `cargo` は `--locked` で実行します。doctest は Clippy の対象外のため、`lib.rs` の `#![doc(test(attr(deny(warnings))))]` で警告をエラーにしています。結合テストは実モデルを使わず、判定から用語集・文分割・結合までの推論経路と、テキスト・Markdown・字幕・HTML・MHTML・Word の読み込みから保存までも覆います。
+内容は rustfmt 検証、画面のビルド (`crates/lokutrans/ui/` で `npm ci`・npm 依存のライセンス確認・型検査・`vite build`。`scripts/common/ui-frontend.ps1`)、画面の整形検証 (`npm run format:check`)・ESLint・Stylelint・テスト (`npm run lint`・`npm run lint:css`・`npm run test`)、Clippy (`-D warnings`)、`deny.toml` の `allow` と `about.toml` の `accepted` の一致検証 (`scripts/common/check-license-sync.ps1`)、`native-notices.txt` と `Cargo.lock` の版の一致検証 (`scripts/common/check-native-notices.ps1`。[版の検証](scripts.md#同梱する第三者素材とライセンス))、`cargo deny check`、`cargo test --all-targets`、`cargo test --doc`、`cargo doc --no-deps` (警告をエラー) です。Cargo.lock の更新漏れを検出するため `cargo` は `--locked` で実行します。doctest は Clippy の対象外のため、`lib.rs` の `#![doc(test(attr(deny(warnings))))]` で警告をエラーにしています。結合テストは実モデルを使わず、判定から用語集・文分割・結合までの推論経路と、テキスト・Markdown・字幕・HTML・MHTML・Word の読み込みから保存までも覆います。
 
 テストを書くときの補助:
 

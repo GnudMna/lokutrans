@@ -41,24 +41,7 @@ foreach ($path in @($Template, $Config, $NativeNotices, $PdfiumNotices, $LlamaNo
     }
 }
 
-# native-notices.txt は ct2rs / sentencepiece-sys / onednn-src に同梱された C / C++ ソースの表示を手で転記している。
-# クレートの版が変わると同梱ソースと表示がずれるため、Cargo.lock の版と一致しなければ止める
-$lock = Get-Content -LiteralPath (Join-Path $ProjectRoot 'Cargo.lock') -Raw -Encoding utf8
-$nativeText = Get-Content -LiteralPath $NativeNotices -Raw -Encoding utf8
-foreach ($crate in @('ct2rs', 'sentencepiece-sys', 'onednn-src')) {
-    $pattern = '(?m)^name = "' + [regex]::Escape($crate) + '"\r?\nversion = "(?<version>[^"]+)"'
-    $match = [regex]::Match($lock, $pattern)
-    if (-not $match.Success) {
-        throw "エラー: Cargo.lock に $crate が見つかりません"
-    }
-    $label = "$crate $($match.Groups['version'].Value)"
-    if (-not $nativeText.Contains($label)) {
-        throw @(
-            "エラー: $NativeNotices に「$label」の記載がありません",
-            "$crate の版を変えた場合は、同梱される C / C++ ライブラリとライセンスを確認して表示を更新してください"
-        ) -join [Environment]::NewLine
-    }
-}
+. (Join-Path $PSScriptRoot 'check-native-notices.ps1')
 
 Write-Host 'THIRD_PARTY_NOTICES を生成しています...'
 
