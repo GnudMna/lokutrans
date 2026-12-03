@@ -212,8 +212,7 @@ rust-toolchain.toml    Rust の版 (1.100) と rustfmt / clippy / rust-src
 rustfmt.toml           整形設定 (edition 2024、行幅 100)
 clippy.toml            Clippy の設定 (`doc_markdown` で識別子とみなさない製品名)
 .cargo/config.toml     静的 CRT と `rust-lld` の指定
-.gitea/                Gitea のマージメッセージのテンプレート (default_merge_message/。Squash は件名だけ、Merge Commit は件名と本文)
-.github/               Pull Request のテンプレート
+.gitea/                Pull Request のテンプレートと、Gitea のマージメッセージのテンプレート (default_merge_message/。Squash は件名だけ、Merge Commit は件名と本文)
 .editorconfig          文字コード (UTF-8)・改行 (LF)・字下げの共通設定
 .gitattributes         テキストと判定したファイルの改行を LF にそろえ (`text=auto`)、画像・PDF・Office 文書・DLL・フォントをバイナリとして扱う
 .vscode/               推奨拡張・保存時フォーマット / Clippy・デバッグ構成 (`launch.json`)

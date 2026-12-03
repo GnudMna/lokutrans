@@ -62,7 +62,7 @@ cargo fmt
 - ブランチは `develop` を checkout / pull せず、`git fetch origin develop` のうえ `origin/develop` から切る (`git switch -c <prefix>/<kebab-case> origin/develop`)。`main` はリリース用
 - 新機能の prefix は `feat` ではなく `feature`。worktree の自動命名ブランチは最初のコミットの前に `git branch -m` で改める
 - コミットメッセージは `種別: 日本語の要約` 形式 (種別は contributing.md の表)
-- PR は `origin` (Gitea) で `develop` 向けに作り、Squash でマージする (本文は `.github/PULL_REQUEST_TEMPLATE.md` に沿う)。リリースの `release/v*` → `main` と `main` → `develop` は Merge Commit。`github` リモートへは指示がない限り push しない
+- PR は `origin` (Gitea) で `develop` 向けに作り、Squash でマージする (本文は `.gitea/PULL_REQUEST_TEMPLATE.md` に沿う)。リリースの `release/v*` → `main` と `main` → `develop` は Merge Commit。`github` リモートへは指示がない限り push しない
 - Git フックは `./scripts/windows/install-hooks.ps1` で有効化する (`scripts/git/hooks/`: pre-commit は `cargo fmt --check`、pre-push は `check.ps1`)。スキップは `LOKUTRANS_SKIP_HOOK=1`
 - リリースは `scripts/windows/release.ps1` を使う (手順は docs/dev/release.md)
 
