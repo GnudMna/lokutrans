@@ -3,7 +3,7 @@
 ## 前提環境
 
 - Windows 10 以降 (x86_64)。他 OS ではコンパイルしません (`compile_error!`)
-- [Rust](https://rustup.rs/) 1.100 (`rust-toolchain.toml`。`rustfmt` と `clippy` を含む)
+- [Rust](https://rustup.rs/) 1.100 (`rust-toolchain.toml`。`rustfmt`・`clippy`・`rust-analyzer` を含む)
 - Visual Studio の C++ ビルドツール (MSVC)
 - [CMake](https://cmake.org/) (CTranslate2 のコンパイル)
 - [Node.js](https://nodejs.org/) (26 以降。画面のビルド。`crates/lokutrans/ui/.node-version` は 26 で、`crates/lokutrans/ui/.npmrc` の `engine-strict=true` により古い Node では `pnpm install` が失敗します。導入例: `winget install OpenJS.NodeJS`。[画面](#画面))
@@ -19,7 +19,7 @@
 | MSI / ポータブル ZIP の同梱文書 | [cargo-about](https://github.com/EmbarkStudios/cargo-about) と [mdBook](https://rust-lang.github.io/mdBook/) (固定版) | `cargo install cargo-about --locked --features cli` と `cargo install mdbook --locked --version <固定版>` ([同梱文書](scripts.md#同梱文書)) |
 | Python スクリプト (`scripts/*.py`) | [uv](https://docs.astral.sh/uv/) | `winget install astral-sh.uv` ([Python スクリプトの依存](scripts.md#python-スクリプトの依存)) |
 
-推奨エディタ拡張は [`.vscode/extensions.json`](../../.vscode/extensions.json) にあります。保存時フォーマットと Clippy (`-D warnings`) は [`.vscode/settings.json`](../../.vscode/settings.json) で有効です。
+推奨エディタ拡張は [`.vscode/extensions.json`](../../.vscode/extensions.json) にあります。保存時フォーマット・ESLint の自動修正・Clippy (`-D warnings`) は [`.vscode/settings.json`](../../.vscode/settings.json) で有効です。品質チェック・Clippy・テスト・画面のビルドは [`.vscode/tasks.json`](../../.vscode/tasks.json) のタスク (`Tasks: Run Task`) から実行できます。
 
 ## ビルド
 

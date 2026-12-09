@@ -1,0 +1,64 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "check (全体)",
+            "type": "shell",
+            "command": "pwsh",
+            "args": ["-NoProfile", "-File", "./scripts/windows/check.ps1"],
+            "group": "test",
+            "problemMatcher": [],
+            "presentation": { "panel": "dedicated", "clear": true }
+        },
+        {
+            "label": "format (自動修正)",
+            "type": "shell",
+            "command": "pwsh",
+            "args": ["-NoProfile", "-File", "./scripts/windows/format.ps1"],
+            "problemMatcher": []
+        },
+        {
+            "label": "clippy",
+            "type": "shell",
+            "command": "pwsh",
+            "args": ["-NoProfile", "-File", "./scripts/windows/clippy.ps1"],
+            "group": "build",
+            "problemMatcher": ["$rustc"]
+        },
+        {
+            "label": "test (cargo)",
+            "type": "shell",
+            "command": "cargo",
+            "args": ["test", "--all-targets"],
+            "group": { "kind": "test", "isDefault": true },
+            "problemMatcher": ["$rustc"]
+        },
+        {
+            "label": "ui: build",
+            "type": "shell",
+            "command": "pnpm",
+            "args": ["run", "build"],
+            "options": { "cwd": "${workspaceFolder}/crates/lokutrans/ui" },
+            "group": "build",
+            "problemMatcher": ["$tsc"]
+        },
+        {
+            "label": "ui: test",
+            "type": "shell",
+            "command": "pnpm",
+            "args": ["run", "test"],
+            "options": { "cwd": "${workspaceFolder}/crates/lokutrans/ui" },
+            "group": "test",
+            "problemMatcher": []
+        },
+        {
+            "label": "ui: watch",
+            "type": "shell",
+            "command": "pnpm",
+            "args": ["run", "watch"],
+            "options": { "cwd": "${workspaceFolder}/crates/lokutrans/ui" },
+            "isBackground": true,
+            "problemMatcher": []
+        }
+    ]
+}

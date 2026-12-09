@@ -31,7 +31,7 @@ cargo fmt
 
 - 変更後は最低限 `cargo fmt` と `cargo clippy --all-targets -- -D warnings` と `cargo test --all-targets` を通す。仕上げはスキル `/check` (`check.ps1`)
 - Windows 以外ではコンパイルしない (`compile_error!`)
-- 本体の build.rs が `ui/dist` を埋め込むので、無ければ先に `crates/lokutrans/ui/` で `pnpm install --frozen-lockfile` と `pnpm run build` を実行する。画面だけを直したときも `pnpm run build` してから cargo を実行する。画面に依存しない処理 (Win32・スレッド・文言) は `webui/` ではなく `desktop/` に置く
+- 本体の build.rs が `ui/dist` を埋め込むので、無ければ先に `crates/lokutrans/ui/` で `pnpm install --frozen-lockfile` と `pnpm run build` を実行する。画面だけを直したときも `pnpm run build` してから cargo を実行する (応答の終わりには Stop フック `.claude/hooks/rebuild-ui.ps1` も作り直し、失敗すればエラーを返す)。画面に依存しない処理 (Win32・スレッド・文言) は `webui/` ではなく `desktop/` に置く
 - Tauri は使わない (MPL-2.0 の依存を持ち `deny.toml` の方針に合わない)。npm 依存も同じ方針で、`crates/lokutrans/ui/scripts/check-licenses.mjs` で確かめる
 - PDF 翻訳を実アプリで動かすには `pdfium.dll` が exe の隣に要る。開発時は `./scripts/windows/fetch-pdfium.ps1` で `target/debug` / `target/release` に置く (単体テストは DLL 不要)
 - Hy-MT3 を実アプリで動かすには exe の隣の `llama\` に `llama-server.exe` と DLL が要る。開発時は `./scripts/windows/fetch-llama.ps1` で置く。同梱ファイルを変えたら `scripts/common/llama.ps1` の `$LlamaRuntimeFiles` と `wix/main.wxs` の Component `Llama` をそろえる
@@ -41,7 +41,7 @@ cargo fmt
 
 ## コーディング規約
 
-規約は `.claude/rules/` (`comments.md` / `imports.md` / `typescript.md` / `docs.md`) に置き、対象ファイルを扱うときに自動で読み込まれる。品質チェックと CHANGELOG 追記はスキル `/check`・`/changelog` (`.claude/skills/`) で行う。共有の権限設定は `.claude/settings.json`、個人用の上書きは `.claude/settings.local.json` (Git 管理外) に置く。
+規約は `.claude/rules/` (`comments.md` / `imports.md` / `typescript.md` / `docs.md`) に置き、対象ファイルを扱うときに自動で読み込まれる。品質チェックと CHANGELOG 追記はスキル `/check`・`/changelog` (`.claude/skills/`) で行う。共有の権限設定とフックは `.claude/settings.json`、個人用の上書きは `.claude/settings.local.json` (Git 管理外) に置く。
 
 - Clippy は `all` と `pedantic` を warn、CI 相当では `-D warnings`。`Result` を返す公開関数は `# Errors`、panic し得るなら `# Panics` を書く
 - `unsafe_code = "deny"`。局所許可は docs/dev/quality.md の「Lint 方針」に挙げたファイルのみ。新たに `unsafe` を足す場合は事前に相談する

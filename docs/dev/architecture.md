@@ -211,15 +211,15 @@ wix/                   MSI テンプレートと日本語文字列 (docs\ の断
 about.toml             cargo-about の設定 (THIRD_PARTY_NOTICES の生成)
 Cargo.toml             ワークスペース (パッケージを持たない。版・依存の版・Lint 方針・プロファイルを共有)
 deny.toml              cargo-deny の設定 (脆弱性・ライセンス・取得元)
-rust-toolchain.toml    Rust の版 (1.100) と rustfmt / clippy / rust-src
+rust-toolchain.toml    Rust の版 (1.100) と rustfmt / clippy / rust-analyzer / rust-src
 rustfmt.toml           整形設定 (edition 2024、行幅 100)
 clippy.toml            Clippy の設定 (`doc_markdown` で識別子とみなさない製品名)
 .cargo/config.toml     静的 CRT と `rust-lld` の指定
 .gitea/                Pull Request のテンプレートと、Gitea のマージメッセージのテンプレート (default_merge_message/。Squash は件名だけ、Merge Commit は件名と本文)
 .editorconfig          文字コード (UTF-8)・改行 (LF)・字下げの共通設定
 .gitattributes         テキストと判定したファイルの改行を LF にそろえ (`text=auto`)、画像・PDF・Office 文書・DLL・フォントをバイナリとして扱う
-.vscode/               推奨拡張・保存時フォーマット / Clippy・デバッグ構成 (`launch.json`)
-.claude/               Claude Code の設定 (settings.json)・規約 (rules/)・スキル (skills/)
+.vscode/               推奨拡張・保存時フォーマット / Clippy・タスク (`tasks.json`。品質チェック・画面のビルドなど)・デバッグ構成 (`launch.json`)
+.claude/               Claude Code の設定 (settings.json)・フック (hooks/。応答の終わりに画面を作り直す `rebuild-ui.ps1`)・規約 (rules/)・スキル (skills/)
 ```
 
 各モジュールの単体テストは、大きくなったものを `<モジュール>/tests.rs` (`mod.rs` なら同じフォルダの `tests.rs`) へ置く。上の一覧には載せていない。1 ファイルは 800 行以内を目安にし、超えそうなときは責務ごとに子モジュールへ分ける。
