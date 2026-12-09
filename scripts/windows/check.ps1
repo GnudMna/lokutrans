@@ -2,7 +2,7 @@
 # Script Name : check.ps1
 # Description : Windows用の品質チェックスクリプト(fmt / 画面のビルド・整形検証・ESLint・テスト / 画面の型の最新性 / clippy / ライセンス一致 / 表示の版 / deny / test / doc)
 # Usage       : ./check.ps1
-# Requires    : PowerShell 7.0+, cargo-deny, Node.js 26
+# Requires    : PowerShell 7.0+, cargo-deny, Node.js 26, pnpm
 # ========================================================================
 
 #requires -Version 7.0

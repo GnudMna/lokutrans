@@ -18,7 +18,7 @@ Lokutrans は FuguMT / quickmt (CTranslate2) を使う完全ローカルの日�
 ## コマンド
 
 ```powershell
-cd crates/lokutrans/ui; npm ci; npm run build; cd ../../..  # 画面のビルド。cargo の各コマンドより先に要る
+cd crates/lokutrans/ui; pnpm install --frozen-lockfile; pnpm run build; cd ../../..  # 画面のビルド。cargo の各コマンドより先に要る
 cargo build                         # 初回は CTranslate2 をソースから組むため長い。cargo clean は避ける
 cargo test --all-targets            # ユニット + 結合テスト (実モデル不要)
 cargo test --test <名前>            # 結合テストを絞る
@@ -31,7 +31,7 @@ cargo fmt
 
 - 変更後は最低限 `cargo fmt` と `cargo clippy --all-targets -- -D warnings` と `cargo test --all-targets` を通す。仕上げはスキル `/check` (`check.ps1`)
 - Windows 以外ではコンパイルしない (`compile_error!`)
-- 本体の build.rs が `ui/dist` を埋め込むので、無ければ先に `crates/lokutrans/ui/` で `npm ci` と `npm run build` を実行する。画面だけを直したときも `npm run build` してから cargo を実行する。画面に依存しない処理 (Win32・スレッド・文言) は `webui/` ではなく `desktop/` に置く
+- 本体の build.rs が `ui/dist` を埋め込むので、無ければ先に `crates/lokutrans/ui/` で `pnpm install --frozen-lockfile` と `pnpm run build` を実行する。画面だけを直したときも `pnpm run build` してから cargo を実行する。画面に依存しない処理 (Win32・スレッド・文言) は `webui/` ではなく `desktop/` に置く
 - Tauri は使わない (MPL-2.0 の依存を持ち `deny.toml` の方針に合わない)。npm 依存も同じ方針で、`crates/lokutrans/ui/scripts/check-licenses.mjs` で確かめる
 - PDF 翻訳を実アプリで動かすには `pdfium.dll` が exe の隣に要る。開発時は `./scripts/windows/fetch-pdfium.ps1` で `target/debug` / `target/release` に置く (単体テストは DLL 不要)
 - Hy-MT3 を実アプリで動かすには exe の隣の `llama\` に `llama-server.exe` と DLL が要る。開発時は `./scripts/windows/fetch-llama.ps1` で置く。同梱ファイルを変えたら `scripts/common/llama.ps1` の `$LlamaRuntimeFiles` と `wix/main.wxs` の Component `Llama` をそろえる

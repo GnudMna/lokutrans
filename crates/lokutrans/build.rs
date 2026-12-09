@@ -58,7 +58,7 @@ fn embed_windows_resources() {
 
 /// 画面 (`ui/dist`) を埋め込む一覧を `OUT_DIR` へ書き出す
 ///
-/// ファイルごとに配信パス・MIME 型・`include_bytes!` を並べる。`ui/dist` は `ui/` で `npm run build` して作る
+/// ファイルごとに配信パス・MIME 型・`include_bytes!` を並べる。`ui/dist` は `ui/` で `pnpm run build` して作る
 ///
 /// # Panics
 /// `ui/dist/index.html` が無い、配信できない拡張子がある、または生成ファイルの書き込みに失敗した場合
@@ -69,7 +69,7 @@ fn embed_ui_assets() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(DIST_DIR);
     assert!(
         root.join("index.html").is_file(),
-        "エラー: {DIST_DIR}/index.html がありません。ui/ で npm ci と npm run build を実行してください"
+        "エラー: {DIST_DIR}/index.html がありません。ui/ で pnpm install と pnpm run build を実行してください"
     );
     let mut files = Vec::new();
     collect_files(&root, &mut files);

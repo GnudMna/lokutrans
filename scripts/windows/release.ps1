@@ -4,7 +4,7 @@
 # Usage       : git checkout -b release/v0.1.0
 #               ./release.ps1 -Version 0.1.0
 #               ./release.ps1 -Bump Patch -DryRun
-# Requires    : PowerShell 7.0+, Git, Node.js 26
+# Requires    : PowerShell 7.0+, Git, Node.js 26, pnpm
 #
 # 前提:
 #   - MSI / ポータブル ZIP を作る場合は環境変数 LOKUTRANS_SIGNING_KEY に更新署名用 minisign 秘密鍵のパスを設定すること

@@ -6,7 +6,7 @@
 ./scripts/windows/check.ps1
 ```
 
-内容は rustfmt 検証、画面のビルド (`crates/lokutrans/ui/` で `npm ci`・npm 依存のライセンス確認・型検査・`vite build`。`scripts/common/ui-frontend.ps1`)、画面の整形検証 (`npm run format:check`)・ESLint・Stylelint・テスト (`npm run lint`・`npm run lint:css`・`npm run test`)、Clippy (`-D warnings`)、`deny.toml` の `allow` と `about.toml` の `accepted` の一致検証 (`scripts/common/check-license-sync.ps1`)、`native-notices.txt` と `Cargo.lock` の版の一致検証 (`scripts/common/check-native-notices.ps1`。[版の検証](scripts.md#同梱する第三者素材とライセンス))、`cargo deny check`、`cargo test --all-targets`、`cargo test --doc`、`cargo doc --no-deps` (警告をエラー) です。Cargo.lock の更新漏れを検出するため `cargo` は `--locked` で実行します。doctest は Clippy の対象外のため、`lib.rs` の `#![doc(test(attr(deny(warnings))))]` で警告をエラーにしています。結合テストは実モデルを使わず、判定から用語集・文分割・結合までの推論経路と、テキスト・Markdown・字幕・HTML・MHTML・Word の読み込みから保存までも覆います。
+内容は rustfmt 検証、画面のビルド (`crates/lokutrans/ui/` で `pnpm install --frozen-lockfile`・npm 依存のライセンス確認・型検査・`vite build`。`scripts/common/ui-frontend.ps1`)、画面の整形検証 (`pnpm run format:check`)・ESLint・Stylelint・テスト (`pnpm run lint`・`pnpm run lint:css`・`pnpm run test`)、Clippy (`-D warnings`)、`deny.toml` の `allow` と `about.toml` の `accepted` の一致検証 (`scripts/common/check-license-sync.ps1`)、`native-notices.txt` と `Cargo.lock` の版の一致検証 (`scripts/common/check-native-notices.ps1`。[版の検証](scripts.md#同梱する第三者素材とライセンス))、`cargo deny check`、`cargo test --all-targets`、`cargo test --doc`、`cargo doc --no-deps` (警告をエラー) です。Cargo.lock の更新漏れを検出するため `cargo` は `--locked` で実行します。doctest は Clippy の対象外のため、`lib.rs` の `#![doc(test(attr(deny(warnings))))]` で警告をエラーにしています。結合テストは実モデルを使わず、判定から用語集・文分割・結合までの推論経路と、テキスト・Markdown・字幕・HTML・MHTML・Word の読み込みから保存までも覆います。
 
 テストを書くときの補助:
 
@@ -31,7 +31,7 @@
 cargo deny --all-features check
 ```
 
-`check` は [`deny.toml`](../../deny.toml) に従い、依存の脆弱性・yanked crate・取得元に加え、商用利用可能なパーミッシブライセンスのみを許可します。GPL / LGPL / MPL などのコピーレフトは拒否します。画面 (`crates/lokutrans/ui/`) の npm 依存も同じ方針で、`crates/lokutrans/ui/scripts/check-licenses.mjs` が `package-lock.json` のライセンス欄を確かめます (Vite 8 は MPL-2.0 の lightningcss に依存するため、Vite 7 に留めています)。TypeScript は、typescript-eslint が TypeScript 7 (ネイティブ版。従来の JS API を持たない) に対応するまで 6 系に留めています。配布物の利用者向けドキュメントに含める mdBook のテーマ (MPL-2.0) だけは例外です ([同梱する第三者素材とライセンス](scripts.md#同梱する第三者素材とライセンス))。
+`check` は [`deny.toml`](../../deny.toml) に従い、依存の脆弱性・yanked crate・取得元に加え、商用利用可能なパーミッシブライセンスのみを許可します。GPL / LGPL / MPL などのコピーレフトは拒否します。画面 (`crates/lokutrans/ui/`) の npm 依存も同じ方針で、`crates/lokutrans/ui/scripts/check-licenses.mjs` が `pnpm licenses list` の結果を確かめます (Vite 8 は MPL-2.0 の lightningcss に依存するため、Vite 7 に留めています)。TypeScript は、typescript-eslint が TypeScript 7 (ネイティブ版。従来の JS API を持たない) に対応するまで 6 系に留めています。配布物の利用者向けドキュメントに含める mdBook のテーマ (MPL-2.0) だけは例外です ([同梱する第三者素材とライセンス](scripts.md#同梱する第三者素材とライセンス))。
 
 ## Git フック
 

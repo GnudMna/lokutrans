@@ -2,7 +2,7 @@
 # Script Name : build-msi.ps1
 # Description : Windows 向け MSI インストーラー作成スクリプト (cargo-wix)
 # Usage       : ./build-msi.ps1 [-SkipBuild]
-# Requires    : PowerShell 7.0+, cargo-wix, WiX Toolset v3.14.1+, cargo-about, mdBook, Node.js 26,
+# Requires    : PowerShell 7.0+, cargo-wix, WiX Toolset v3.14.1+, cargo-about, mdBook, Node.js 26, pnpm,
 #               Visual Studio (C++ ワークロード。同梱する vcomp140.dll の取得元)
 #
 # 前提:

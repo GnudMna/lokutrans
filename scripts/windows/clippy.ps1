@@ -2,7 +2,7 @@
 # Script Name : clippy.ps1
 # Description : Windows用の Clippy 実行スクリプト
 # Usage       : ./clippy.ps1
-# Requires    : PowerShell 7.0+, Node.js 26
+# Requires    : PowerShell 7.0+, Node.js 26, pnpm
 # ========================================================================
 
 #requires -Version 7.0

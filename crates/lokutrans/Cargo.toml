@@ -71,7 +71,7 @@ windows = { workspace = true, features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 winreg.workspace = true
-# 画面を出す WebView2。ビルド前に `ui/` で `npm ci` と `npm run build` が要る (`ui/dist` を exe へ埋め込む)
+# 画面を出す WebView2。ビルド前に `ui/` で `pnpm install --frozen-lockfile` と `pnpm run build` が要る (`ui/dist` を exe へ埋め込む)
 wry.workspace = true
 xml5ever.workspace = true
 zeroize.workspace = true

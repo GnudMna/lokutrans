@@ -6,7 +6,8 @@
 - [Rust](https://rustup.rs/) 1.100 (`rust-toolchain.toml`。`rustfmt` と `clippy` を含む)
 - Visual Studio の C++ ビルドツール (MSVC)
 - [CMake](https://cmake.org/) (CTranslate2 のコンパイル)
-- [Node.js](https://nodejs.org/) (26 以降。npm を含む。画面のビルド。`crates/lokutrans/ui/.node-version` は 26 で、`crates/lokutrans/ui/.npmrc` の `engine-strict=true` により古い Node では `npm ci` が失敗します。導入例: `winget install OpenJS.NodeJS`。[画面](#画面))
+- [Node.js](https://nodejs.org/) (26 以降。画面のビルド。`crates/lokutrans/ui/.node-version` は 26 で、`crates/lokutrans/ui/.npmrc` の `engine-strict=true` により古い Node では `pnpm install` が失敗します。導入例: `winget install OpenJS.NodeJS`。[画面](#画面))
+- [pnpm](https://pnpm.io/) 11 (`package.json` の `packageManager` で版を固定。導入例: `corepack enable pnpm` または `winget install pnpm.pnpm`)
 - PowerShell 7 以降 (リポジトリの `scripts/windows/*.ps1` を使う場合)
 
 品質チェックと配布物の作成では、次も必要です。
@@ -25,7 +26,7 @@
 先に `crates/lokutrans/ui/` で画面をビルドしてください ([画面](#画面))。`ui/dist` が無いと build.rs が止まります。
 
 ```powershell
-cd crates/lokutrans/ui; npm ci; npm run build; cd ../../..
+cd crates/lokutrans/ui; pnpm install --frozen-lockfile; pnpm run build; cd ../../..
 cargo build
 cargo build --release
 ```
@@ -57,17 +58,17 @@ Windows では CTranslate2 に合わせて静的 CRT (`crt-static`) でリンク
 
 ### 画面
 
-UI の画面 ([アーキテクチャ](architecture.md#ui)) は `crates/lokutrans/ui/` の Vite + TypeScript です。画面 (`ui/dist`) は build.rs が exe へ埋め込むため、`cargo build` / `cargo test` / `cargo clippy` の前に `crates/lokutrans/ui/` でビルドしてください (無いと build.rs が止まります。`scripts/windows/` のスクリプトは先にビルドします)。画面だけを直したときも、`npm run build` のあとに `cargo build` し直します (`ui/dist` の変更で build.rs が再実行されます)。
+UI の画面 ([アーキテクチャ](architecture.md#ui)) は `crates/lokutrans/ui/` の Vite + TypeScript です。画面 (`ui/dist`) は build.rs が exe へ埋め込むため、`cargo build` / `cargo test` / `cargo clippy` の前に `crates/lokutrans/ui/` でビルドしてください (無いと build.rs が止まります。`scripts/windows/` のスクリプトは先にビルドします)。画面だけを直したときも、`pnpm run build` のあとに `cargo build` し直します (`ui/dist` の変更で build.rs が再実行されます)。
 
 ```powershell
 cd crates/lokutrans/ui
-npm ci
-npm run build
+pnpm install --frozen-lockfile
+pnpm run build
 cd ..
 cargo run
 ```
 
-画面のコードを直したら、`crates/lokutrans/ui/` で `npm run format` (Prettier) と `npm run lint` (ESLint) と `npm run lint:css` (Stylelint) と `npm run test` (`node --test`) も通してください (`check.ps1` も実行します)。
+画面のコードを直したら、`crates/lokutrans/ui/` で `pnpm run format` (Prettier) と `pnpm run lint` (ESLint) と `pnpm run lint:css` (Stylelint) と `pnpm run test` (`node --test`) も通してください (`check.ps1` も実行します)。
 
 - WebView2 ランタイムは OS 標準のものを使います (Windows 11 と更新済みの Windows 10 には入っています)
 

@@ -97,7 +97,7 @@
 Rust 1.100、Visual Studio の C++ ビルドツール、CMake、Node.js (画面のビルド) が必要です。
 
 ```powershell
-cd crates/lokutrans/ui; npm ci; npm run build; cd ../../..
+cd crates/lokutrans/ui; pnpm install --frozen-lockfile; pnpm run build; cd ../../..
 cargo build --release
 ```
 

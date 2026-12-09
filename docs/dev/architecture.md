@@ -146,7 +146,7 @@ crates/
                        file_translation.rs はテキスト・Markdown・字幕・HTML・MHTML・Word を固定応答の翻訳器で読み込みから保存まで通す
                        robustness.rs は任意の入力ファイル・段落を流しても panic せず、型付きのエラーで終わることを確かめる (proptest)
                        glossary_model.rs は実モデルで用語集を確かめる (#[ignore])
-    ui/                画面 (Vite + TypeScript。`npm run build` で `ui/dist` を作り、本体の build.rs が exe へ埋め込む。ESLint の設定は `eslint.config.js`、Stylelint の設定は `stylelint.config.js`、Prettier の設定は `.prettierrc.json`、Node の版は `.node-version` と `.npmrc` の `engine-strict`)
+    ui/                画面 (Vite + TypeScript。`pnpm run build` で `ui/dist` を作り、本体の build.rs が exe へ埋め込む。ESLint の設定は `eslint.config.js`、Stylelint の設定は `stylelint.config.js`、Prettier の設定は `.prettierrc.json`、Node の版は `.node-version` と `.npmrc` の `engine-strict`、パッケージ管理は pnpm (`package.json` の `packageManager`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`))
       index.html       翻訳ウィンドウのページ (左端のナビゲーションと、テキスト・ファイル・履歴・用語集・設定の各画面)
       src/             外枠とテキストの画面 (`main.ts`。状態に依存する判定は `main-logic.ts` / `file-logic.ts` / `settings-logic.ts`)・画面ごとの描画と操作 (`file.ts` / `history.ts` / `glossary.ts` / `settings.ts`)・バックエンドとのやり取りと共通の部品 (`bridge.ts`)・右クリックのメニュー (`context-menu.ts`)・状態の型 (`state.ts` が公開する、Rust から生成した `generated/`)・見た目 (Fluent に寄せた共通の `style.css`、画面ごとの `file.css` / `history.css` / `glossary.css` / `settings.css`)
       scripts/        npm 依存のライセンス確認 (`check-licenses.mjs`)
