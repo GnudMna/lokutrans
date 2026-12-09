@@ -28,7 +28,7 @@ description: 品質チェック一式 (scripts/windows/check.ps1) を実行し�
 | コード整形 | `cargo fmt` | `cargo fmt --check` |
 | Clippy | 警告の原因をコードで直す。ドキュメント系 (`missing_errors_doc` など) は `.claude/rules/comments.md` に従って書く | `cargo clippy --all-targets -- -D warnings` |
 | サプライチェーン監査 | 直さずにユーザーへ報告する (依存・`deny.toml` の変更は判断が要る) | `cargo deny --all-features check` |
-| テスト | 失敗の原因を直す | `cargo test --test <名前>` や `cargo test <テスト名>` で絞る |
+| テスト | 失敗の原因を直す | `cargo test --test flow <モジュール>::` や `cargo test <テスト名>` で絞る |
 | doctest | 失敗の原因を直す | `cargo test --doc` |
 | ドキュメント生成 | rustdoc の警告 (リンク切れなど) を直す | `$env:RUSTDOCFLAGS = '-D warnings'; cargo doc --no-deps` |
 

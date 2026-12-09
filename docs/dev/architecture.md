@@ -141,11 +141,14 @@ crates/
           disk.rs      配置先の空き容量確認
           manifest.rs  `lokutrans-manifest.toml`
     tests/             公開 API の結合テスト
-                       integration_test.rs は判定・分割・設定・ポータブル配置・モデル固定版の整合と、
+      flow/            実モデルを使わない結合テスト (リンクを 1 回で済ませるため 1 つのバイナリ `flow` にまとめる)
+        main.rs        各ファイルをモジュールとして読み込む
+        integration.rs  判定・分割・設定・ポータブル配置・モデル固定版の整合と、
                        固定応答による判定 → 用語集 → 分割 → 結合 → 戻しの推論経路を確かめる
-                       file_translation.rs はテキスト・Markdown・字幕・HTML・MHTML・Word を固定応答の翻訳器で読み込みから保存まで通す
-                       robustness.rs は任意の入力ファイル・段落を流しても panic せず、型付きのエラーで終わることを確かめる (proptest)
-                       glossary_model.rs は実モデルで用語集を確かめる (#[ignore])
+        file_translation.rs  テキスト・Markdown・字幕・HTML・MHTML・Word を固定応答の翻訳器で読み込みから保存まで通す
+        robustness.rs  任意の入力ファイル・段落を流しても panic せず、型付きのエラーで終わることを確かめる (proptest)
+        architecture_doc.rs  このページの構成図・本文のパス・相対リンクが実在することを確かめる
+      glossary_model.rs  実モデルで用語集を確かめる (#[ignore]。単独で実行するため flow の外に置く)
     ui/                画面 (Vite + TypeScript。`pnpm run build` で `ui/dist` を作り、本体の build.rs が exe へ埋め込む。ESLint の設定は `eslint.config.js`、Stylelint の設定は `stylelint.config.js`、Prettier の設定は `.prettierrc.json`、Node の版は `.node-version` と `.npmrc` の `engine-strict`、パッケージ管理は pnpm (`package.json` の `packageManager`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`))
       index.html       翻訳ウィンドウのページ (左端のナビゲーションと、テキスト・ファイル・履歴・用語集・設定の各画面)
       src/             外枠とテキストの画面 (`main.ts`。状態に依存する判定は `main-logic.ts` / `file-logic.ts` / `settings-logic.ts`)・画面ごとの描画と操作 (`file.ts` / `history.ts` / `glossary.ts` / `settings.ts`)・バックエンドとのやり取りと共通の部品 (`bridge.ts`)・右クリックのメニュー (`context-menu.ts`)・状態の型 (`state.ts` が公開する、Rust から生成した `generated/`)・見た目 (Fluent に寄せた共通の `style.css`、画面ごとの `file.css` / `history.css` / `glossary.css` / `settings.css`)

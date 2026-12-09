@@ -2,7 +2,10 @@
 //!
 //! 取得と配置のピーク使用量を見て、足りなければ書き込み前に止める
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "配置先の空き容量の取得 (Win32)。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 use std::io;
 use std::path::Path;

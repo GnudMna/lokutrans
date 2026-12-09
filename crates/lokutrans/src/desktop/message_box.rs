@@ -2,7 +2,10 @@
 //!
 //! トーストでは見逃されやすい、起動を続けられない場合の警告に使う
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "起動を続けられないときの警告 (`MessageBoxW`)。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MessageBoxW};
 use windows::core::PCWSTR;

@@ -2,7 +2,10 @@
 //!
 //! 検出は名前付きミューテックス、表示依頼は名前付きイベントで行い、待機スレッドが UI を起こす
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "名前付きミューテックスとイベント (Win32)。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 use std::sync::mpsc::{self, Receiver};
 use std::thread::JoinHandle;

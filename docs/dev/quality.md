@@ -10,6 +10,8 @@
 
 テストを書くときの補助:
 
+- 実モデルを使わない結合テストは `crates/lokutrans/tests/flow/` に置き、`main.rs` からモジュールとして読み込みます。`tests/` 直下のファイルはそれぞれ別のバイナリになり、`CTranslate2` などを毎回リンクするためです。絞り込みは `cargo test --test flow <モジュール名>::` です。`main.rs` の `mod` には `#[cfg(test)]` を付けます (`#[test]` の外の補助関数でも `unwrap` / `expect` を許可するため。[Lint 方針](#lint-方針))
+- [構成とアーキテクチャ](architecture.md) に書いたパスは `tests/flow/architecture_doc.rs` が実在を確かめます。構成図 (見出し「ディレクトリ構成」の直後のコードブロック)・本文のバッククォートで囲んだパス (`/` で終わるか既知の拡張子を持つもの)・相対リンクが対象で、実在は Git が管理するファイル (`git ls-files`) で判定します (新しいファイルは `git add` するまで無い扱いです)。本文のパスは末尾一致で調べるため、移動を検出したいパスは親フォルダから書きます。データフォルダに実行時に作られるパスは同ファイルの `RUNTIME_PATHS` に足します
 - 一時ファイルはライブラリ側の `test_support::TempDir` を使います。テストが失敗しても片付きます
 - 通信はローカル HTTP のモックで再現します (更新は `crates/lokutrans-updater/src/mock.rs`、モデル取得は `engine/models/hub` のテスト内サーバ)
 - 文言や通知の出し分けは副作用のない関数に切り出してテストします (`desktop/update.rs` の `UpdateFeedback` など)
@@ -18,8 +20,8 @@
 - 画面が送る操作 (`call` / `act`) は `crates/lokutrans/ui/test/fixtures/ipc-messages.json` に見本を置きます。`ipc-contract.test.ts` がソースの呼び出しと見本を突き合わせ、`src/webui/ipc.rs` のテストが同じ見本を `UiMessage` として読みます。操作を足す・引数名を変えるときは見本も直します
 - 画面が受け取る状態の型 (`crates/lokutrans/ui/src/generated/`) は、`webui/view.rs` などの Rust の型から [ts-rs](https://crates.io/crates/ts-rs) (MIT) で生成します。ts-rs は optional な依存で、feature `ts-export` のときだけ組み込むため、製品のビルドには入りません。Rust の型や serde の名前を変えたら `cargo test -p lokutrans --features ts-export --bin lokutrans export_bindings` で書き出し直し、`crates/lokutrans/ui/src/generated/` をコミットします (`state.ts` は画面が使う型を公開するだけで、手では書きません)。書き出し先と大きい整数の扱いは `.cargo/config.toml` の `[env]` が決めます。`check.ps1` は書き出し直して差分が出ないことを確かめます。画面へ送る文字列は、`&'static str` ではなく serde の enum で持ち、TypeScript の union にします
 - UI は、画面へ送る状態 (`webui/view.rs`)・画面から届く操作の読み取り (`webui/ipc.rs`)・画面の配信 (`webui/assets.rs`) を単体テストで確かめます。画面そのものを動かして確かめるときは、環境変数 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=--remote-debugging-port=9222` を付けて debug ビルドを起動し、Chrome DevTools Protocol で操作できます
-- ファイル翻訳の結合テストは `TranslatorService::with_stub_translator` で固定応答の翻訳器を使います。判定・分割・用語集・記法の退避と復元は本番と同じ経路を通り、モデルの取得と推論だけが入れ替わります (`crates/lokutrans/tests/file_translation.rs`)
-- パーサの入力耐性は [proptest](https://crates.io/crates/proptest) の性質テストで確かめます。任意のバイト列・文字列で panic しないこと、文字コードや行構成の往復で内容が変わらないことを、各モジュールの `property_tests.rs` と `crates/lokutrans/tests/robustness.rs` に置きます。試行数は `check` で数秒に収まる量にしてあり、探索を広げるときは各ファイルの `CASES` を一時的に増やします。失敗した入力は `proptest-regressions/` に保存されるので、原因を直したら回帰テストとしてコミットします
+- ファイル翻訳の結合テストは `TranslatorService::with_stub_translator` で固定応答の翻訳器を使います。判定・分割・用語集・記法の退避と復元は本番と同じ経路を通り、モデルの取得と推論だけが入れ替わります (`crates/lokutrans/tests/flow/file_translation.rs`)
+- パーサの入力耐性は [proptest](https://crates.io/crates/proptest) の性質テストで確かめます。任意のバイト列・文字列で panic しないこと、文字コードや行構成の往復で内容が変わらないことを、各モジュールの `property_tests.rs` と `crates/lokutrans/tests/flow/robustness.rs` に置きます。試行数は `check` で数秒に収まる量にしてあり、探索を広げるときは各ファイルの `CASES` を一時的に増やします。失敗した入力は `proptest-regressions/` に保存されるので、原因を直したら回帰テストとしてコミットします
 - 実モデルでしか確かめられない挙動は `#[ignore]` のテストにします。用語集のプレースホルダが各系統のモデル (`FuguMT` / `quickmt` / Hy-MT3) を通って指定訳に戻るかは `crates/lokutrans/tests/glossary_model.rs` で系統ごとに確かめます。用語集の退避・戻しや推論経路を変えたら、全系統のモデルを取得済みの環境で `cargo test --test glossary_model -- --ignored --nocapture` を実行してください。Hy-MT3 はテストの実行ファイルの隣に `llama-server.exe` が無いため、`fetch-llama.ps1` で取得したうえで環境変数 `LOKUTRANS_LLAMA` にそのパスを入れます ([llama.cpp](scripts.md#llamacpp-llama)) (モデルが無ければ取得せずに失敗します。テストは debug ビルドなので、製品版ではなく `%LOCALAPPDATA%\lokutrans-dev\models` を見ます。[開発ビルドと製品版](setup.md#開発ビルドと製品版))。CI が無いため、リリース時は [`release.ps1`](release.md#リリーススクリプト-releaseps1) が品質チェックの後に必ず実行します
 
 個別実行:
@@ -81,5 +83,9 @@ cargo deny --all-features check
     - `msi.rs` — 導入済みの製品のインストール先の取得 (`MsiEnumRelatedProductsW` / `MsiGetProductInfoW`)
     - `installed.rs` — 実行ファイルの版情報の読み取り (`GetFileVersionInfoW`)
     - `app/dialog.rs` — 更新画面 (`TaskDialogIndirect` の実行時取得とコールバック)
-- Clippy `all` と `pedantic` を warn。ドキュメントでは要約段落の長さ、`Result` / panic 経路の節を必須にする。`doc_markdown` が製品名 (WebView / WebView2) を識別子とみなさないよう、[`clippy.toml`](../../clippy.toml) の `doc-valid-idents` に足しています
+- Clippy `all` と `pedantic` を warn。ドキュメントでは要約段落の長さ、`Result` / panic 経路の節を必須にする。加えて次を warn にしています
+  - `unwrap_used` / `expect_used` — panic の経路を増やさないため。テスト (`#[test]` と `#[cfg(test)]` の中) では [`clippy.toml`](../../clippy.toml) の `allow-unwrap-in-tests` / `allow-expect-in-tests` で許可します。build.rs のように panic で失敗を伝える箇所は `unwrap_or_else(|err| panic!("...: {err}"))` で原因を添えます
+  - `allow_attributes_without_reason` — `#[allow]` / `#[expect]` には `reason = "..."` で理由を書きます
+  - `undocumented_unsafe_blocks` — `unsafe` ブロックの直前に `// SAFETY:` で安全な理由を書きます
+- `doc_markdown` が製品名 (WebView / WebView2) を識別子とみなさないよう、[`clippy.toml`](../../clippy.toml) の `doc-valid-idents` に足しています
 - `dead_code` を効かせるため、`lib.rs` では外部 (バイナリと `tests/`) が使うものだけを `pub` にします。`config` `engine` `error` `glossary` `history` は非公開モジュールで、必要な型・関数だけを `lib.rs` から `pub use` します。外部から参照しなくなった再エクスポートは外し、触ったモジュールから `pub(crate)` へ下げてください

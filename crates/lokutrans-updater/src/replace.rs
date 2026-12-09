@@ -1,6 +1,9 @@
 //! ポータブル更新の差し替えと、中断された更新の起動時の復元
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "実行ファイルのパス取得と名前付きミューテックス (Win32)。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 mod payload;
 

@@ -74,7 +74,10 @@ impl HotkeyConfig {
 
 /// 1 つのグローバルホットキー
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "修飾キーごとの押下の有無をそのまま持つため"
+)]
 pub struct HotkeySpec {
     /// Ctrl
     pub ctrl: bool,

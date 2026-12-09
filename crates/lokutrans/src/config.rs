@@ -237,7 +237,10 @@ impl FileLayout {
 
 /// 永続化するアプリ設定
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[expect(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "設定のオン・オフの項目をそのまま TOML のキーにするため"
+)]
 pub struct AppConfig {
     /// 翻訳に使うモデルの系統 (英日・日英で共通)
     #[serde(default)]

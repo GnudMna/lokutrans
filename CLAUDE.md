@@ -11,7 +11,7 @@ Lokutrans は FuguMT / quickmt (CTranslate2) を使う完全ローカルの日�
 - ワークスペースは `crates/lokutrans/` (本体) と `crates/lokutrans-updater/` (更新プログラム) の 2 クレート。ルートの `Cargo.toml` は版・依存の版・Lint 方針・プロファイルを共有するだけで、各クレートは `workspace = true` で参照する。リポジトリ直下での引数なしの `cargo build` / `test` / `clippy` は両方を対象にする
 - 更新プログラムは `%TEMP%` へ単体でコピーして動かすため、本体のクレートや翻訳エンジンに依存させない。署名の公開鍵は同クレートの `build.rs` が埋め込む
 - 画面に依存しない処理 (Win32・スレッド・文言) は `webui/` ではなく `desktop/` に置く
-- 結合テスト (`crates/lokutrans/tests/`) は実モデルを使わず、ファイル翻訳は `TranslatorService::with_stub_translator` の固定応答で通す。実モデルを使うのは `glossary_model.rs` (`#[ignore]`) だけ
+- 結合テスト (`crates/lokutrans/tests/flow/`。1 つのバイナリ `flow` にまとめ、`main.rs` の `#[cfg(test)] mod` で読み込む) は実モデルを使わず、ファイル翻訳は `TranslatorService::with_stub_translator` の固定応答で通す。実モデルを使うのは `glossary_model.rs` (`#[ignore]`) だけ
 - `assets/`・`wix/`・`keys/`・`docs/`・`scripts/` は両クレートや配布物で共有するため直下に置く。cargo もスクリプトも直下で実行する
 - `docs/user/` は mdBook 原稿 (MSI / ポータブル ZIP に同梱)、`docs/dev/` は開発者向け (同梱しない)。`keys/update-signing/` には公開鍵 (`*.pub`) のみ置く
 
@@ -21,7 +21,7 @@ Lokutrans は FuguMT / quickmt (CTranslate2) を使う完全ローカルの日�
 cd crates/lokutrans/ui; pnpm install --frozen-lockfile; pnpm run build; cd ../../..  # 画面のビルド。cargo の各コマンドより先に要る
 cargo build                         # 初回は CTranslate2 をソースから組むため長い。cargo clean は避ける
 cargo test --all-targets            # ユニット + 結合テスト (実モデル不要)
-cargo test --test <名前>            # 結合テストを絞る
+cargo test --test flow <モジュール>::  # 結合テストを絞る (例: robustness::)
 cargo clippy --all-targets -- -D warnings
 cargo fmt
 
@@ -49,7 +49,8 @@ cargo fmt
 - UI は文言から状態を推測しない。エンジンの状態は `EngineEvent` (`tone` など) で渡す
 - 設定・用語集・履歴の保存は `persist` 経由 (一時ファイル + `fs::rename` で原子的差し替え)。直接 `fs::write` しない。履歴は DPAPI で暗号化して保存し、平文で書き出さない
 - 依存を追加する場合は `deny.toml` のライセンス方針 (パーミッシブのみ、GPL / LGPL / MPL は不可) に合うか確認する。版はルートの `[workspace.dependencies]` に書き、クレート側は `xxx.workspace = true` (`windows` の features などはクレート側で足す)
-- 警告やテストを `#[allow(...)]`・`#[ignore]` で黙らせない。必要と判断したら作業を止めて確認する
+- 警告やテストを `#[allow(...)]`・`#[ignore]` で黙らせない。必要と判断したら作業を止めて確認する。既存の `#[expect]` を含め、付けるときは `reason = "..."` が必須 (`allow_attributes_without_reason`)
+- `unwrap` / `expect` は Clippy で警告になる (テストは除く)。build.rs のように panic で失敗を伝える箇所は `unwrap_or_else(|err| panic!(...))` で原因を添える
 
 ## ドキュメント同期
 

@@ -84,9 +84,9 @@ fn embed_ui_assets() {
         println!("cargo:rerun-if-changed={}", path.display());
         let relative = path
             .strip_prefix(&root)
-            .expect("ui/dist 配下のパス")
+            .unwrap_or_else(|err| panic!("{} が ui/dist 配下にありません: {err}", path.display()))
             .to_str()
-            .expect("ui/dist のパスが UTF-8 ではありません")
+            .unwrap_or_else(|| panic!("ui/dist のパスが UTF-8 ではありません: {}", path.display()))
             .replace('\\', "/");
         let mime = mime_type(path);
         writeln!(
@@ -94,14 +94,16 @@ fn embed_ui_assets() {
             "    ({relative:?}, {mime:?}, include_bytes!({:?})),",
             path.display().to_string()
         )
-        .expect("write asset");
+        .unwrap_or_else(|err| panic!("UI 埋め込みファイルの組み立てに失敗: {err}"));
     }
     source.push_str(
         "];
 ",
     );
 
-    let dest = Path::new(&env::var("OUT_DIR").expect("OUT_DIR")).join("ui_assets.rs");
+    let dest =
+        Path::new(&env::var("OUT_DIR").unwrap_or_else(|err| panic!("OUT_DIR が読めません: {err}")))
+            .join("ui_assets.rs");
     fs::write(&dest, source).unwrap_or_else(|err| {
         panic!("UI 埋め込みファイルの書き込みに失敗: {err}");
     });
@@ -115,7 +117,9 @@ fn collect_files(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
     for entry in
         fs::read_dir(dir).unwrap_or_else(|err| panic!("{} の列挙に失敗: {err}", dir.display()))
     {
-        let path = entry.expect("ui/dist の列挙").path();
+        let path = entry
+            .unwrap_or_else(|err| panic!("{} の列挙に失敗: {err}", dir.display()))
+            .path();
         if path.is_dir() {
             collect_files(&path, files);
         } else {

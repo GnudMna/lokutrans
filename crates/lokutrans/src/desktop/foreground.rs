@@ -2,7 +2,10 @@
 //!
 //! tao の `set_focus` はキー入力を偽装するため、Win32 の `SetForegroundWindow` で前面に出す
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "ウィンドウの前面化 (`SetForegroundWindow`)。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use windows::Win32::Foundation::HWND;

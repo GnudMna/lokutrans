@@ -2,7 +2,10 @@
 //!
 //! 終了の依頼・終了待ち・起動と、起動完了の確認を担う
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "常駐アプリのプロセス待機とミューテックスの確認 (Win32)。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
 use std::path::{Path, PathBuf};

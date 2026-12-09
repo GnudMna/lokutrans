@@ -81,7 +81,7 @@ git branch -m <prefix>/<kebab-case>
 | 挙動の説明が変わる | `docs/user/` の該当ページ |
 | 「テキスト」「ファイル」の画面の配置・ボタンの文言、ファイル翻訳の流れ | `docs/user/images/` の SVG と、図の番号を説明する本文 (`usage.md`・`files.md`) |
 | `crates/lokutrans/src/engine/models/spec.rs` の固定 revision・SHA-256 | [`docs/user/models.md`](../user/models.md) の表 (インストール済み環境で再取得が走る点にも注意) |
-| ディレクトリ構成・アーキテクチャ | [構成とアーキテクチャ](architecture.md) の「ディレクトリ構成」「アーキテクチャ」 |
+| ディレクトリ構成・アーキテクチャ | [構成とアーキテクチャ](architecture.md) の「ディレクトリ構成」「アーキテクチャ」 (書いたパスの実在は `cargo test` が確かめる。[品質チェック](quality.md)) |
 | 画面へ送る Rust の型 (`webui/view*`) | `cargo test -p lokutrans --features ts-export --bin lokutrans export_bindings` で `crates/lokutrans/ui/src/generated/` を書き出し直してコミット |
 | `unsafe` を許可するファイル | [品質チェック](quality.md#lint-方針) の「Lint 方針」 |
 | Git 運用 (ブランチ・コミット・PR・フック) | このページ |

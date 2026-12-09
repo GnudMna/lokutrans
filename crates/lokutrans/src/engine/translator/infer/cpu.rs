@@ -4,7 +4,10 @@
 //! E コアや SMT の論理コアまで使うと、同期待ちが増えて既定より遅くなることがあるため数えない
 //! ファイル翻訳では、コアが十分にあればモデルを複製して複数の作業単位を並列に動かす
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "P コア数の取得 (`GetLogicalProcessorInformationEx`)。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 use std::num::NonZero;
 use std::sync::OnceLock;

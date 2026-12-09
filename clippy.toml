@@ -1,2 +1,6 @@
 # doc_markdown で識別子とみなさない語 (製品名)。".." で既定の一覧も残す
 doc-valid-idents = ["WebView", "WebView2", ".."]
+
+# unwrap_used / expect_used をテスト (`#[test]` と `#[cfg(test)]` の中) では許可する
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true

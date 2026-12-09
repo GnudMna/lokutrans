@@ -90,12 +90,16 @@ fn embed_windows_resources() {
 /// # Panics
 /// `OUT_DIR` が無い、公開鍵の形式が不正、または生成ファイルの書き込みに失敗した場合
 fn embed_update_signing_keys() {
-    let out_dir = env::var("OUT_DIR").expect("OUT_DIR");
+    let out_dir = env::var("OUT_DIR").unwrap_or_else(|err| panic!("OUT_DIR が読めません: {err}"));
     let dest = Path::new(&out_dir).join("update_signing_keys.rs");
 
     let mut paths = match fs::read_dir(UPDATE_SIGNING_KEYS_DIR) {
         Ok(entries) => entries
-            .map(|entry| entry.expect("更新署名鍵ディレクトリの列挙").path())
+            .map(|entry| {
+                entry
+                    .unwrap_or_else(|err| panic!("更新署名鍵ディレクトリの列挙に失敗: {err}"))
+                    .path()
+            })
             .filter(|path| path.extension().is_some_and(|ext| ext == "pub"))
             .collect::<Vec<_>>(),
         Err(_) => Vec::new(),
@@ -110,7 +114,8 @@ fn embed_update_signing_keys() {
     for path in &paths {
         println!("cargo:rerun-if-changed={}", path.display());
         let key = read_minisign_public_key(path);
-        writeln!(source, "    \"{key}\",").expect("write key");
+        writeln!(source, "    \"{key}\",")
+            .unwrap_or_else(|err| panic!("公開鍵の一覧の組み立てに失敗: {err}"));
     }
     source.push_str(
         "];

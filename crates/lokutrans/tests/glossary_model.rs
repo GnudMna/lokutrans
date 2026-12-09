@@ -210,7 +210,8 @@ fn glossary_terms_survive_hy_mt3() {
 fn glossary_terms_survive_hy_mt3_language_pairs() {
     require_local_models(ModelFamily::HyMt3);
     let (events, _events_rx) = mpsc::channel();
-    let service = TranslatorService::start(true, events, || {}).expect("翻訳エンジンの起動");
+    let service = TranslatorService::start(true, events, || {})
+        .unwrap_or_else(|err| panic!("翻訳エンジンの起動に失敗: {err}"));
     service.set_model(ModelFamily::HyMt3);
 
     let mut failures = Vec::new();
@@ -270,7 +271,8 @@ fn glossary_terms_survive_hy_mt3_language_pairs() {
 fn check_glossary_cases(family: ModelFamily) {
     require_local_models(family);
     let (events, _events_rx) = mpsc::channel();
-    let service = TranslatorService::start(true, events, || {}).expect("翻訳エンジンの起動");
+    let service = TranslatorService::start(true, events, || {})
+        .unwrap_or_else(|err| panic!("翻訳エンジンの起動に失敗: {err}"));
     service.set_model(family);
 
     let mut failures = Vec::new();
@@ -365,7 +367,11 @@ fn translate(
     let started = Instant::now();
     loop {
         match job.try_recv() {
-            Ok(result) => return result.expect("翻訳").text,
+            Ok(result) => {
+                return result
+                    .unwrap_or_else(|err| panic!("翻訳に失敗: {err}"))
+                    .text;
+            }
             Err(mpsc::TryRecvError::Empty) => {
                 assert!(
                     started.elapsed() < TRANSLATE_TIMEOUT,

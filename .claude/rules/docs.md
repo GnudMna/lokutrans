@@ -38,6 +38,6 @@ paths:
 
 - `docs/user/` (mdBook 原稿): MSI / ポータブル ZIP に HTML で同梱するため、`docs/dev/` やソースなど本に含まれないファイルへリンクしない。`build-user-docs.ps1` がリンク切れを検出する。ページを足したら `SUMMARY.md` の目次にも加える。`docs/user/theme/` はフォント無効化 (`fonts.css`) 以外を上書きしない (MPL-2.0 の扱いは `docs/dev/scripts.md` の「同梱する第三者素材とライセンス」)
 - `docs/user/changelog.md`: ビルド時に `CHANGELOG.md` で置き換わるため直接編集しない
-- `docs/dev/` (通常の Markdown。配布物には同梱しない): リポジトリのファイルへは `../../` から始まる相対リンクで張る。ページを足したら `docs/dev/README.md` の目次にも加える。ディレクトリ構成 (`architecture.md`) は実際の配置と一致させ、ファイルを足した・消したら同じ変更で直す
+- `docs/dev/` (通常の Markdown。配布物には同梱しない): リポジトリのファイルへは `../../` から始まる相対リンクで張る。ページを足したら `docs/dev/README.md` の目次にも加える。ディレクトリ構成 (`architecture.md`) は実際の配置と一致させ、ファイルを足した・消したら同じ変更で直す (構成図・本文のパス・相対リンクの実在は `cargo test --test flow architecture_doc::` が検出する)
 - `CHANGELOG.md`: 書き方は冒頭の規約に従う (スキル `/changelog`)。`release.ps1` が `Unreleased` 節を読むため、見出し構造を崩さない。既存のバージョン節は編集しない
 - mdBook の版は `build-user-docs.ps1` の `$UserDocsMdBookVersion` にだけ書き、他の文書に書かない

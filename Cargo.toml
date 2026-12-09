@@ -83,6 +83,13 @@ pedantic = { level = "warn", priority = -1 }
 too_long_first_doc_paragraph = "warn"
 missing_errors_doc = "warn"
 missing_panics_doc = "warn"
+# `#[allow]` / `#[expect]` には `reason = "..."` で理由を書く (黙らせた理由を残す)
+allow_attributes_without_reason = "warn"
+# `unsafe` ブロックの直前に `// SAFETY:` で安全な理由を書く (.claude/rules/comments.md)
+undocumented_unsafe_blocks = "warn"
+# panic の経路を増やさない。テストでは許可する (clippy.toml の allow-*-in-tests)
+unwrap_used = "warn"
+expect_used = "warn"
 
 [profile.dev]
 incremental = true

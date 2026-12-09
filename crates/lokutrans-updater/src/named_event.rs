@@ -2,7 +2,10 @@
 //!
 //! 名前はログオンセッション内 (`Local\`) に限り、既定の DACL により同じ利用者だけが開ける
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "本体と更新プログラムの間の名前付きイベント (Win32)。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 use std::os::windows::io::{AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle};
 use std::time::Duration;

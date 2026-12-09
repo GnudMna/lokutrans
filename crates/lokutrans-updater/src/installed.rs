@@ -2,7 +2,10 @@
 //!
 //! インストーラーやコピーが成功を返しても、実際に新しい版へ置き換わったかをここで確かめる
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "実行ファイルの版情報の読み取り (`GetFileVersionInfoW`)。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 use std::ffi::c_void;
 use std::path::Path;

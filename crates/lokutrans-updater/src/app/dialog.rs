@@ -3,7 +3,10 @@
 //! 画面は主スレッドで動かし、更新の進行は別スレッドから `DialogUi` を通してページを切り替える
 //! `TaskDialogIndirect` は Common Controls v6 にしか無いため、実行時に取得する
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "`TaskDialogIndirect` の実行時取得とコールバック。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;

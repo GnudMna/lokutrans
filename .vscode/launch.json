@@ -99,11 +99,11 @@
                 "args": [
                     "test",
                     "--no-run",
-                    "--test=integration_test",
+                    "--test=flow",
                     "--package=lokutrans"
                 ],
                 "filter": {
-                    "name": "integration_test",
+                    "name": "flow",
                     "kind": "test"
                 }
             },

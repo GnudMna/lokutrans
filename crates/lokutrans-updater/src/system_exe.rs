@@ -3,7 +3,10 @@
 //! `PATH` やアプリと同じフォルダに置かれた同名ファイルを起動しないよう、
 //! `msiexec` などはシステムフォルダ配下のフルパスで呼ぶ
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "システムフォルダの取得 (Win32)。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 use std::ffi::OsString;
 use std::io;
