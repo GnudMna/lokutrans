@@ -3,6 +3,7 @@
 //
 // deny.toml と同じくパーミッシブなライセンスだけを許す。開発用の依存 (dev) も配布物には入らないが、
 // 同じ方針で確かめる。依存を足さずに済むよう、pnpm の出力だけを読む。事前に `pnpm install` が要る
+// `pnpm licenses list` はワークスペース全体 (リポジトリ直下の検査用の依存を含む) を返す
 
 import { execFileSync } from "node:child_process";
 

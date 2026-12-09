@@ -1,7 +1,7 @@
 # ========================================================================
 # Script Name : build-msi.ps1
 # Description : Windows 向け MSI インストーラー作成スクリプト (cargo-wix)
-# Usage       : ./build-msi.ps1 [-SkipBuild]
+# Usage       : ./build-msi.ps1 [-SkipBuild] [-SkipVerify]
 # Requires    : PowerShell 7.0+, cargo-wix, WiX Toolset v3.14.1+, cargo-about, mdBook, Node.js 26, pnpm,
 #               Visual Studio (C++ ワークロード。同梱する vcomp140.dll の取得元)
 #
@@ -22,7 +22,10 @@
 [CmdletBinding()]
 param(
     # ビルドをスキップし、既存の target/dist/*.exe から MSI のみ作成する
-    [switch]$SkipBuild
+    [switch]$SkipBuild,
+
+    # 作成後の MSI の検証 (verify-msi.ps1) を省く
+    [switch]$SkipVerify
 )
 
 # シェルオプションを設定(エラー時に即終了)
@@ -115,4 +118,13 @@ Rust 1.100 以上 (rust-toolchain.toml) と Visual Studio Build Tools (C++ ワ�
     Write-Host ''
     Write-Host 'MSI の作成が完了しました:'
     Write-Host "  $wixOutputDir"
+
+    # 同梱漏れ・版のずれ・アーキテクチャの誤りを配布前に止める
+    if (-not $SkipVerify) {
+        Write-Host ''
+        . (Join-Path $PSScriptRoot '..\common\verify-msi.ps1')
+        # 同じ版の別名の MSI が残っていても迷わないよう、今回 cargo wix が書き出した (最も新しい) MSI を渡す
+        $builtMsi = $msi | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+        Invoke-MsiPackageVerification -ProjectRoot $ProjectRoot -MsiPath $builtMsi.FullName -CompareNotices
+    }
 }

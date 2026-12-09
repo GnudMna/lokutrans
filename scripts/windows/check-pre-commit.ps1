@@ -16,14 +16,25 @@ if ($env:LOKUTRANS_SKIP_HOOK -eq '1') {
     exit 0
 }
 
-# プロジェクトルートへ移動
-. (Join-Path $PSScriptRoot '..\common\cd-project-root.ps1')
+# Git フックの出力 (パイプ) を UTF-8 にして日本語の化けを防ぐ。手動で実行した場合に備えて終了時に戻す
+. (Join-Path $PSScriptRoot '..\common\console-encoding.ps1')
+$originalEncoding = Set-Utf8ConsoleEncoding
+$exitCode = 0
+Push-Location
+try {
+    # プロジェクトルートへ移動
+    . (Join-Path $PSScriptRoot '..\common\cd-project-root.ps1')
 
-Write-Host 'pre-commit: コード整形を検証中...'
-cargo fmt --check
-if ($LASTEXITCODE -ne 0) {
-    Write-Host ''
-    Write-Host '  修正: cargo fmt または ./scripts/windows/format.ps1'
-    Write-Host '  スキップ: git commit --no-verify'
-    exit 1
+    Write-Host 'pre-commit: コード整形を検証中...'
+    cargo fmt --check
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ''
+        Write-Host '  修正: cargo fmt または ./scripts/windows/format.ps1'
+        Write-Host '  スキップ: git commit --no-verify'
+        $exitCode = 1
+    }
+} finally {
+    Pop-Location
+    Restore-ConsoleEncoding -Previous $originalEncoding
 }
+exit $exitCode

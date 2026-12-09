@@ -4,7 +4,6 @@
   "version": "0.0.0",
   "description": "lokutrans の WebView 版 UI",
   "license": "MIT",
-  "packageManager": "pnpm@11.13.1",
   "type": "module",
   "scripts": {
     "build": "pnpm run typecheck && vite build",

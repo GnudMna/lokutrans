@@ -31,10 +31,10 @@ git switch -c release/v1.1.0 origin/develop
 3. ルートの `Cargo.toml` の `[workspace.package]` の `version` を更新する (両クレートが共有する)
 4. [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` 節を `## x.y.z - YYYY-MM-DD` へ移し、空の `Unreleased` を残す
 5. `Cargo.lock` のパッケージ version を同期する
-6. `check.ps1` で品質チェック (fmt / clippy / deny / test / doc)
+6. `check.ps1` で品質チェック (fmt / clippy / deny / test / doc / 画面 / Markdown / knip / pnpm audit。`-Quick` なしの全項目)
 7. `cargo test --test glossary_model -- --ignored --nocapture` で実モデルによる用語集の検証 (スキップ不可。`-SkipCheck` でも実行する。モデルの用意は下の「前提」を参照)
 8. `Release: v{version}` で Git コミット (`Cargo.lock` を含む)
-9. `build-msi.ps1` で MSI を作成する (`dist` プロファイル。`THIRD_PARTY_NOTICES` と利用者向けドキュメントを生成して同梱する)
+9. `build-msi.ps1` で MSI を作成する (`dist` プロファイル。`THIRD_PARTY_NOTICES` と利用者向けドキュメントを生成して同梱する)。作成後に MSI のメタデータと同梱ファイルを検証する (`verify-msi.ps1` と同じ)
 10. `build-portable.ps1` でポータブル ZIP を作成する (MSI 作成済みなら `-SkipBuild` / `-SkipNotices` で成果物を再利用)
 11. 作成したアセットへ minisign で署名し (`*.minisig`)、`keys/update-signing/*.pub` で検証する ([更新署名鍵](#更新署名鍵))。アセットは Cargo の target ディレクトリ (`CARGO_TARGET_DIR` を指定したときはその値) の `wix` と `portable` から探し、作成した種別 (MSI / ポータブル ZIP) のものが無ければ失敗する
 

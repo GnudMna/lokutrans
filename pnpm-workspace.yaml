@@ -1,0 +1,6 @@
+# リポジトリ直下をワークスペースのルートにし、画面 (crates/lokutrans/ui) をメンバーにする
+# ルートの package.json は Markdown・未使用コード・依存の監査など、リポジトリ全体の検査用の依存だけを持つ
+packages:
+    - crates/lokutrans/ui
+allowBuilds:
+    esbuild: false

@@ -25,14 +25,20 @@ cargo test --test flow <モジュール>::  # 結合テストを絞る (例: rob
 cargo clippy --all-targets -- -D warnings
 cargo fmt
 
-# 完了前の品質チェック一式 (fmt 検証 / clippy / cargo deny / test / doctest / doc)
+pnpm run lint:md                    # Markdown の書式 (直下で実行。直すときは lint:md:fix)
+pnpm run knip                       # 未使用の export・ファイル・依存 (直下で実行)
+
+# 完了前の品質チェック一式 (fmt 検証 / clippy / cargo deny / test / doctest / doc / 画面 / Markdown / knip / pnpm audit)
 ./scripts/windows/check.ps1
+# 作業中は origin/develop からの変更に関係するレーンだけに絞れる (PR 前・リリース前は -Quick なしで通す)
+./scripts/windows/check.ps1 -Quick
 ```
 
 - 変更後は最低限 `cargo fmt` と `cargo clippy --all-targets -- -D warnings` と `cargo test --all-targets` を通す。仕上げはスキル `/check` (`check.ps1`)
 - Windows 以外ではコンパイルしない (`compile_error!`)
 - 本体の build.rs が `ui/dist` を埋め込むので、無ければ先に `crates/lokutrans/ui/` で `pnpm install --frozen-lockfile` と `pnpm run build` を実行する。画面だけを直したときも `pnpm run build` してから cargo を実行する (応答の終わりには Stop フック `.claude/hooks/rebuild-ui.ps1` も作り直し、失敗すればエラーを返す)。画面に依存しない処理 (Win32・スレッド・文言) は `webui/` ではなく `desktop/` に置く
-- Tauri は使わない (MPL-2.0 の依存を持ち `deny.toml` の方針に合わない)。npm 依存も同じ方針で、`crates/lokutrans/ui/scripts/check-licenses.mjs` で確かめる
+- Tauri は使わない (MPL-2.0 の依存を持ち `deny.toml` の方針に合わない)。npm 依存も同じ方針で、`crates/lokutrans/ui/scripts/check-licenses.mjs` で確かめる (ワークスペース全体が対象)
+- npm はリポジトリ直下が pnpm ワークスペースのルートで、画面 `crates/lokutrans/ui/` がメンバー。ロックファイル・`packageManager`・`.npmrc`・`.node-version` は直下にだけ置く。直下の `package.json` には検査用の依存 (markdownlint-cli2・knip) だけを置き、画面の依存は `crates/lokutrans/ui/package.json` に足す
 - PDF 翻訳を実アプリで動かすには `pdfium.dll` が exe の隣に要る。開発時は `./scripts/windows/fetch-pdfium.ps1` で `target/debug` / `target/release` に置く (単体テストは DLL 不要)
 - Hy-MT3 を実アプリで動かすには exe の隣の `llama\` に `llama-server.exe` と DLL が要る。開発時は `./scripts/windows/fetch-llama.ps1` で置く。同梱ファイルを変えたら `scripts/common/llama.ps1` の `$LlamaRuntimeFiles` と `wix/main.wxs` の Component `Llama` をそろえる
 - パス長エラーが出たら `$env:CARGO_TARGET_DIR = "C:\b\lt"` のような短いパスを使う

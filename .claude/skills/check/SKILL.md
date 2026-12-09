@@ -17,14 +17,19 @@ description: 品質チェック一式 (scripts/windows/check.ps1) を実行し�
 ./scripts/windows/check.ps1
 ```
 
+- 直している途中の再確認は `-Quick` (`origin/develop` からの変更に関係するレーンだけ) でよい。完了の報告の前には `-Quick` なしで全項目を通す
+
 ## 失敗したとき
 
-`check.ps1` は最初の失敗で止まる。出力から失敗した項目を特定し、次のとおり直してから、その項目だけを再実行して確認する。通ったら `check.ps1` 全体を再実行する。
+`check.ps1` は画面のビルドのあと `supply` / `rust` / `node` のレーンを並列に実行し、各レーンは最初の失敗で止まる (出力の行頭の `[レーン名]` で見分ける)。出力から失敗した項目を特定し、次のとおり直してから、その項目だけを再実行して確認する。通ったら `check.ps1` 全体を再実行する。
 
 | 失敗した項目 | 直し方 | 項目だけの確認 |
 | :--- | :--- | :--- |
 | 画面のビルド | 型エラーは `crates/lokutrans/ui/src/` を直す。npm 依存のライセンス違反は直さずにユーザーへ報告する | `crates/lokutrans/ui/` で `pnpm run typecheck` / `pnpm run licenses` / `pnpm run build` |
 | 画面の ESLint・テスト | 指摘の原因をコードで直す (`eslint-disable` で黙らせない)。テストの失敗は `crates/lokutrans/ui/src/` の原因を直す | `crates/lokutrans/ui/` で `pnpm run lint` / `pnpm run test` |
+| Markdown | `pnpm run lint:md:fix` で直し、残りは手で直す (規約は `.claude/rules/docs.md`)。ルールを無効にしない | 直下で `pnpm run lint:md` |
+| knip | 使われていない export・ファイル・依存を消す | 直下で `pnpm run knip` |
+| npm 依存の脆弱性 | 直さずにユーザーへ報告する (依存の更新は判断が要る) | 直下で `pnpm run audit:deps` |
 | コード整形 | `cargo fmt` | `cargo fmt --check` |
 | Clippy | 警告の原因をコードで直す。ドキュメント系 (`missing_errors_doc` など) は `.claude/rules/comments.md` に従って書く | `cargo clippy --all-targets -- -D warnings` |
 | サプライチェーン監査 | 直さずにユーザーへ報告する (依存・`deny.toml` の変更は判断が要る) | `cargo deny --all-features check` |

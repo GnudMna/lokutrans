@@ -6,8 +6,8 @@
 - [Rust](https://rustup.rs/) 1.100 (`rust-toolchain.toml`。`rustfmt`・`clippy`・`rust-analyzer` を含む)
 - Visual Studio の C++ ビルドツール (MSVC)
 - [CMake](https://cmake.org/) (CTranslate2 のコンパイル)
-- [Node.js](https://nodejs.org/) (26 以降。画面のビルド。`crates/lokutrans/ui/.node-version` は 26 で、`crates/lokutrans/ui/.npmrc` の `engine-strict=true` により古い Node では `pnpm install` が失敗します。導入例: `winget install OpenJS.NodeJS`。[画面](#画面))
-- [pnpm](https://pnpm.io/) 11 (`package.json` の `packageManager` で版を固定。導入例: `corepack enable pnpm` または `winget install pnpm.pnpm`)
+- [Node.js](https://nodejs.org/) (26 以降。画面のビルドと Markdown などの検査。`.node-version` は 26 で、`.npmrc` の `engine-strict=true` により古い Node では `pnpm install` が失敗します。導入例: `winget install OpenJS.NodeJS`。[画面](#画面))
+- [pnpm](https://pnpm.io/) 11 (直下の `package.json` の `packageManager` で版を固定。リポジトリ直下がワークスペースのルートで、画面 `crates/lokutrans/ui/` をメンバーに持ちます。ロックファイルは直下の `pnpm-lock.yaml` の 1 つです。導入例: `corepack enable pnpm` または `winget install pnpm.pnpm`)
 - PowerShell 7 以降 (リポジトリの `scripts/windows/*.ps1` を使う場合)
 
 品質チェックと配布物の作成では、次も必要です。
@@ -68,7 +68,9 @@ cd ..
 cargo run
 ```
 
-画面のコードを直したら、`crates/lokutrans/ui/` で `pnpm run format` (Prettier) と `pnpm run lint` (ESLint) と `pnpm run lint:css` (Stylelint) と `pnpm run test` (`node --test`) も通してください (`check.ps1` も実行します)。
+画面のコードを直したら、`crates/lokutrans/ui/` で `pnpm run format` (Prettier) と `pnpm run lint` (ESLint) と `pnpm run lint:css` (Stylelint) と `pnpm run test` (`node --test`) も通してください (`check.ps1` も実行します)。`pnpm install` は `crates/lokutrans/ui/` で実行してもワークスペース全体 (直下の検査用の依存を含む) を入れます。
+
+リポジトリ全体の検査は直下で実行します。Markdown の書式は `pnpm run lint:md` (直すときは `pnpm run lint:md:fix`。設定は `.markdownlint-cli2.jsonc`)、未使用の export・ファイル・依存は `pnpm run knip` (設定は `knip.json`)、npm 依存の脆弱性は `pnpm run audit:deps` (high 以上で失敗) です。
 
 - WebView2 ランタイムは OS 標準のものを使います (Windows 11 と更新済みの Windows 10 には入っています)
 

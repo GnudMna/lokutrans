@@ -87,7 +87,7 @@ export function renderHistory(state: HistoryView) {
 - 使うのは上記のタグだけにする。`@type`・`@typedef`・`@example` のコードは書かない (型は TypeScript が持つ)
 - ジェネリクスの型引数は、意味が名前から分からない場合だけ `@typeParam T - 説明` で書く
 - インターフェース・型のフィールドの説明は、フィールドの直前に `/** */` で書く
-- 各節の間は空行 (` *` のみの行) を 1 行入れる
+- 各節の間は空行 (`*` だけの行) を 1 行入れる
 - 本文中の識別子はバッククォートで囲む (`` `window.lokutrans` `` など)。`{@link ...}` は使わない
 
 ```ts

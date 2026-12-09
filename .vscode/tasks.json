@@ -11,6 +11,15 @@
             "presentation": { "panel": "dedicated", "clear": true }
         },
         {
+            "label": "check (-Quick)",
+            "type": "shell",
+            "command": "pwsh",
+            "args": ["-NoProfile", "-File", "./scripts/windows/check.ps1", "-Quick"],
+            "group": "test",
+            "problemMatcher": [],
+            "presentation": { "panel": "dedicated", "clear": true }
+        },
+        {
             "label": "format (自動修正)",
             "type": "shell",
             "command": "pwsh",

@@ -2,7 +2,7 @@
 
 ## ディレクトリ構成
 
-```
+```text
 crates/
   lokutrans/           本体
     Cargo.toml         本体のパッケージ (依存は `workspace = true` で参照。MSI の設定 `[package.metadata.wix]`)
@@ -149,7 +149,7 @@ crates/
         robustness.rs  任意の入力ファイル・段落を流しても panic せず、型付きのエラーで終わることを確かめる (proptest)
         architecture_doc.rs  このページの構成図・本文のパス・相対リンクが実在することを確かめる
       glossary_model.rs  実モデルで用語集を確かめる (#[ignore]。単独で実行するため flow の外に置く)
-    ui/                画面 (Vite + TypeScript。`pnpm run build` で `ui/dist` を作り、本体の build.rs が exe へ埋め込む。ESLint の設定は `eslint.config.js`、Stylelint の設定は `stylelint.config.js`、Prettier の設定は `.prettierrc.json`、Node の版は `.node-version` と `.npmrc` の `engine-strict`、パッケージ管理は pnpm (`package.json` の `packageManager`、`pnpm-lock.yaml`、`pnpm-workspace.yaml`))
+    ui/                画面 (Vite + TypeScript。`pnpm run build` で `ui/dist` を作り、本体の build.rs が exe へ埋め込む。ESLint の設定は `eslint.config.js`、Stylelint の設定は `stylelint.config.js`、Prettier の設定は `.prettierrc.json`。pnpm ワークスペースのメンバーで、Node の版・ロックファイル・`packageManager` はリポジトリ直下に置く)
       index.html       翻訳ウィンドウのページ (左端のナビゲーションと、テキスト・ファイル・履歴・用語集・設定の各画面)
       src/             外枠とテキストの画面 (`main.ts`。状態に依存する判定は `main-logic.ts` / `file-logic.ts` / `settings-logic.ts`)・画面ごとの描画と操作 (`file.ts` / `history.ts` / `glossary.ts` / `settings.ts`)・バックエンドとのやり取りと共通の部品 (`bridge.ts`)・右クリックのメニュー (`context-menu.ts`)・状態の型 (`state.ts` が公開する、Rust から生成した `generated/`)・見た目 (Fluent に寄せた共通の `style.css`、画面ごとの `file.css` / `history.css` / `glossary.css` / `settings.css`)
       scripts/        npm 依存のライセンス確認 (`check-licenses.mjs`)
@@ -197,8 +197,9 @@ crates/
       flow_tests.rs    確認 → 検証 → 準備の通しテスト
 scripts/
   windows/             開発者向けエントリポイント (build / check / release など)
-  common/              共通ヘルパー (バージョン更新、WiX 検証、target 解決、更新署名、同梱文書の生成、PDFium・llama.cpp・OpenMP ランタイムの取得など)
+  common/              共通ヘルパー (バージョン更新、WiX 検証、MSI の検証 (`verify-msi.ps1`)、品質チェックのレーンの並列実行 (`parallel.ps1`) と変更ファイルからの絞り込み (`changed-files.ps1`)、実行中のコンソールの出力を UTF-8 にする文字化け対策 (`console-encoding.ps1`。エントリポイント共通の `Invoke-ScriptMain` (`wait-if-double-clicked.ps1`) が使い、終了時に呼び出し前のエンコーディングへ戻す)、target 解決、更新署名、同梱文書の生成、PDFium・llama.cpp・OpenMP ランタイムの取得など)
   templates/           THIRD_PARTY_NOTICES の雛形と、cargo-about が扱わない素材の表示
+  tests/               スクリプトのテスト (`check-helpers.tests.ps1`: `-Quick` のレーン判定と並列実行。check.ps1 の supply レーンが実行する)
   git/hooks/           Git フック (pre-commit で cargo fmt --check、pre-push で check.ps1。install-hooks.ps1 で有効化)
   convert-models.py    元 FuguMT を CTranslate2 形式へ変換してローカルへ配置
   make-icon.py         アプリアイコンと MSI 用ビットマップの再生成
@@ -210,6 +211,13 @@ assets/                アイコンと MSI 用ビットマップ
 wix/                   MSI テンプレートと日本語文字列 (docs\ の断片は生成して追加する。bin\lokutrans-updater.exe・bin\pdfium.dll・bin\vcomp140.dll・bin\llama\ を同梱する)
 about.toml             cargo-about の設定 (THIRD_PARTY_NOTICES の生成)
 Cargo.toml             ワークスペース (パッケージを持たない。版・依存の版・Lint 方針・プロファイルを共有)
+package.json           pnpm ワークスペースのルート (`packageManager` で pnpm の版を固定。Markdown・未使用コード・依存の監査の依存とスクリプト)
+pnpm-workspace.yaml    pnpm ワークスペースのメンバー (`crates/lokutrans/ui`) と依存のビルドスクリプトの許可
+pnpm-lock.yaml         ワークスペース全体のロックファイル
+.npmrc                 `engine-strict=true` (古い Node での `pnpm install` を止める)
+.node-version          Node の版 (26)
+.markdownlint-cli2.jsonc  Markdown の検査 (markdownlint) の設定
+knip.json              未使用の export・ファイル・依存の検査 (knip) の設定
 deny.toml              cargo-deny の設定 (脆弱性・ライセンス・取得元)
 rust-toolchain.toml    Rust の版 (1.100) と rustfmt / clippy / rust-analyzer / rust-src
 rustfmt.toml           整形設定 (edition 2024、行幅 100)
