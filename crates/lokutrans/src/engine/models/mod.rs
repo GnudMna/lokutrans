@@ -1,7 +1,7 @@
 //! `CTranslate2` 形式の翻訳モデル取得
 //!
 //! 系統 (`ModelFamily`) と方向ごとに、Hugging Face の git コミット SHA と推論用ファイルの SHA-256 をソースに固定する
-//! 固定版と食い違う配置は取り直し、変換スクリプトによる手元配置は上書きしない
+//! 固定版と食い違う配置は取り直し、利用者が自前で用意した手元配置は上書きしない
 //! 実際の配置・取得・差し替えは `install` に置く
 
 mod disk;
@@ -36,7 +36,7 @@ use spec::spec as model_spec;
 enum LocalModelStatus {
     /// 固定版として使える (マニフェスト一致、またはハッシュ一致で昇格する)
     Pinned { record_manifest: bool },
-    /// 変換スクリプトなど、固定版以外の手元配置
+    /// 自前で変換したモデルなど、固定版以外の手元配置
     UserProvided,
     /// 不足・破損・古い固定版なので取り直す
     NeedsFetch,
@@ -256,7 +256,7 @@ fn evaluate_local(dir: &Path, spec: &ModelSpec) -> LocalModelStatus {
 
 /// マニフェストが無い配置を、固定版の昇格か手元配置かに分ける
 ///
-/// `model.bin` のサイズがピンと違い、必要ファイルがあれば変換スクリプトとみなす
+/// `model.bin` のサイズがピンと違い、必要ファイルがあれば手元配置とみなす
 /// サイズが一致するときだけ SHA-256 を見て、一致すれば固定版へ昇格する
 fn unmarked_local_status(dir: &Path, spec: &ModelSpec) -> LocalModelStatus {
     if !model_bin_size_matches(dir, spec) {

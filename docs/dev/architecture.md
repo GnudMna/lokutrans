@@ -201,7 +201,6 @@ scripts/
   templates/           THIRD_PARTY_NOTICES の雛形と、cargo-about が扱わない素材の表示
   tests/               スクリプトのテスト (`check-helpers.tests.ps1`: `-Quick` のレーン判定と並列実行。check.ps1 の supply レーンが実行する)
   git/hooks/           Git フック (pre-commit で cargo fmt --check、pre-push で check.ps1。install-hooks.ps1 で有効化)
-  convert-models.py    元 FuguMT を CTranslate2 形式へ変換してローカルへ配置
   make-icon.py         アプリアイコンと MSI 用ビットマップの再生成
 docs/user/             利用者向けドキュメント (mdBook の原稿。MSI / ポータブル ZIP に HTML で同梱)
   images/              画面の配置図と操作の流れ図 (手書きの SVG)

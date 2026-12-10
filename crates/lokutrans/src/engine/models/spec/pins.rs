@@ -151,7 +151,7 @@ pub const SOURCE_SPM_FILE: &str = "source.spm";
 pub const TARGET_SPM_FILE: &str = "target.spm";
 /// `CTranslate2` の共有語彙
 pub const SHARED_VOCABULARY_FILE: &str = "shared_vocabulary.json";
-/// 単一 `SentencePiece` モデル (変換スクリプト向け)
+/// 単一 `SentencePiece` モデル (自前で変換したモデル向け)
 pub const SPM_MODEL_FILE: &str = "spm.model";
 /// `quickmt` の入力側 `SentencePiece`
 pub(super) const QUICKMT_SOURCE_SPM_FILE: &str = "src.spm.model";

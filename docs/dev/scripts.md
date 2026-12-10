@@ -16,7 +16,6 @@
 | `scripts/windows/fetch-pdfium.ps1` | 固定版の `pdfium.dll` を取得し、`{target}/debug` と `{target}/release` へ置く (開発時に PDF の翻訳を動かすため) |
 | `scripts/windows/fetch-llama.ps1` | 固定版の llama.cpp (`llama-server.exe` と DLL) を取得し、`{target}/debug/llama` と `{target}/release/llama` へ置く (開発時に Hy-MT3 で翻訳するため) |
 | `scripts/windows/release.ps1` | リリース手順の一括実行 (バージョン更新 / 品質チェック / MSI / ポータブル ZIP) |
-| `scripts/convert-models.py` | 元 FuguMT を CTranslate2 形式へ変換してローカルへ配置 (`uv run scripts/convert-models.py`) |
 | `scripts/make-icon.py` | アプリアイコンと MSI 用ビットマップ (`assets/`) の再生成 (`uv run scripts/make-icon.py`) |
 
 `scripts/common/` は上記スクリプトから読む共通ヘルパーです (プロジェクトルート移動、実行中のコンソールの出力の UTF-8 化 (`console-encoding.ps1`。pwsh は既定でコンソールのコードページ (CP932) で外部コマンドの出力を読むため、cargo・pnpm の日本語や Git フックの出力が化けるのを防ぐ)、外部コマンドの終了コード検証、バージョン更新、WiX 検証、`cargo-deny` 呼び出し、`deny.toml` と `about.toml` の許可ライセンスの一致検証、`native-notices.txt` の版の検証、画面 (`crates/lokutrans/ui/`) のビルド (cargo を呼ぶスクリプトはどれも先に行う)、更新アセットへの minisign 署名と検証、Cargo target / host triple の解決、`THIRD_PARTY_NOTICES` の生成、利用者向けドキュメントの mdBook ビルドと WiX 断片の生成、PDFium と llama.cpp の取得と検証、OpenMP ランタイム (`vcomp140.dll`) の検出と署名確認、ダブルクリック時の待機など)。`scripts/templates/` は `THIRD_PARTY_NOTICES` の雛形と、cargo-about が扱わない素材の表示です。
@@ -36,14 +35,14 @@
 
 ## Python スクリプトの依存
 
-`scripts/*.py` は [uv](https://docs.astral.sh/uv/) で実行します。依存は各スクリプト冒頭の [PEP 723](https://peps.python.org/pep-0723/) メタデータ (`# /// script` ブロック) に書き、requirements ファイルや仮想環境の手作業の用意は要りません。
+`scripts/make-icon.py` は [uv](https://docs.astral.sh/uv/) で実行します。依存はスクリプト冒頭の [PEP 723](https://peps.python.org/pep-0723/) メタデータ (`# /// script` ブロック) に書き、requirements ファイルや仮想環境の手作業の用意は要りません。
 
 | 項目 | 内容 |
 | :--- | :--- |
 | 直接依存 | `==` で版を固定する |
 | 間接依存 | `[tool.uv]` の `exclude-newer` で、解決に使う公開日の上限を固定する。上限を動かすと間接依存も更新される |
 | Python | `requires-python` の範囲で uv が用意する |
-| 更新 | 版と `exclude-newer` を同時に書き換え、`make-icon.py` なら `assets/` に差分が出ないこと、`convert-models.py` なら変換が最後まで通ることを確かめる |
+| 更新 | 版と `exclude-newer` を同時に書き換え、`assets/` に差分が出ないことを確かめる |
 
 `make-icon.py` は固定した Pillow で、コミット済みの `assets/` と同一のバイト列を出力します。
 

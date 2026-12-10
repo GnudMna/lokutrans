@@ -17,7 +17,7 @@
 | サプライチェーン監査 | [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) | `cargo install cargo-deny --locked` |
 | MSI 作成 | [cargo-wix](https://github.com/volks73/cargo-wix) と WiX Toolset v3 | `cargo install cargo-wix --locked` と `winget install WiXToolset.WiXToolset` |
 | MSI / ポータブル ZIP の同梱文書 | [cargo-about](https://github.com/EmbarkStudios/cargo-about) と [mdBook](https://rust-lang.github.io/mdBook/) (固定版) | `cargo install cargo-about --locked --features cli` と `cargo install mdbook --locked --version <固定版>` ([同梱文書](scripts.md#同梱文書)) |
-| Python スクリプト (`scripts/*.py`) | [uv](https://docs.astral.sh/uv/) | `winget install astral-sh.uv` ([Python スクリプトの依存](scripts.md#python-スクリプトの依存)) |
+| アイコンの再生成 (`scripts/make-icon.py`) | [uv](https://docs.astral.sh/uv/) | `winget install astral-sh.uv` ([Python スクリプトの依存](scripts.md#python-スクリプトの依存)) |
 
 推奨エディタ拡張は [`.vscode/extensions.json`](../../.vscode/extensions.json) にあります。保存時フォーマット・ESLint の自動修正・Clippy (`-D warnings`) は [`.vscode/settings.json`](../../.vscode/settings.json) で有効です。品質チェック・Clippy・テスト・画面のビルドは [`.vscode/tasks.json`](../../.vscode/tasks.json) のタスク (`Tasks: Run Task`) から実行できます。
 
