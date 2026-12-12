@@ -2,7 +2,7 @@
 2. 翻訳エンジンとともに組み込まれる C / C++ のライブラリ
 ================================================================================
 
-翻訳エンジン CTranslate2 と SentencePiece は、Rust のライブラリ ct2rs-sys 0.11.4 と
+翻訳エンジン CTranslate2 と SentencePiece は、Rust のライブラリ ct2rs-sys 0.11.5 と
 sentencepiece-sys 0.14.0 に同梱されたソースコードからビルドし、実行ファイルに
 組み込んでいます。以下はそれらと、ともに組み込まれるライブラリです。
 Apache License 2.0 の全文は、この節の末尾にあります。
@@ -13,7 +13,7 @@ Apache License 2.0 の全文は、この節の末尾にあります。
 
 --------------------------------------------------------------------------------
 
-CTranslate2 4.9.1 (MIT License)
+CTranslate2 4.9.2 (MIT License)
 
 ソースコード: https://github.com/OpenNMT/CTranslate2
 
