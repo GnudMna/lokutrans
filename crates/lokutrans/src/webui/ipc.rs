@@ -27,6 +27,8 @@ pub(super) enum UiMessage {
     SetInput {
         /// 入力欄の文字列
         text: String,
+        /// 画面が最後に反映した `input_rev`。バックエンドの現在値と違えば古い送信として捨てる
+        input_rev: u64,
     },
     /// 入力欄を翻訳する
     Translate {

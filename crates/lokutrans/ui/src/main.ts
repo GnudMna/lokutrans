@@ -196,7 +196,9 @@ function flushInput() {
   }
   window.clearTimeout(inputTimer);
   inputTimer = undefined;
-  call("set_input", { text: ui.input.value });
+  // 未反映の -1 は `u64` に入らないので 0 へ丸める
+  const inputRev = Math.max(appliedInputRev, 0);
+  call("set_input", { text: ui.input.value, inputRev });
 }
 
 /**

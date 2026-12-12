@@ -22,9 +22,15 @@ impl Controller {
     /// 画面が持つ入力欄をそのまま写すだけなので、`input_rev` は進めない
     /// 案内の作り直しは打鍵が止まってからにする
     ///
+    /// バックエンドが入力を書き換えた後に、書き換え前の画面から届いた古い送信は捨てる
+    ///
     /// # Arguments
     /// * `text` - 入力欄の文字列
-    pub(super) fn set_input(&mut self, text: String) {
+    /// * `input_rev` - 画面が最後に反映した `input_rev`
+    pub(super) fn set_input(&mut self, text: String, input_rev: u64) {
+        if input_rev != self.input_rev {
+            return;
+        }
         self.input = text;
         self.typing_until = Some(Instant::now() + HINT_DEBOUNCE);
     }

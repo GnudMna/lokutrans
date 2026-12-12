@@ -381,7 +381,7 @@ impl Controller {
         match message {
             // 読み込み直後 (再読み込みを含む) は、変わっていなくても状態を送り直す
             UiMessage::Ready => self.published = None,
-            UiMessage::SetInput { text } => self.set_input(text),
+            UiMessage::SetInput { text, input_rev } => self.set_input(text, input_rev),
             UiMessage::Translate { text } => self.translate_input(text),
             UiMessage::CancelTranslate => self.cancel_translate(),
             UiMessage::SetDirection { mode } => self.set_direction(mode),

@@ -1,6 +1,6 @@
 [
   { "cmd": "ready" },
-  { "cmd": "set_input", "text": "Hello" },
+  { "cmd": "set_input", "text": "Hello", "inputRev": 0 },
   { "cmd": "translate", "text": "Hello" },
   { "cmd": "cancel_translate" },
   { "cmd": "set_direction", "mode": "ja-en" },
