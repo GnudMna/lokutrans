@@ -19,6 +19,10 @@ use crate::detect::TranslationDirection;
 use crate::error::{Error, ModelError};
 use crate::paths;
 
+// ======================================================================
+// 既存モデルの取り込み
+// ======================================================================
+
 pub(super) fn adopt_installed_model_if_needed(
     family: ModelFamily,
     direction: TranslationDirection,
@@ -91,6 +95,10 @@ pub(super) fn copy_model_dir_if_needed(
     }
     Ok(true)
 }
+
+// ======================================================================
+// ダウンロードと差し替え
+// ======================================================================
 
 /// 配置先と同じ親ディレクトリに置く一時ディレクトリのパスを返す
 pub(super) fn staging_dir(dest: &Path) -> PathBuf {

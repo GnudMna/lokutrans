@@ -146,7 +146,9 @@ proptest! {
         prop_assert_eq!(document.render(&same, RenderStyle::Bilingual), text);
     }
 
-    /// 任意の本文を分けて組み直しても panic しないこと (訳の長さが合わない場合を含む)
+    /// 任意の本文を分けて組み直しても panic しないこと
+    ///
+    /// 訳の長さが合わない場合を含む
     #[test]
     fn document_handles_mismatched_translations(
         text in any_text(),

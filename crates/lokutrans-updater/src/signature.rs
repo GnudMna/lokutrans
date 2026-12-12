@@ -12,6 +12,10 @@ use minisign_verify::{PublicKey, Signature};
 use super::error::UpdateError;
 use super::http::update_agent;
 
+// ======================================================================
+// 定数
+// ======================================================================
+
 include!(concat!(env!("OUT_DIR"), "/update_signing_keys.rs"));
 
 /// 署名ファイルの拡張子 (アセット名の末尾に付ける)
@@ -22,6 +26,10 @@ const MAX_SIGNATURE_BYTES: u64 = 4 * 1024;
 const TRUSTED_COMMENT_PREFIX: &str = "lokutrans-update";
 /// 検証時の読み取りチャンクサイズ
 const READ_CHUNK_BYTES: usize = 64 * 1024;
+
+// ======================================================================
+// 公開関数
+// ======================================================================
 
 /// ビルド時に埋め込んだ更新署名の公開鍵 (Base64) を返す
 ///
@@ -165,6 +173,10 @@ pub(crate) fn verify_file_signature(
     Ok(())
 }
 
+// ======================================================================
+// 内部関数
+// ======================================================================
+
 /// Base64 の公開鍵一覧を解釈する (不正な鍵は警告して除外)
 fn parse_trusted_keys(trusted_keys: &[&str]) -> Vec<PublicKey> {
     trusted_keys
@@ -179,16 +191,20 @@ fn parse_trusted_keys(trusted_keys: &[&str]) -> Vec<PublicKey> {
         .collect()
 }
 
+// ======================================================================
+// テスト
+// ======================================================================
+
 #[cfg(test)]
 mod tests {
     use std::fs;
     use std::io::Cursor;
     use std::path::PathBuf;
 
+    use minisign::KeyPair;
+
     use super::*;
     use crate::test_support::TempDir;
-
-    use minisign::KeyPair;
 
     /// テスト用の一時ディレクトリへ内容を書き、ディレクトリとファイルのパスを返す
     ///

@@ -549,6 +549,9 @@ impl AppConfig {
     /// # Arguments
     /// * `self` - 保存する設定
     ///
+    /// # Returns
+    /// * `Result<(), Error>` - 成功時は `()`
+    ///
     /// # Errors
     /// ディレクトリ作成、書き込み、または差し替えに失敗した場合
     pub fn save(&self) -> Result<(), Error> {
@@ -562,6 +565,9 @@ impl AppConfig {
     /// # Arguments
     /// * `self` - 保存する設定
     /// * `path` - 書き込み先の TOML パス
+    ///
+    /// # Returns
+    /// * `Result<(), Error>` - 成功時は `()`
     ///
     /// # Errors
     /// ディレクトリ作成、書き込み、または差し替えに失敗した場合

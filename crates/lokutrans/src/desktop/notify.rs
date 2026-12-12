@@ -5,10 +5,18 @@
 use lokutrans::{Error, NotifyError};
 use tauri_winrt_notification::{Duration, IconCrop, Toast};
 
+// ======================================================================
+// 定数
+// ======================================================================
+
 /// スタートメニュー / トースト用の `AppUserModelID`
 const APP_ID: &str = "GnudMna.lokutrans";
 
 const ICON_PNG: &[u8] = include_bytes!("../../../../assets/icon.png");
+
+// ======================================================================
+// 公開関数
+// ======================================================================
 
 /// 未パッケージでもトーストが出るよう、アプリ ID をユーザー登録する
 ///
@@ -70,6 +78,10 @@ pub fn show_translation_result(title: &str, text: &str, include_text: bool) {
         show(title, &translation_toast_body(text, false));
     }
 }
+
+// ======================================================================
+// 内部関数
+// ======================================================================
 
 /// クリップボード翻訳完了トーストの本文を返す
 ///
@@ -154,7 +166,7 @@ fn register_windows() -> Result<(), Error> {
         .map_err(|error| NotifyError::Register(error.to_string()))?;
     let icon_uri = icon.to_string_lossy().into_owned();
     if lokutrans::paths::is_portable_mode() {
-        // ポータブル版はフォルダを消すだけで片づけたいため、フォルダ内を指す IconUri は残さない。
+        // ポータブル版はフォルダを消すだけで片づけたいため、フォルダ内を指す IconUri は残さない
         // トースト本体はアイコンを実行時にパスで渡すので表示には影響しない
         if key
             .get_value::<String, _>("IconUri")
@@ -198,6 +210,10 @@ fn truncate(text: &str, max_chars: usize) -> String {
         cut
     }
 }
+
+// ======================================================================
+// テスト
+// ======================================================================
 
 #[cfg(test)]
 mod tests {

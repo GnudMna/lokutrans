@@ -63,6 +63,9 @@ pub const fn has_enough_space(available: u64, needed: u64) -> bool {
 /// * `path` - 空きを見るディレクトリ (無ければ作る)
 /// * `needed` - 必要なバイト
 ///
+/// # Returns
+/// * `Result<(), Error>` - 成功時は `()`
+///
 /// # Errors
 /// 空きが `needed` 未満、または空きを確認できない場合
 pub fn ensure_space(path: &Path, needed: u64) -> Result<(), Error> {
@@ -104,6 +107,9 @@ fn space_query_error(path: &Path, error: &io::Error) -> Error {
 /// * `path` - 配置先 (エラー表示用)
 /// * `needed` - 必要なバイト
 /// * `available` - 呼び出し元に使える空きバイト
+///
+/// # Returns
+/// * `Result<(), Error>` - 成功時は `()`
 ///
 /// # Errors
 /// 空きが `needed` 未満の場合

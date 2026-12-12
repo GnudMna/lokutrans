@@ -1,6 +1,6 @@
 //! 設定・履歴の保存と、失敗の通知
 //!
-//! 壊れたファイルを読み込んだストアは、退避した内容を上書きしないよう書かない。
+//! 壊れたファイルを読み込んだストアは、退避した内容を上書きしないよう書かない
 //! 履歴は書き込みスレッドへ依頼し、そこで起きた失敗は後で `report_history_write_failures` が拾う
 
 use lokutrans::{APP_NAME, HistoryChange, TranslationDirection};

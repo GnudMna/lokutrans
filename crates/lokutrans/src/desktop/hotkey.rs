@@ -99,6 +99,9 @@ pub struct HotkeyIds {
 impl HotkeyIds {
     /// 1 つも登録できていないか
     ///
+    /// # Arguments
+    /// * `self` - 登録結果
+    ///
     /// # Returns
     /// * `bool` - すべて未登録なら `true`
     #[must_use]

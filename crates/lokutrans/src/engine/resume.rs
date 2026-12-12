@@ -278,6 +278,9 @@ pub fn list_checkpoints(dir: &Path) -> Vec<CheckpointInfo> {
 /// * `dir` - 途中経過を置くフォルダ
 /// * `path` - 消す途中経過 (`CheckpointInfo::path`)
 ///
+/// # Returns
+/// * `io::Result<()>` - 成功時は `()`
+///
 /// # Errors
 /// 途中経過のファイルでない、または削除に失敗した場合
 pub fn remove_checkpoint(dir: &Path, path: &Path) -> io::Result<()> {

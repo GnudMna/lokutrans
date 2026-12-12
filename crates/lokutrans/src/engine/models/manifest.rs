@@ -87,6 +87,9 @@ pub fn read_manifest(dir: &Path) -> Result<Option<ModelManifest>, Error> {
 /// * `dir` - モデルディレクトリ
 /// * `spec` - 書き込む固定版
 ///
+/// # Returns
+/// * `Result<(), Error>` - 成功時は `()`
+///
 /// # Errors
 /// 重み (`model.bin` など) が無い場合、または書き込みに失敗した場合
 pub fn write_manifest(dir: &Path, spec: &ModelSpec) -> Result<(), Error> {

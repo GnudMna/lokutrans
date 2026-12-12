@@ -23,7 +23,7 @@ const UPDATER_BIN_NAME: &str = "lokutrans-updater";
 const ICON_PATH: &str = "../../assets/icon.ico";
 /// 更新プログラムのマニフェスト
 ///
-/// 更新画面の `TaskDialogIndirect` は Common Controls v6 にしか無い。
+/// 更新画面の `TaskDialogIndirect` は Common Controls v6 にしか無い
 /// 名前に `updater` を含む実行ファイルは、`asInvoker` の指定が無いとインストーラーとみなされ管理者権限を求められる
 const MANIFEST_PATH: &str = "lokutrans-updater.manifest";
 
@@ -42,7 +42,7 @@ fn main() {
 
 /// CRT が静的リンクにならない場合に警告する
 ///
-/// 更新プログラムは `%TEMP%` へ単体でコピーして動かすため、VC++ 再頒布可能パッケージに頼れない。
+/// 更新プログラムは `%TEMP%` へ単体でコピーして動かすため、VC++ 再頒布可能パッケージに頼れない
 /// 環境変数 `RUSTFLAGS` などがあると `.cargo/config.toml` の rustflags は使われないため、原因を示す
 fn warn_if_crt_not_static() {
     let crt_static = env::var("CARGO_CFG_TARGET_FEATURE")

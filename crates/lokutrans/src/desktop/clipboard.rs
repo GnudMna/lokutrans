@@ -62,6 +62,9 @@ pub fn read_text() -> Result<String, Error> {
 /// # Arguments
 /// * `text` - 書き込む文字列
 ///
+/// # Returns
+/// * `Result<(), Error>` - 成功時は `()`
+///
 /// # Errors
 /// クリップボードが使えない場合
 pub fn write_text(text: &str) -> Result<(), Error> {

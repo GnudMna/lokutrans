@@ -33,7 +33,7 @@ use zeroize::{Zeroize, Zeroizing};
 pub(crate) fn protect(plain: &[u8]) -> io::Result<Vec<u8>> {
     let input = blob_of(plain)?;
     let mut output = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: `input` は `plain` を指し、この呼び出しのあいだ生きている。
+    // SAFETY: `input` は `plain` を指し、この呼び出しのあいだ生きている
     // `output` は DPAPI が `LocalAlloc` で確保し、`take_output` が解放する
     unsafe {
         CryptProtectData(
@@ -69,7 +69,7 @@ pub(crate) fn protect(plain: &[u8]) -> io::Result<Vec<u8>> {
 pub(crate) fn unprotect(sealed: &[u8]) -> io::Result<Zeroizing<Vec<u8>>> {
     let input = blob_of(sealed)?;
     let mut output = CRYPT_INTEGER_BLOB::default();
-    // SAFETY: `input` は `sealed` を指し、この呼び出しのあいだ生きている。
+    // SAFETY: `input` は `sealed` を指し、この呼び出しのあいだ生きている
     // `output` は DPAPI が `LocalAlloc` で確保し、`take_output` が解放する
     unsafe {
         CryptUnprotectData(
@@ -124,7 +124,7 @@ fn take_output(blob: &CRYPT_INTEGER_BLOB) -> Vec<u8> {
     if blob.pbData.is_null() {
         return Vec::new();
     }
-    // SAFETY: DPAPI が成功したとき `pbData` は `cbData` バイトの `LocalAlloc` 領域を指す。
+    // SAFETY: DPAPI が成功したとき `pbData` は `cbData` バイトの `LocalAlloc` 領域を指す
     // コピー後に消去して一度だけ解放し、以後は触らない
     unsafe {
         let data = std::slice::from_raw_parts_mut(blob.pbData, blob.cbData as usize);

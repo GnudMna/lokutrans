@@ -231,7 +231,7 @@ fn update_work_dir(version: &str) -> Result<PathBuf, UpdateError> {
 
 /// `%TEMP%` の更新作業フォルダに残った古いダウンロード・展開先を消す
 ///
-/// 失敗・中断した更新のダウンロードや、更新プログラムの複製が残り続けるのを防ぐ。
+/// 失敗・中断した更新のダウンロードや、更新プログラムの複製が残り続けるのを防ぐ
 /// 最終更新から 24 時間以上経ったバージョン別フォルダだけが対象で、失敗は無視する
 pub fn cleanup_stale_update_work_dirs() {
     let root = std::env::temp_dir().join(UPDATE_WORK_DIR_NAME);
@@ -385,11 +385,11 @@ fn find_portable_root(extract_dir: &Path) -> Option<PathBuf> {
 mod tests {
     use std::io::Write;
 
-    use super::*;
-    use crate::test_support::TempDir;
-
     use zip::ZipWriter;
     use zip::write::SimpleFileOptions;
+
+    use super::*;
+    use crate::test_support::TempDir;
 
     /// 指定したエントリを無圧縮で詰めた ZIP を書く
     fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {

@@ -136,8 +136,8 @@ pub fn encode(text: &str, bom: bool) -> Vec<u8> {
 
 /// `Shift_JIS` として読めたバイト列が、実は EUC-JP で書かれたものかを見る
 ///
-/// EUC-JP のかな (0xA4・0xA5 で始まる 2 バイト) は `Shift_JIS` では半角カナ 2 文字として読めてしまう。
-/// EUC-JP として厳密に読め、かつかなを含むなら EUC-JP とみなす。
+/// EUC-JP のかな (0xA4・0xA5 で始まる 2 バイト) は `Shift_JIS` では半角カナ 2 文字として読めてしまう
+/// EUC-JP として厳密に読め、かつかなを含むなら EUC-JP とみなす
 /// 本物の `Shift_JIS` でこうなるのは、漢字の多くが EUC-JP では不正な 0x81–0x9F で始まるため、
 /// 半角カナと 0xE0 以降で始まる漢字だけの文に限られる
 fn looks_like_euc_jp(bytes: &[u8]) -> bool {

@@ -9,6 +9,10 @@ use super::super::verify::{parse_asset_digest, validate_declared_download_size};
 use super::asset::{asset_matches_kind, select_asset};
 use super::version::{parse_semver, strip_version_prefix};
 
+// ======================================================================
+// 公開関数
+// ======================================================================
+
 /// 最新リリースの情報から更新結果を判定する
 ///
 /// # Arguments
@@ -39,7 +43,7 @@ pub(crate) fn evaluate_update(
         return err.into();
     }
 
-    // SemVer 順では 1.4.0-rc.1 > 1.3.0 になるため、正式版の利用者にはプレリリースを案内しない。
+    // SemVer 順では 1.4.0-rc.1 > 1.3.0 になるため、正式版の利用者にはプレリリースを案内しない
     // タグの識別子と API の `prerelease` フラグのどちらかがプレリリースを示せば対象とする
     let is_prerelease = response.prerelease || !latest.pre.is_empty();
     let is_prerelease_for_stable = is_prerelease && current.pre.is_empty();
@@ -99,15 +103,19 @@ pub(crate) fn evaluate_update(
     })
 }
 
+// ======================================================================
+// テスト
+// ======================================================================
+
 #[cfg(test)]
 mod tests {
+    use semver::Version;
+
     use super::super::super::types::{
         LatestRelease, ReleaseAsset, UpdateCheckOutcome, UpdatePackageKind,
     };
     use super::super::super::verify::MAX_UPDATE_DOWNLOAD_BYTES;
     use super::evaluate_update;
-
-    use semver::Version;
 
     fn asset(name: &str, size: u64) -> ReleaseAsset {
         ReleaseAsset {

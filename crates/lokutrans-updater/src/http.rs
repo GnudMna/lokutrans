@@ -8,6 +8,10 @@ use std::time::Duration;
 
 use crate::net::agent_with_stall_timeout;
 
+// ======================================================================
+// 定数
+// ======================================================================
+
 /// 更新通信の User-Agent
 const UPDATE_USER_AGENT: &str = concat!("lokutrans/", env!("CARGO_PKG_VERSION"));
 /// 名前解決の上限
@@ -20,6 +24,10 @@ const UPDATE_SEND_TIMEOUT: Duration = Duration::from_secs(30);
 const UPDATE_RECV_RESPONSE_TIMEOUT: Duration = Duration::from_secs(30);
 /// 本文受信の無通信上限 (読み取りごとに測り直す)
 const UPDATE_STALL_TIMEOUT: Duration = Duration::from_mins(1);
+
+// ======================================================================
+// 型
+// ======================================================================
 
 /// 更新通信の各段階のタイムアウト
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -46,6 +54,10 @@ impl UpdateTimeouts {
         stall: UPDATE_STALL_TIMEOUT,
     };
 }
+
+// ======================================================================
+// 公開関数
+// ======================================================================
 
 /// 更新通信用の `Agent` を返す
 ///
@@ -81,12 +93,20 @@ pub(crate) fn build_agent(url: &str, timeouts: UpdateTimeouts) -> ureq::Agent {
     agent_with_stall_timeout(config, timeouts.stall)
 }
 
+// ======================================================================
+// 内部関数
+// ======================================================================
+
 /// HTTPS の URL か判定する
 ///
 /// 本番の URL は常に HTTPS で、テストのローカル HTTP サーバだけが HTTPS 以外になる
 fn is_https(url: &str) -> bool {
     url.starts_with("https://")
 }
+
+// ======================================================================
+// テスト
+// ======================================================================
 
 #[cfg(test)]
 mod tests {

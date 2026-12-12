@@ -32,7 +32,7 @@ pub(crate) fn hwnd_value(handle: &impl HasWindowHandle) -> Option<isize> {
 
 /// ウィンドウを前面に出して入力フォーカスを渡す
 ///
-/// tao の `set_focus` は前面化のために Alt の押下と解放を `SendInput` で偽装する。
+/// tao の `set_focus` は前面化のために Alt の押下と解放を `SendInput` で偽装する
 /// ホットキーで呼ぶと押しっぱなしの Alt が OS 上で解放扱いになり、続けて押した
 /// 修飾キー付きのホットキーが効かなくなるため、キー入力を偽装せずに前面化する
 ///

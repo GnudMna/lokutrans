@@ -143,9 +143,9 @@ pub(crate) fn install_portable(source_dir: &Path, install_dir: &Path) -> Result<
 
 /// 中断されたポータブル更新の退避が残っていれば、起動時に整合した状態へ収める
 ///
-/// 更新プログラムが差し替えの途中で強制終了されると、旧 exe と一部の新ファイルが混在したまま残る。
+/// 更新プログラムが差し替えの途中で強制終了されると、旧 exe と一部の新ファイルが混在したまま残る
 /// ポータブルでないとき、退避が無いとき、差し替えの実行中は何もしない
-/// (実行中の退避は復元対象ではなく更新プログラムの作業中のもの)。
+/// (実行中の退避は復元対象ではなく更新プログラムの作業中のもの)
 /// 失敗しても起動は止めず、結果をログに残して利用者へ通知する文言を返す
 ///
 /// # Returns
@@ -184,10 +184,10 @@ fn recover_interrupted_update_at(install_dir: &Path) -> Option<String> {
 /// ポータブル更新の配布物をインストール先へコピーする
 ///
 /// 上書き・削除する旧ファイルは `PORTABLE_BACKUP_DIR_NAME` へ退避してから差し替え、
-/// 途中で失敗した場合は退避分を戻して更新前の状態へ巻き戻す。
+/// 途中で失敗した場合は退避分を戻して更新前の状態へ巻き戻す
 /// 前回の更新で入れたファイルのうち、展開元に無いものだけを削除する
 /// (`PORTABLE_MANIFEST_FILE_NAME` に記録。利用者が置いたファイルと `data` は残す)。
-/// 前回の更新が巻き戻せずに残した退避があれば、先に差し替え先へ戻す。
+/// 前回の更新が巻き戻せずに残した退避があれば、先に差し替え先へ戻す
 /// 実行ファイルは最後に差し替えるため、途中で止まっても旧版は起動できる
 ///
 /// # Arguments
@@ -346,7 +346,7 @@ fn path_for_cmd_rmdir(path: &Path) -> Result<String, UpdateError> {
 pub(crate) fn process_image_path(handle: HANDLE) -> Option<PathBuf> {
     let mut buf = vec![0u16; PROCESS_IMAGE_NAME_CHARS];
     let mut size = u32::try_from(buf.len()).unwrap_or(u32::MAX);
-    // SAFETY: `handle` は `PROCESS_QUERY_LIMITED_INFORMATION` で開いた有効なハンドル。
+    // SAFETY: `handle` は `PROCESS_QUERY_LIMITED_INFORMATION` で開いた有効なハンドル
     // `buf` は `size` 文字分の書き込み可能な領域で、API は `size` 以内にしか書かない
     unsafe {
         QueryFullProcessImageNameW(

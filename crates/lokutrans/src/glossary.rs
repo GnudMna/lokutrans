@@ -284,6 +284,9 @@ impl Glossary {
     /// # Arguments
     /// * `self` - 保存する用語集
     ///
+    /// # Returns
+    /// * `Result<(), Error>` - 成功時は `()`
+    ///
     /// # Errors
     /// 書き込みまたは差し替えに失敗した場合
     pub fn save(&self) -> Result<(), Error> {
@@ -295,6 +298,9 @@ impl Glossary {
     /// # Arguments
     /// * `self` - 保存する用語集
     /// * `path` - 書き込み先
+    ///
+    /// # Returns
+    /// * `Result<(), Error>` - 成功時は `()`
     ///
     /// # Errors
     /// 書き込みまたは差し替えに失敗した場合

@@ -1,6 +1,6 @@
 //! 埋め込んだ画面 (`ui/dist`) の配信
 //!
-//! WebView2 からの `http://lokutrans.localhost/...` の要求に、build.rs が埋め込んだファイルで応える。
+//! WebView2 からの `http://lokutrans.localhost/...` の要求に、build.rs が埋め込んだファイルで応える
 //! 外部への通信は無く、CSP で同じ出どころ以外の読み込みも禁じる
 
 use std::borrow::Cow;

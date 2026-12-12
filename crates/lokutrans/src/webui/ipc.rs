@@ -1,6 +1,6 @@
 //! 画面 (`ui/`) から届く操作
 //!
-//! 画面は `window.ipc.postMessage` で `{"cmd": "...", ...}` の JSON を送る。
+//! 画面は `window.ipc.postMessage` で `{"cmd": "...", ...}` の JSON を送る
 //! 埋め込んだ画面以外 (別の出どころ) から届いたものは捨てる
 
 use lokutrans::documents::BundledDocument;

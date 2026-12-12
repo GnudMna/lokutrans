@@ -19,6 +19,9 @@ use crate::paths;
 use install::{adopt_installed_model_if_needed, download_into, recover_interrupted_swap};
 use manifest::{read_manifest, write_manifest};
 use spec::{model_bin_size_matches, pinned_sidecars_match};
+// ======================================================================
+// 再エクスポート
+// ======================================================================
 
 pub use spec::{
     EN_JA_REPO, HY_MT3_REPO, JA_EN_REPO, ModelFamily, QUICKMT_EN_JA_REPO, QUICKMT_JA_EN_REPO, spec,
@@ -31,6 +34,10 @@ pub(crate) use hub::HubFileProgress;
 
 use spec::spec as model_spec;
 
+// ======================================================================
+// 型
+// ======================================================================
+
 /// ローカル配置の扱い
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LocalModelStatus {
@@ -41,6 +48,10 @@ enum LocalModelStatus {
     /// 不足・破損・古い固定版なので取り直す
     NeedsFetch,
 }
+
+// ======================================================================
+// モデルの保存先
+// ======================================================================
 
 /// アプリデータ配下のモデル用ルートを返す
 ///
@@ -113,6 +124,10 @@ pub fn huggingface_revision(family: ModelFamily, direction: TranslationDirection
     model_spec(family, direction).revision
 }
 
+// ======================================================================
+// モデルの取得
+// ======================================================================
+
 /// 進捗コールバック付きでモデルディレクトリを確保する
 ///
 /// # Arguments
@@ -163,6 +178,10 @@ pub fn needs_hub_fetch(family: ModelFamily, direction: TranslationDirection) -> 
     let src = paths::installed_models_root().join(model_dir_name(family, direction));
     evaluate_local(&src, &spec) == LocalModelStatus::NeedsFetch
 }
+
+// ======================================================================
+// 内部関数
+// ======================================================================
 
 fn ensure_model_inner(
     family: ModelFamily,
