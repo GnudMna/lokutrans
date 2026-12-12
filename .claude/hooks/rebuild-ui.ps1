@@ -33,7 +33,7 @@ $uiDir = Join-Path $root 'crates/lokutrans/ui'
 
 # ビルドの入力になる、変更中・未追跡のファイル (削除は対象外。dist との新旧を比べられないため)
 # ソース・ページに加え、出力を変え得る依存 (package.json・ロックファイル) と型設定 (tsconfig*.json) も含める。
-# ロックファイルは ui/ と、pnpm ワークスペースにした場合の直下の両方を見る (無いパスは git が無視する)
+# ロックファイルは pnpm ワークスペースのルートである直下にだけ置く
 # -z で NUL 区切りにし、ASCII 以外のファイル名も引用符・8 進表記なしで受け取る。
 # 名前の変更 (R) とコピー (C) は「新しいパス NUL 元のパス」の 2 要素になるため、元のパスを読み飛ばす
 $buildInputs = @(
@@ -41,7 +41,6 @@ $buildInputs = @(
     'crates/lokutrans/ui/index.html',
     'crates/lokutrans/ui/vite.config.ts',
     'crates/lokutrans/ui/package.json',
-    'crates/lokutrans/ui/pnpm-lock.yaml',
     ':(glob)crates/lokutrans/ui/tsconfig*.json',
     'pnpm-lock.yaml'
 )

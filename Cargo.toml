@@ -93,7 +93,6 @@ expect_used = "warn"
 
 [profile.dev]
 incremental = true
-split-debuginfo = "unpacked"
 
 # 依存クレートのデバッグ情報を抑えてリンクを速くする。自前クレートはフルデバッグのまま
 [profile.dev.package."*"]
@@ -107,7 +106,7 @@ opt-level = 3
 debug = false
 strip = true
 lto = "thin"
-incremental = true
+incremental = false
 
 # MSI など配布用。CTranslate2 本体は CMake 側で最適化済みなので、差は主に Rust 部分
 [profile.dist]
