@@ -13,9 +13,9 @@ use std::net::{Ipv4Addr, TcpListener};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -87,7 +87,8 @@ pub(super) enum RequestError {
 ///
 /// 落とすと子プロセスを止める。本体が異常終了したときはジョブオブジェクトが止める
 pub(super) struct LlamaServer {
-    child: Child,
+    /// 取り消しで別のスレッドから止められるよう `Mutex` に入れる
+    child: Mutex<Child>,
     /// 子プロセスを本体と道連れにする。`child` より後に落とす
     _job: KillOnCloseJob,
     /// `http://127.0.0.1:{port}`
@@ -188,7 +189,7 @@ impl LlamaServer {
         }
 
         let mut server = Self {
-            child,
+            child: Mutex::new(child),
             _job: job,
             base_url: format!("http://{}:{port}", Ipv4Addr::LOCALHOST),
             authorization: format!("Bearer {api_key}"),
@@ -208,7 +209,7 @@ impl LlamaServer {
             if cancel.load(Ordering::Relaxed) {
                 return Err(StartError::Cancelled);
             }
-            if let Ok(Some(status)) = self.child.try_wait() {
+            if let Ok(Some(status)) = self.child_mut().try_wait() {
                 return Err(StartError::Failed(format!(
                     "{LLAMA_SERVER_EXE} が準備中に終了しました ({status})"
                 )));
@@ -254,7 +255,20 @@ impl LlamaServer {
     /// # Returns
     /// * `bool` - 子プロセスが終わっていなければ `true`
     pub(super) fn is_running(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        matches!(self.child_mut().try_wait(), Ok(None))
+    }
+
+    /// 子プロセスを排他なしで取り出す
+    fn child_mut(&mut self) -> &mut Child {
+        self.child.get_mut().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 子プロセスを止める
+    ///
+    /// 止めたあとは `is_running` が `false` になり、次の翻訳の前に起動し直される
+    fn stop(&self) {
+        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = child.kill();
     }
 
     /// 1 件を訳す
@@ -283,14 +297,16 @@ impl LlamaServer {
             text,
             direction,
             cancel,
+            &|| self.stop(),
         )
     }
 }
 
 impl Drop for LlamaServer {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let child = self.child_mut();
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
@@ -376,8 +392,10 @@ fn random_api_key() -> Result<String, getrandom::Error> {
 /// `/v1/chat/completions` へ 1 件の翻訳を依頼し、取り消されたら応答を待たずに戻る
 ///
 /// HTTP の読み取りは次のデータが届くまで戻らないため、別のスレッドで行う。
-/// 取り消すと、そのスレッドは次のデータが届いた時点で接続を閉じ、`llama-server` は切断を見て推論をやめる。
-/// サーバーは落とさないので、次の翻訳はモデルを読み込み直さない
+/// 応答が流れ始めたあとに取り消すと、そのスレッドは次のデータが届いた時点で接続を閉じ、
+/// `llama-server` は切断を見て推論をやめる。サーバーは落とさないので、次の翻訳はモデルを読み込み直さない。
+/// 最初のデータが届く前 (原文の読み込み中) に取り消すと、サーバーは切断に気づかず読み込みを続け、
+/// 次の依頼も待たされる。そのため `stop_server` で止めて、次の翻訳で起動し直す
 ///
 /// # Errors
 /// 取り消された、通信に失敗した、または応答の形が違う場合。説明は原文を含まない
@@ -388,6 +406,38 @@ fn request_translation(
     text: &str,
     direction: TranslationDirection,
     cancel: &AtomicBool,
+    stop_server: &dyn Fn(),
+) -> Result<Reply, RequestError> {
+    let streaming = Arc::new(AtomicBool::new(false));
+    request_translation_observed(
+        agent,
+        base_url,
+        authorization,
+        text,
+        direction,
+        cancel,
+        stop_server,
+        &streaming,
+    )
+}
+
+/// `request_translation` の本体。応答が流れ始めたかを `streaming` で外から見られる
+///
+/// # Errors
+/// `request_translation` と同じ
+#[expect(
+    clippy::too_many_arguments,
+    reason = "テストが流れ始めを待てるよう、`request_translation` の引数に `streaming` だけを足した本体"
+)]
+fn request_translation_observed(
+    agent: &ureq::Agent,
+    base_url: &str,
+    authorization: &str,
+    text: &str,
+    direction: TranslationDirection,
+    cancel: &AtomicBool,
+    stop_server: &dyn Fn(),
+    streaming: &Arc<AtomicBool>,
 ) -> Result<Reply, RequestError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(RequestError::Cancelled);
@@ -400,8 +450,9 @@ fn request_translation(
         let authorization = authorization.to_owned();
         let body = request_body(text, direction);
         let abandoned = Arc::clone(&abandoned);
+        let streaming = Arc::clone(streaming);
         move || {
-            let reply = stream_reply(&agent, &url, &authorization, &body, &abandoned);
+            let reply = stream_reply(&agent, &url, &authorization, &body, &abandoned, &streaming);
             // 取り消して戻ったあとは受け取り手がいないため、送れなくてよい
             let _ = sender.send(reply);
         }
@@ -415,6 +466,9 @@ fn request_translation(
     loop {
         if cancel.load(Ordering::Relaxed) {
             abandoned.store(true, Ordering::Relaxed);
+            if !streaming.load(Ordering::Relaxed) {
+                stop_server();
+            }
             return Err(RequestError::Cancelled);
         }
         match receiver.recv_timeout(CANCEL_POLL) {
@@ -439,6 +493,7 @@ fn stream_reply(
     authorization: &str,
     body: &Value,
     abandoned: &AtomicBool,
+    streaming: &AtomicBool,
 ) -> Result<Reply, String> {
     let mut response = agent
         .post(url)
@@ -446,15 +501,24 @@ fn stream_reply(
         .send_json(body)
         .map_err(|error| format!("{LLAMA_SERVER_EXE} への依頼に失敗しました: {error}"))?;
     // 途中で戻ると `response` が落ち、読み残しのある接続は再利用されずに閉じる
-    read_stream(BufReader::new(response.body_mut().as_reader()), abandoned)
+    read_stream(
+        BufReader::new(response.body_mut().as_reader()),
+        abandoned,
+        streaming,
+    )
 }
 
 /// Server-Sent Events の応答から訳文を組み立てる
 ///
 /// # Errors
 /// 読み取りの失敗、サーバーのエラー、形の違い、終了理由が届く前の切断、または `abandoned` が立った場合。
+/// 1 行でも読めたら `streaming` を立てる。
 /// 説明は原文を含まない
-fn read_stream(reader: impl BufRead, abandoned: &AtomicBool) -> Result<Reply, String> {
+fn read_stream(
+    reader: impl BufRead,
+    abandoned: &AtomicBool,
+    streaming: &AtomicBool,
+) -> Result<Reply, String> {
     let mut text = String::new();
     let mut finish_reason = None;
     for line in reader.lines() {
@@ -463,6 +527,8 @@ fn read_stream(reader: impl BufRead, abandoned: &AtomicBool) -> Result<Reply, St
         }
         let line =
             line.map_err(|error| format!("{LLAMA_SERVER_EXE} の応答を読めませんでした: {error}"))?;
+        // 最初の 1 行が届けば原文の読み込みは終わっており、切断で推論を止められる
+        streaming.store(true, Ordering::Relaxed);
         // エラーの内容は原文を含み得るため、説明に入れない
         if line.starts_with("error:") {
             return Err(format!("{LLAMA_SERVER_EXE} が推論中にエラーを返しました"));
@@ -675,6 +741,63 @@ mod tests {
         server.join().expect("server");
     }
 
+    /// 最初のデータの前に取り消すとサーバーを止め、流れ始めたあとなら止めないこと
+    #[test]
+    fn request_translation_stops_server_only_before_first_data() {
+        let run = |send_first_line: bool| {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let streaming = Arc::new(AtomicBool::new(false));
+            let (release, released) = mpsc::channel::<()>();
+            let (base_url, server) = serve_once(move |stream| {
+                if send_first_line {
+                    let event = concat!(
+                        r#"data: {"choices":[{"delta":{"content":"あ"}}]}"#,
+                        "
+
+"
+                    );
+                    write!(stream, "{STREAM_HEAD}{event}").expect("head");
+                    stream.flush().expect("flush");
+                }
+                let _ = released.recv_timeout(SERVER_WAIT);
+            });
+            // 読み取りスレッドが 1 行読んだこと (読む行がなければ依頼が届いたあと少し置く) を待ってから取り消す
+            let canceller = {
+                let cancel = Arc::clone(&cancel);
+                let streaming = Arc::clone(&streaming);
+                thread::spawn(move || {
+                    let deadline = Instant::now() + SERVER_WAIT;
+                    if send_first_line {
+                        while !streaming.load(Ordering::Relaxed) && Instant::now() < deadline {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                    } else {
+                        thread::sleep(Duration::from_millis(200));
+                    }
+                    cancel.store(true, Ordering::Relaxed);
+                })
+            };
+            let stopped = AtomicBool::new(false);
+            let result = request_translation_observed(
+                &loopback_agent(),
+                &base_url,
+                "Bearer secret",
+                "Hello.",
+                TranslationDirection::EnJa,
+                &cancel,
+                &|| stopped.store(true, Ordering::Relaxed),
+                &streaming,
+            );
+            assert_eq!(result, Err(RequestError::Cancelled));
+            canceller.join().expect("canceller");
+            drop(release);
+            server.join().expect("server");
+            stopped.load(Ordering::Relaxed)
+        };
+        assert!(run(false));
+        assert!(!run(true));
+    }
+
     /// 取り消し印が立っていれば依頼を送らないこと
     #[test]
     fn request_translation_skips_when_already_cancelled() {
@@ -687,7 +810,12 @@ mod tests {
     #[test]
     fn read_stream_marks_length_as_truncated() {
         let events = r#"data: {"choices":[{"delta":{"content":"途中"},"finish_reason":"length"}]}"#;
-        let reply = read_stream(events.as_bytes(), &AtomicBool::new(false)).expect("reply");
+        let reply = read_stream(
+            events.as_bytes(),
+            &AtomicBool::new(false),
+            &AtomicBool::new(false),
+        )
+        .expect("reply");
         assert_eq!(reply.text, "途中");
         assert!(reply.truncated);
     }
@@ -701,7 +829,11 @@ mod tests {
             r#"data: {"error":{"message":"failed"}}"#,
             "",
         ] {
-            let result = read_stream(events.as_bytes(), &AtomicBool::new(false));
+            let result = read_stream(
+                events.as_bytes(),
+                &AtomicBool::new(false),
+                &AtomicBool::new(false),
+            );
             assert!(result.is_err(), "{events}");
         }
     }
@@ -715,6 +847,7 @@ mod tests {
             "Hello.",
             TranslationDirection::EnJa,
             cancel,
+            &|| {},
         )
     }
 
