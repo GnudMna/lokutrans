@@ -2,6 +2,30 @@
 
 バージョンごとの変更内容は [CHANGELOG.md](../../CHANGELOG.md) に記載します ([Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) 形式)。
 
+## 変更履歴の書き方
+
+[CHANGELOG.md](../../CHANGELOG.md) は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) の形式に従い、バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) に準拠します。作業中の変更は `## Unreleased` 節に追記し (スキル `/changelog`)、リリース時に `release.ps1` がバージョン節へ移します。`release.ps1` が `Unreleased` 節を読むため、見出しの構造を崩さないでください。既存のバージョン節は編集しません。
+
+各リリースは次の節で分類します (該当が無い節は省略します)。節はこの表の順に並べます。
+
+| 節 | 内容 |
+| :--- | :--- |
+| **Added** | 新機能 |
+| **Changed** | 既存機能の変更 |
+| **Fixed** | 不具合修正 |
+| **Security** | 脆弱性・防御の強化 |
+| **Removed** | 削除した機能 |
+
+項目は次のとおり書きます。
+
+- 利用者に影響する変更だけを書きます。テスト・リファクタリング・開発用スクリプト・開発者向けドキュメント・依存更新など、利用者から見えない変更は書きません (セキュリティ修正の依存更新は除きます)
+- 1 項目 1 文で、100 字程度までにします。補足は入れ子の箇条書きにします
+- 文末は「〜した」とせず、「〜を追加」「〜を修正」のように体言止めにします (動詞は「〜する」の形)
+- 利用者から見た症状と、変更後の挙動を書きます。原因や内部実装の説明は書きません
+- 識別子・キー名・ファイル名の列挙は避け、必要なものだけ書きます
+
+`CHANGELOG.md` は MSI / ポータブル ZIP に同梱する変更履歴ページにもなります。同梱ページでは最初のバージョン見出しより前を除いて表示し、複数の文がある項目を「。」で折り返します ([同梱文書](scripts.md#同梱文書))。
+
 ## リリーススクリプト (`release.ps1`)
 
 `scripts/windows/release.ps1` で、バージョン更新から MSI / ポータブル ZIP 作成までを一括実行できます。
@@ -26,17 +50,17 @@ git switch -c release/v1.1.0 origin/develop
 
 **自動で行うこと:**
 
-1. MSI / ポータブル ZIP を作る場合は、署名の準備 (`minisign` コマンド・`keys/update-signing/*.pub`・`LOKUTRANS_SIGNING_KEY`) と、同梱文書の生成に使う mdBook (固定版)・cargo-about があることを検証 (成果物を作ってから失敗しないよう、ビルド前に確認する)
-2. 新しいバージョンが現在のバージョンより大きいことと、現在のブランチが `release/v{version}` であることを検証 (どちらかを満たさなければ失敗)
-3. ルートの `Cargo.toml` の `[workspace.package]` の `version` を更新する (両クレートが共有する)
-4. [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` 節を `## x.y.z - YYYY-MM-DD` へ移し、空の `Unreleased` を残す
-5. `Cargo.lock` のパッケージ version を同期する
-6. `check.ps1` で品質チェック (fmt / clippy / deny / test / doc / 画面 / Markdown / knip / pnpm audit。`-Quick` なしの全項目)
-7. `cargo test --test glossary_model -- --ignored --nocapture` で実モデルによる用語集の検証 (スキップ不可。`-SkipCheck` でも実行する。モデルの用意は下の「前提」を参照)
-8. `Release: v{version}` で Git コミット (`Cargo.lock` を含む)
-9. `build-msi.ps1` で MSI を作成する (`dist` プロファイル。`THIRD_PARTY_NOTICES` と利用者向けドキュメントを生成して同梱する)。作成後に MSI のメタデータと同梱ファイルを検証する (`verify-msi.ps1` と同じ)
-10. `build-portable.ps1` でポータブル ZIP を作成する (MSI 作成済みなら `-SkipBuild` / `-SkipNotices` で成果物を再利用)
-11. 作成したアセットへ minisign で署名し (`*.minisig`)、`keys/update-signing/*.pub` で検証する ([更新署名鍵](#更新署名鍵))。アセットは Cargo の target ディレクトリ (`CARGO_TARGET_DIR` を指定したときはその値) の `wix` と `portable` から探し、作成した種別 (MSI / ポータブル ZIP) のものが無ければ失敗する
+1. MSI / ポータブル ZIP を作る場合は、署名の準備 (`minisign` コマンド・`keys/update-signing/*.pub`・`LOKUTRANS_SIGNING_KEY`) と、同梱文書の生成に使う mdBook (固定版)・cargo-about があることを検証します (成果物を作ってから失敗しないよう、ビルド前に確認する)
+2. 新しいバージョンが現在のバージョンより大きいことと、現在のブランチが `release/v{version}` であることを検証します (どちらかを満たさなければ失敗)
+3. ルートの `Cargo.toml` の `[workspace.package]` の `version` を更新します (両クレートが共有する)
+4. [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` 節を `## x.y.z - YYYY-MM-DD` へ移し、空の `Unreleased` を残します
+5. `Cargo.lock` のパッケージ version を同期します
+6. `check.ps1` で品質チェックをします (fmt / clippy / deny / test / doc / 画面 / Markdown / knip / pnpm audit。`-Quick` なしの全項目)
+7. `cargo test --test glossary_model -- --ignored --nocapture` で、実モデルで用語集を検証します (スキップ不可。`-SkipCheck` でも実行する。モデルの用意は下の「前提」を参照)
+8. `Release: v{version}` で Git にコミットします (`Cargo.lock` を含む)
+9. `build-msi.ps1` で MSI を作成します (`dist` プロファイル。`THIRD_PARTY_NOTICES` と利用者向けドキュメントを生成して同梱する)。作成後に MSI のメタデータと同梱ファイルを検証します (`verify-msi.ps1` と同じ)
+10. `build-portable.ps1` でポータブル ZIP を作成します (MSI 作成済みなら `-SkipBuild` / `-SkipNotices` で成果物を再利用)
+11. 作成したアセットへ minisign で署名し (`*.minisig`)、`keys/update-signing/*.pub` で検証します ([更新署名鍵](#更新署名鍵))。アセットは Cargo の target ディレクトリ (`CARGO_TARGET_DIR` を指定したときはその値) の `wix` と `portable` から探し、作成した種別 (MSI / ポータブル ZIP) のものが無ければ失敗します
 
 **主なオプション:**
 
@@ -54,23 +78,23 @@ git switch -c release/v1.1.0 origin/develop
 
 **前提:**
 
-- MSI / ポータブル ZIP を作る場合は `minisign` をインストールし、環境変数 `LOKUTRANS_SIGNING_KEY` に秘密鍵のパスを設定しておく ([更新署名鍵](#更新署名鍵)。`-DryRun` でも検証する)
-- `release/v{version}` ブランチ上で実行すること (例: `release/v1.1.0` で `-Version 1.1.0`)
-- リリース前に [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` 節へ変更内容を記載しておく (空だと失敗する)
-- FuguMT と quickmt の日英・英日のモデルと Hy-MT3 のモデルを、debug ビルドのデータフォルダ (`%LOCALAPPDATA%\lokutrans-dev\models`) に取得済みであること (実モデルでの用語集検証に使う。`-DryRun` では検証しない)。`cargo test` は debug ビルドのため、製品版のモデル (`%LOCALAPPDATA%\lokutrans\models`) は読まない ([開発ビルドと製品版](setup.md#開発ビルドと製品版))。debug ビルド (`cargo run`) で各モデルを選んで両方向を一度ずつ翻訳するか、製品版の `models` フォルダの中身をコピーしておく
-- 既定では作業ツリーがクリーンであること (`-AllowDirty` で上書き可)
-- MSI 作成には `cargo-wix` と WiX Toolset v3、MSI / ポータブル ZIP の作成には `cargo-about` と mdBook が必要 ([同梱文書](scripts.md#同梱文書))
+- MSI / ポータブル ZIP を作る場合は `minisign` をインストールし、環境変数 `LOKUTRANS_SIGNING_KEY` に秘密鍵のパスを設定しておきます ([更新署名鍵](#更新署名鍵)。`-DryRun` でも検証する)
+- `release/v{version}` ブランチ上で実行します (例: `release/v1.1.0` で `-Version 1.1.0`)
+- リリース前に [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` 節へ変更内容を記載しておきます (空だと失敗する)
+- FuguMT と quickmt の日英・英日のモデルと Hy-MT3 のモデルを、debug ビルドのデータフォルダ (`%LOCALAPPDATA%\lokutrans-dev\models`) に取得済みであることが必要です (実モデルでの用語集検証に使う。`-DryRun` では検証しない)。`cargo test` は debug ビルドのため、製品版のモデル (`%LOCALAPPDATA%\lokutrans\models`) は読みません ([開発ビルドと製品版](setup.md#開発ビルドと製品版))。debug ビルド (`cargo run`) で各モデルを選んで両方向を一度ずつ翻訳するか、製品版の `models` フォルダの中身をコピーしておきます
+- 既定では作業ツリーがクリーンであることが必要です (`-AllowDirty` で上書き可)
+- MSI 作成には `cargo-wix` と WiX Toolset v3、MSI / ポータブル ZIP の作成には `cargo-about` と mdBook が必要です ([同梱文書](scripts.md#同梱文書))
 
 **手動で残る作業:**
 
-1. 利用者向けの変更があれば [docs/user/](../user/introduction.md) と [README.md](../../README.md) も合わせて更新しておく (同梱するドキュメントはリリース時の内容で作られる)
-2. `release.ps1` を実行する
-3. `git push -u origin release/v{version}` でリモートへ反映する
-4. Gitea 上で `v{version}` タグを付与する
-5. GitHub Release へ MSI (`target/wix/`) / ポータブル ZIP (`target/portable/`。`CARGO_TARGET_DIR` 指定時はその配下) と、それぞれの署名ファイル (`*.msi.minisig` / `*-portable.zip.minisig`) をアップロードする
-6. GitHub Release を公開し (ドラフト・プレリリースはアプリの更新対象にならない)、次を確認する。アプリ更新は digest と署名のどちらかが欠けると適用しない
-   - `https://api.github.com/repos/GnudMna/lokutrans/releases/latest` がこの版を返し、各アセットに `digest` (`sha256:<hex>`) がある
-   - 署名ファイルをアセットと同じ URL 形式 (`https://github.com/GnudMna/lokutrans/releases/download/{tag}/{asset}.minisig`) で取得できる
+1. 利用者向けの変更があれば [docs/user/](../user/introduction.md) と [README.md](../../README.md) も合わせて更新しておきます (同梱するドキュメントはリリース時の内容で作られる)
+2. `release.ps1` を実行します
+3. `git push -u origin release/v{version}` でリモートへ反映します
+4. Gitea 上で `v{version}` タグを付与します
+5. GitHub Release へ MSI (`target/wix/`) / ポータブル ZIP (`target/portable/`。`CARGO_TARGET_DIR` 指定時はその配下) と、それぞれの署名ファイル (`*.msi.minisig` / `*-portable.zip.minisig`) をアップロードします
+6. GitHub Release を公開し (ドラフト・プレリリースはアプリの更新対象にならない)、次を確認します。アプリ更新は digest と署名のどちらかが欠けると適用しません
+   - `https://api.github.com/repos/GnudMna/lokutrans/releases/latest` がこの版を返し、各アセットに `digest` (`sha256:<hex>`) があります
+   - 署名ファイルをアセットと同じ URL 形式 (`https://github.com/GnudMna/lokutrans/releases/download/{tag}/{asset}.minisig`) で取得できます
 
 アプリ側の更新処理 (GitHub からのダウンロード、サイズ上限・SHA-256・署名の検証、ポータブル差し替え) は [アーキテクチャの「更新」](architecture.md#更新) を参照してください。
 

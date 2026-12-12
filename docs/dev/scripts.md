@@ -18,7 +18,7 @@
 | `scripts/windows/release.ps1` | リリース手順の一括実行 (バージョン更新 / 品質チェック / MSI / ポータブル ZIP) |
 | `scripts/make-icon.py` | アプリアイコンと MSI 用ビットマップ (`assets/`) の再生成 (`uv run scripts/make-icon.py`) |
 
-`scripts/common/` は上記スクリプトから読む共通ヘルパーです (プロジェクトルート移動、実行中のコンソールの出力の UTF-8 化 (`console-encoding.ps1`。pwsh は既定でコンソールのコードページ (CP932) で外部コマンドの出力を読むため、cargo・pnpm の日本語や Git フックの出力が化けるのを防ぐ)、外部コマンドの終了コード検証、バージョン更新、WiX 検証、`cargo-deny` 呼び出し、`deny.toml` と `about.toml` の許可ライセンスの一致検証、`native-notices.txt` の版の検証、画面 (`crates/lokutrans/ui/`) のビルド (cargo を呼ぶスクリプトはどれも先に行う)、更新アセットへの minisign 署名と検証、Cargo target / host triple の解決、`THIRD_PARTY_NOTICES` の生成、利用者向けドキュメントの mdBook ビルドと WiX 断片の生成、PDFium と llama.cpp の取得と検証、OpenMP ランタイム (`vcomp140.dll`) の検出と署名確認、ダブルクリック時の待機など)。`scripts/templates/` は `THIRD_PARTY_NOTICES` の雛形と、cargo-about が扱わない素材の表示です。
+`scripts/common/` は上記スクリプトから読む共通ヘルパーです (プロジェクトルート移動、実行中のコンソールの出力の UTF-8 化 (`console-encoding.ps1`。pwsh は既定でコンソールのコードページ (CP932) で外部コマンドの出力を読むため、cargo・pnpm の日本語や Git フックの出力が化けるのを防ぐ)、外部コマンドの終了コード検証、バージョン更新、WiX 検証、MSI の検証 (`verify-msi.ps1`)、品質チェックのレーンの並列実行 (`parallel.ps1`) と変更ファイルからの絞り込み (`changed-files.ps1`)、`cargo-deny` 呼び出し、`deny.toml` と `about.toml` の許可ライセンスの一致検証、`native-notices.txt` の版の検証、画面 (`crates/lokutrans/ui/`) のビルド (cargo を呼ぶスクリプトはどれも先に行う)、更新アセットへの minisign 署名と検証、Cargo target / host triple の解決、`THIRD_PARTY_NOTICES` の生成、利用者向けドキュメントの mdBook ビルドと WiX 断片の生成、PDFium と llama.cpp の取得と検証、OpenMP ランタイム (`vcomp140.dll`) の検出と署名確認、ダブルクリック時の待機など)。`scripts/templates/` は `THIRD_PARTY_NOTICES` の雛形と、cargo-about が扱わない素材の表示です。
 
 このページの `{target}` は Cargo の target ディレクトリです。環境変数 `CARGO_TARGET_DIR` → Cargo の設定の `build.target-dir` (親ディレクトリの `.cargo/config.toml` を含む。`cargo metadata` で読む) → プロジェクト直下の `target` の順に決めます (`scripts/common/cargo-target.ps1`)。`-SkipBuild` で再利用する成果物と、`release.ps1` が署名するアセットも同じ場所から探すため、一連の作業では `CARGO_TARGET_DIR` を同じ値にしてください。
 
@@ -56,7 +56,7 @@ MSI とポータブル ZIP には、`LICENSE`・`THIRD_PARTY_NOTICES`・利用�
 | 利用者向けドキュメントの原稿 | `docs/user/` (設定 [`book.toml`](../user/book.toml)、目次 [`SUMMARY.md`](../user/SUMMARY.md)、表紙 `introduction.md`) |
 | 生成 | `scripts/common/build-user-docs.ps1`。出力は `target/user-docs/` (`CARGO_TARGET_DIR` に依らずプロジェクト直下) |
 | mdBook の版 | `build-user-docs.ps1` の `$UserDocsMdBookVersion` に固定し、異なる版では失敗する (0.5 以降は静的ファイル名にハッシュが付き、版で出力が変わるため)。版の指定はこの定数だけに置き、他の文書には書かない |
-| 変更履歴ページ | 原稿を `target/user-docs-src/` へ複製し、`changelog.md` を `CHANGELOG.md` の内容で置き換えてからビルドする。先頭の記載規約 (開発者向け) は除く。`docs/user/...` へのリンクは本のページへ書き換え、本に含めない相対リンクはリンクを外す。箇条書きは「。」の位置で折り返す |
+| 変更履歴ページ | 原稿を `target/user-docs-src/` へ複製し、`changelog.md` を `CHANGELOG.md` の内容で置き換えてからビルドする。最初のバージョン見出しより前 (形式の説明と書き方への案内。開発者向け) は除く。`docs/user/...` へのリンクは本のページへ書き換え、本に含めない相対リンクはリンクを外す。箇条書きは「。」の位置で折り返す |
 | リンク検証 | 出力 HTML の相対リンクについて、リンク先ファイルとアンカーが存在しなければ失敗する |
 | MSI への収録 | ファイル名が版で変わるため、出力から WiX 断片 `{target}/wix/user-docs.wxs` (ComponentGroup `UserDocs`) を生成し、`cargo wix` に `-I` で渡す。perUser 構成のため、ディレクトリごとに HKCU の値を KeyPath とする Component を作る |
 

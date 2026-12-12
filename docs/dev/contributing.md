@@ -4,11 +4,11 @@
 
 ### ブランチ
 
-- 作業ブランチは最新の `origin/develop` から切り、Pull Request の向き先も `develop` にする。`main` へはリリースのときだけ、`release/v{version}` から取り込む ([ブランチの流れ](#ブランチの流れ))
-- upstream は `develop` (`main`) にしない
-- 1 ブランチ 1 目的にする。無関係な修正は別ブランチに分ける
-- ブランチ名は `<prefix>/<kebab-case>`。後半は内容が分かる英小文字・数字・ハイフンで書く (例: `fix/update-signature-check`, `refactor/split-large-files`)
-- prefix は次から選ぶ。新機能と既存機能の改善はどちらも `feature` を使う (`feat` / `update` は使わない)
+- 作業ブランチは最新の `origin/develop` から切り、Pull Request の向き先も `develop` にします。`main` へはリリースのときだけ、`release/v{version}` から取り込みます ([ブランチの流れ](#ブランチの流れ))
+- upstream は `develop` (`main`) にしません
+- 1 ブランチ 1 目的にします。無関係な修正は別ブランチに分けます
+- ブランチ名は `<prefix>/<kebab-case>` です。後半は内容が分かる英小文字・数字・ハイフンで書きます (例: `fix/update-signature-check`, `refactor/split-large-files`)
+- prefix は次から選びます。新機能と既存機能の改善はどちらも `feature` を使います (`feat` / `update` は使わない)
 
 | prefix | 用途 | コミットの Type |
 | :--- | :--- | :--- |
@@ -43,12 +43,12 @@ develop
 | `release/v{version}` → `main` | Merge Commit | リリースの取り込み。`main` はリリース済みの状態だけを持つ |
 | `main` → `develop` | Merge Commit | `release/v{version}` のコミットと `main` の履歴を `develop` へ戻す |
 
-- `release/v{version}` は `main` へ取り込んだ後に削除する。手順は [リリースと変更履歴](release.md) に従う
-- `main` へ直接コミットしない。`develop` と `main` の差はリリース時の取り込みだけにする
+- `release/v{version}` は `main` へ取り込んだ後に削除します。手順は [リリースと変更履歴](release.md) に従います
+- `main` へ直接コミットしません。`develop` と `main` の差はリリース時の取り込みだけにします
 
 ### worktree
 
-`git worktree` で作ったブランチは `<ユーザー名>/<作業名>` のような自動の名前が付く。そのまま使わず、最初のコミットの前に規約の名前へ改める。
+`git worktree` で作ったブランチは `<ユーザー名>/<作業名>` のような自動の名前が付きます。そのまま使わず、最初のコミットの前に規約の名前へ改めます。
 
 ```powershell
 git fetch origin develop
@@ -60,16 +60,16 @@ git switch -c <prefix>/<kebab-case> origin/develop
 git branch -m <prefix>/<kebab-case>
 ```
 
-- `develop` は別の worktree が checkout していることがあるため、worktree 内で `develop` を切り替えて `git pull` しない。常に `git fetch` して `origin/develop` を起点にする
-- 起点が古いときは、未 push に限り `git rebase origin/develop` で取り込む
+- `develop` は別の worktree が checkout していることがあるため、worktree 内で `develop` を切り替えて `git pull` しません。常に `git fetch` して `origin/develop` を起点にします
+- 起点が古いときは、未 push に限り `git rebase origin/develop` で取り込みます
 
 ### コミット
 
-- コミットメッセージは `<Type>: <日本語の要約>`。Type は上表の `Feat` / `Update` / `Fix` / `Refactor` / `Perf` / `Test` / `Docs` / `Chore` / `Security` (リリースは `Release: v{version}`)
-- 要約は体言止めで、不具合は症状と修正を書く。句点は付けない
-- 1 コミット 1 目的にする。コードを変えたら、対応するテスト・ドキュメントと、[ドキュメントの同期](#ドキュメントの同期) の対象を同じコミットに含める
-- 利用者に影響する変更は [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` に同じコミットで追記する。書き方は CHANGELOG.md 冒頭の規約に従う
-- [Git フック](quality.md#git-フック) を有効にしておく。`--no-verify` や `LOKUTRANS_SKIP_HOOK` でのスキップは、原因が分かっていて Pull Request に理由を書けるときだけにする
+- コミットメッセージは `<Type>: <日本語の要約>` です。Type は上表の `Feat` / `Update` / `Fix` / `Refactor` / `Perf` / `Test` / `Docs` / `Chore` / `Security` です (リリースは `Release: v{version}`)
+- 要約は体言止めで、不具合は症状と修正を書きます。句点は付けません
+- 1 コミット 1 目的にします。コードを変えたら、対応するテスト・ドキュメントと、[ドキュメントの同期](#ドキュメントの同期) の対象を同じコミットに含めます
+- 利用者に影響する変更は [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` に同じコミットで追記します。書き方は [変更履歴の書き方](release.md#変更履歴の書き方) に従います
+- [Git フック](quality.md#git-フック) を有効にしておきます。`--no-verify` や `LOKUTRANS_SKIP_HOOK` でのスキップは、原因が分かっていて Pull Request に理由を書けるときだけにします
 
 ### ドキュメントの同期
 
@@ -89,10 +89,10 @@ git branch -m <prefix>/<kebab-case>
 
 ### Pull Request
 
-- 作成前に [品質チェック](quality.md) を通す。通せなかった項目は本文に書く
-- 向き先は `develop`。リリースのときだけ [ブランチの流れ](#ブランチの流れ) の向きに従う
-- タイトルはコミットメッセージと同じ `<Type>: <日本語の要約>` にする。`develop` への Squash で、タイトルとその参照番号がコミットの件名、本文がコミットの本文になる。テンプレート (`.gitea/default_merge_message/SQUASH_TEMPLATE.md`) は件名だけを定める。本文は Gitea が Pull Request の本文と `Co-authored-by:` から組み立てるため、テンプレートに `${PullRequestDescription}` を入れると本文が二重になる。リリースの Merge Commit は `MERGE_TEMPLATE.md` が件名と本文 (Pull Request の本文) を定める
-- 本文は [テンプレート](../../.gitea/PULL_REQUEST_TEMPLATE.md) に沿って書く。項目は次のとおり
+- 作成前に [品質チェック](quality.md) を通します。通せなかった項目は本文に書きます
+- 向き先は `develop` です。リリースのときだけ [ブランチの流れ](#ブランチの流れ) の向きに従います
+- タイトルはコミットメッセージと同じ `<Type>: <日本語の要約>` にします。`develop` への Squash で、タイトルとその参照番号がコミットの件名、本文がコミットの本文になります。テンプレート (`.gitea/default_merge_message/SQUASH_TEMPLATE.md`) は件名だけを定めます。本文は Gitea が Pull Request の本文と `Co-authored-by:` から組み立てるため、テンプレートに `${PullRequestDescription}` を入れると本文が二重になります。リリースの Merge Commit は `MERGE_TEMPLATE.md` が件名と本文 (Pull Request の本文) を定めます
+- 本文は [テンプレート](../../.gitea/PULL_REQUEST_TEMPLATE.md) に沿って書きます。項目は次のとおりです
 
 | 項目 | 内容 |
 | :--- | :--- |
@@ -101,4 +101,4 @@ git branch -m <prefix>/<kebab-case>
 | 動作確認 | 実行した品質チェックと手動確認の内容 |
 | 備考 | 備考 |
 
-- 本文がそのままコミットの本文になるため、Squash 後も履歴として読める内容にする
+- 本文がそのままコミットの本文になるため、Squash 後も履歴として読める内容にします

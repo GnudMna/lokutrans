@@ -8,7 +8,29 @@
 ./scripts/windows/check.ps1 -Quick
 ```
 
-内容は rustfmt 検証、画面のビルド (直下で `pnpm install --frozen-lockfile`、`crates/lokutrans/ui/` で npm 依存のライセンス確認 (ワークスペース全体)・型検査・`vite build`。`scripts/common/ui-frontend.ps1`)、画面の整形検証 (`pnpm run format:check`)・ESLint・Stylelint・テスト (`pnpm run lint`・`pnpm run lint:css`・`pnpm run test`)、リポジトリ全体の Markdown の書式 (`pnpm run lint:md`。markdownlint-cli2)・未使用の export・ファイル・依存 (`pnpm run knip`)・npm 依存の脆弱性 (`pnpm run audit:deps`。high 以上で失敗。`cargo deny` と同じく通信が要り、新しい勧告の公開で変更と無関係に失敗することがあります)、Clippy (`-D warnings`)、`deny.toml` の `allow` と `about.toml` の `accepted` の一致検証 (`scripts/common/check-license-sync.ps1`)、`native-notices.txt` と `Cargo.lock` の版の一致検証 (`scripts/common/check-native-notices.ps1`。[版の検証](scripts.md#同梱する第三者素材とライセンス))、`cargo deny check`、`cargo test --all-targets`、`cargo test --doc`、`cargo doc --no-deps` (警告をエラー) です。Cargo.lock の更新漏れを検出するため `cargo` は `--locked` で実行します。doctest は Clippy の対象外のため、`lib.rs` の `#![doc(test(attr(deny(warnings))))]` で警告をエラーにしています。画面のビルドを済ませたあと、互いに依存しない項目を 3 つのレーンに分けて並列に実行します (`scripts/common/parallel.ps1`)。`supply` は rustfmt・`check.ps1` のヘルパーのテスト (`scripts/tests/check-helpers.tests.ps1`)・ライセンスの照合・表示の版・`cargo deny`、`rust` は画面の型の最新性・Clippy・テスト・doctest・`cargo doc` (target ディレクトリのロックを取り合うため 1 つにまとめる)、`node` は画面の整形検証・ESLint・Stylelint・テストと Markdown・knip・pnpm audit です。各レーンの出力には `[レーン名]` が付き、1 つのレーンが失敗しても他のレーンは最後まで実行してから失敗したレーンをまとめて報告します。`-Quick` は基準ブランチ (`origin/develop` など) との分岐点以降の変更 (未コミット・未追跡を含む) から、Rust だけに効くファイル (`.rs`・`Cargo.*`・`clippy.toml` など) なら `node` を、npm だけに効くファイル (ESLint・knip などの設定、画面のテスト) なら `supply` と `rust` を省きます (`scripts/common/changed-files.ps1`)。どちらとも言えないファイル (画面のソース・Markdown など) はすべてのレーンを実行します。結合テストは実モデルを使わず、判定から用語集・文分割・結合までの推論経路と、テキスト・Markdown・字幕・HTML・MHTML・Word の読み込みから保存までも覆います。
+`check.ps1` は、まず画面をビルドします (直下で `pnpm install --frozen-lockfile`、`crates/lokutrans/ui/` で npm 依存のライセンス確認 (ワークスペース全体)・型検査・`vite build`。`scripts/common/ui-frontend.ps1`)。build.rs が `ui/dist` を埋め込むため、またレーンの中で `node_modules` を書き換えないため、レーンより先に済ませます。
+
+続いて、互いに依存しない項目を 3 つのレーンに分けて並列に実行します (`scripts/common/parallel.ps1`)。レーンの中は直列で、最初の失敗で止まります。
+
+| レーン | 内容 |
+| :--- | :--- |
+| `supply` | rustfmt 検証 (`cargo fmt --check`)、`check.ps1` のヘルパーのテスト (`scripts/tests/check-helpers.tests.ps1`)、`deny.toml` の `allow` と `about.toml` の `accepted` の一致検証 (`scripts/common/check-license-sync.ps1`)、`native-notices.txt` と `Cargo.lock` の版の一致検証 (`scripts/common/check-native-notices.ps1`。[版の検証](scripts.md#同梱する第三者素材とライセンス))、`cargo deny check` |
+| `rust` | 画面の型 (`crates/lokutrans/ui/src/generated/`) の最新性、Clippy (`-D warnings`)、`cargo test --all-targets`、`cargo test --doc`、`cargo doc --no-deps` (警告をエラー)。target ディレクトリのロックを取り合うため 1 つのレーンにまとめています |
+| `node` | 画面の整形検証・ESLint・Stylelint・テスト (`pnpm run format:check`・`pnpm run lint`・`pnpm run lint:css`・`pnpm run test`)、リポジトリ全体の Markdown の書式 (`pnpm run lint:md`。markdownlint-cli2)、未使用の export・ファイル・依存 (`pnpm run knip`)、npm 依存の脆弱性 (`pnpm run audit:deps`。high 以上で失敗) |
+
+- 各レーンの出力には `[レーン名]` が付きます。1 つのレーンが失敗しても他のレーンは最後まで実行し、失敗したレーンをまとめて報告します
+- Cargo.lock の更新漏れを検出するため、`cargo` は `--locked` で実行します
+- doctest は Clippy の対象外のため、`lib.rs` の `#![doc(test(attr(deny(warnings))))]` で警告をエラーにしています
+- `cargo deny` と `pnpm run audit:deps` は通信が要り、新しい勧告の公開で変更と無関係に失敗することがあります
+- 結合テストは実モデルを使わず、判定から用語集・文分割・結合までの推論経路と、テキスト・Markdown・字幕・HTML・MHTML・Word の読み込みから保存までを覆います
+
+`-Quick` は、基準ブランチ (`origin/develop` など) との分岐点以降の変更 (未コミット・未追跡を含む) からレーンを絞ります (`scripts/common/changed-files.ps1`)。変更ファイルを判定できないときは全レーンを実行します。
+
+| 変更したファイル | 実行するレーン |
+| :--- | :--- |
+| Rust だけに効くファイル (`.rs`・`Cargo.*`・`clippy.toml` など) | `supply`・`rust` (`node` を省く) |
+| npm だけに効くファイル (ESLint・knip などの設定、画面のテスト) | `node` (`supply`・`rust` を省く) |
+| どちらとも言えないファイル (画面のソース・Markdown など) | すべて |
 
 テストを書くときの補助:
 
@@ -68,7 +90,7 @@ cargo deny --all-features check
 
 [`Cargo.toml`](../../Cargo.toml) の `[workspace.lints]` で設定し、両クレートが `[lints] workspace = true` で使います。
 
-- `unsafe_code = "deny"`。局所的に許可するのは次のみ
+- `unsafe_code = "deny"` です。局所的に許可するのは次のファイルだけです
   - `engine/models/disk.rs` — 配置先の空き容量確認
   - `engine/translator/infer/cpu.rs` — 推論スレッド数を決める P コア数の取得 (`GetLogicalProcessorInformationEx`)
   - `engine/translator/infer/llama/job.rs` — 本体が異常終了しても `llama-server.exe` を残さないジョブオブジェクト (`CreateJobObjectW` / `AssignProcessToJobObject`)
@@ -85,8 +107,8 @@ cargo deny --all-features check
     - `msi.rs` — 導入済みの製品のインストール先の取得 (`MsiEnumRelatedProductsW` / `MsiGetProductInfoW`)
     - `installed.rs` — 実行ファイルの版情報の読み取り (`GetFileVersionInfoW`)
     - `app/dialog.rs` — 更新画面 (`TaskDialogIndirect` の実行時取得とコールバック)
-- Clippy `all` と `pedantic` を warn。ドキュメントでは要約段落の長さ、`Result` / panic 経路の節を必須にする。加えて次を warn にしています
-  - `unwrap_used` / `expect_used` — panic の経路を増やさないため。テスト (`#[test]` と `#[cfg(test)]` の中) では [`clippy.toml`](../../clippy.toml) の `allow-unwrap-in-tests` / `allow-expect-in-tests` で許可します。build.rs のように panic で失敗を伝える箇所は `unwrap_or_else(|err| panic!("...: {err}"))` で原因を添えます
+- Clippy `all` と `pedantic` を warn にします。ドキュメントでは要約段落の長さ、`Result` / panic 経路の節を必須にします。加えて次を warn にしています
+  - `unwrap_used` / `expect_used` — panic の経路を増やさないためです。テスト (`#[test]` と `#[cfg(test)]` の中) では [`clippy.toml`](../../clippy.toml) の `allow-unwrap-in-tests` / `allow-expect-in-tests` で許可します。build.rs のように panic で失敗を伝える箇所は `unwrap_or_else(|err| panic!("...: {err}"))` で原因を添えます
   - `allow_attributes_without_reason` — `#[allow]` / `#[expect]` には `reason = "..."` で理由を書きます
   - `undocumented_unsafe_blocks` — `unsafe` ブロックの直前に `// SAFETY:` で安全な理由を書きます
 - `doc_markdown` が製品名 (WebView / WebView2) を識別子とみなさないよう、[`clippy.toml`](../../clippy.toml) の `doc-valid-idents` に足しています
