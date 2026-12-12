@@ -291,25 +291,19 @@ pub fn suggested_output_path(
 // プライベート関数
 // ======================================================================
 
-/// バイト列を原子的に書き出す
+/// バイト列を原子的に書き出す。既存のファイルは置き換えずに失敗する
 ///
 /// # Arguments
 /// * `path` - 保存先
 /// * `bytes` - 書き出す内容
-/// * `replace` - 既存のファイルを置き換えてよいか。偽なら既存のファイルがあると失敗する
 ///
 /// # Returns
 /// * `Result<(), TextFileError>` - 書き出しの結果
 ///
 /// # Errors
 /// 書き出せない場合
-pub(crate) fn store(path: &Path, bytes: &[u8], replace: bool) -> Result<(), TextFileError> {
-    let result = if replace {
-        persist::write_atomic(path, bytes)
-    } else {
-        persist::write_new_atomic(path, bytes)
-    };
-    result.map_err(|error| TextFileError::Save {
+pub(crate) fn store(path: &Path, bytes: &[u8]) -> Result<(), TextFileError> {
+    persist::write_new_atomic(path, bytes).map_err(|error| TextFileError::Save {
         path: path.to_path_buf(),
         detail: error.to_string(),
     })
@@ -536,28 +530,6 @@ mod tests {
         let paths = resolve_outputs(&beside, FileLayout::Translated, &input, direction);
         assert_eq!(paths.translated, Some(guard.path().join("notes.ja.md")));
         assert_eq!(paths.side_by_side, None);
-    }
-
-    /// 指定した保存先は訳文に使い、両方保存するときだけ隣に対訳を足して上書きしないこと
-    #[test]
-    fn resolve_outputs_for_chosen_path() {
-        let guard = TempDir::new("text-resolve-path");
-        let chosen = guard.path().join("out.md");
-        let destination = OutputDestination::Path(chosen.clone());
-        let input = guard.path().join("notes.md");
-        let direction = TranslationDirection::EnJa;
-
-        let paths = resolve_outputs(&destination, FileLayout::SideBySide, &input, direction);
-        assert_eq!(paths.translated, None);
-        assert_eq!(paths.side_by_side, Some(chosen.clone()));
-
-        fs::write(guard.path().join("out.bilingual.md"), b"x").expect("write");
-        let paths = resolve_outputs(&destination, FileLayout::Both, &input, direction);
-        assert_eq!(paths.translated, Some(chosen));
-        assert_eq!(
-            paths.side_by_side,
-            Some(guard.path().join("out.bilingual (2).md"))
-        );
     }
 
     /// 記法を戻せない段落は原文のまま残し、件数に数えること

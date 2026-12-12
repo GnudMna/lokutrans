@@ -50,6 +50,9 @@ pub const fn value_name() -> &'static str {
 /// # Arguments
 /// * `enabled` - ログイン時に起動するか
 ///
+/// # Returns
+/// * `Result<(), Error>` - 成功時は `()`
+///
 /// # Errors
 /// 実行ファイルの場所が取れない、またはレジストリの読み書きに失敗した場合
 pub fn apply(enabled: bool) -> Result<(), Error> {
@@ -62,6 +65,9 @@ pub fn apply(enabled: bool) -> Result<(), Error> {
 ///
 /// # Arguments
 /// * `enabled` - ログイン時に起動するか
+///
+/// # Returns
+/// * `Result<(), Error>` - 成功時は `()`
 ///
 /// # Errors
 /// 実行ファイルの場所が取れない、またはレジストリの読み書きに失敗した場合
@@ -200,8 +206,9 @@ fn map_reg(error: &io::Error) -> Error {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::time::{SystemTime, UNIX_EPOCH};
+
+    use super::*;
 
     fn unique_suffix() -> String {
         let nanos = SystemTime::now()

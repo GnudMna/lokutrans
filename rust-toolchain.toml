@@ -1,5 +1,6 @@
 [toolchain]
 channel = "1.100"
+# rust-analyzer は rustup のプロキシ経由で起動する (Claude Code の LSP など)。入っていないと起動に失敗する
 # rust-src は rust-analyzer が標準ライブラリを解析するために使う
-components = ["rustfmt", "clippy", "rust-src"]
+components = ["rustfmt", "clippy", "rust-analyzer", "rust-src"]
 profile = "minimal"

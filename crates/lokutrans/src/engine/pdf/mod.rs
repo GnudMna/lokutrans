@@ -257,13 +257,9 @@ pub fn translate_pdf(
         })?;
         rendered.push((path, bytes));
     }
-    // 利用者のファイルを置き換える書き込みは最後にし、後続の失敗で上書き済みのファイルを失わない
-    let mut order: Vec<usize> = (0..rendered.len()).collect();
-    order.sort_by_key(|&index| output.destination.may_replace(&rendered[index].0));
     let mut written = Vec::new();
-    for index in order {
-        let (path, bytes) = &rendered[index];
-        if let Err(error) = store(path, bytes, output.destination.may_replace(path)) {
+    for (path, bytes) in &rendered {
+        if let Err(error) = store(path, bytes) {
             // 失敗した実行の結果に載らない新規ファイルを残さない
             for created in &written {
                 crate::persist::remove_file_best_effort(created);
@@ -287,14 +283,9 @@ pub fn translate_pdf(
 
 /// バイト列を原子的に書き出す
 ///
-/// `replace` が偽なら、既存のファイルは置き換えずに失敗する
-fn store(path: &Path, bytes: &[u8], replace: bool) -> Result<(), PdfError> {
-    let result = if replace {
-        persist::write_atomic(path, bytes)
-    } else {
-        persist::write_new_atomic(path, bytes)
-    };
-    result.map_err(|error| PdfError::Save {
+/// 既存のファイルは置き換えずに失敗する
+fn store(path: &Path, bytes: &[u8]) -> Result<(), PdfError> {
+    persist::write_new_atomic(path, bytes).map_err(|error| PdfError::Save {
         path: path.to_path_buf(),
         detail: error.to_string(),
     })
@@ -605,33 +596,6 @@ mod tests {
         let paths = resolve_outputs(&destination, FileLayout::Translated, &input, direction);
         assert_eq!(paths.translated, Some(guard.path().join("spec.ja (2).pdf")));
         assert_eq!(paths.side_by_side, None);
-    }
-
-    /// 指定した保存先は最初のファイルに使い、両方保存するときだけ隣に並べた PDF を足すこと
-    #[test]
-    fn resolve_outputs_for_chosen_path() {
-        let guard = TempDir::new("pdf-resolve-path");
-        let chosen = guard.path().join("out.pdf");
-        let destination = OutputDestination::Path(chosen.clone());
-        let input = guard.path().join("spec.pdf");
-        let direction = TranslationDirection::EnJa;
-
-        let paths = resolve_outputs(&destination, FileLayout::Translated, &input, direction);
-        assert_eq!(paths.translated, Some(chosen.clone()));
-        assert_eq!(paths.side_by_side, None);
-
-        let paths = resolve_outputs(&destination, FileLayout::SideBySide, &input, direction);
-        assert_eq!(paths.translated, None);
-        assert_eq!(paths.side_by_side, Some(chosen.clone()));
-
-        // 隣の並べた PDF は既存のファイルを上書きしない
-        fs::write(guard.path().join("out.side-by-side.pdf"), b"x").expect("write");
-        let paths = resolve_outputs(&destination, FileLayout::Both, &input, direction);
-        assert_eq!(paths.translated, Some(chosen));
-        assert_eq!(
-            paths.side_by_side,
-            Some(guard.path().join("out.side-by-side (2).pdf"))
-        );
     }
 
     /// 拡張子で PDF を見分けること

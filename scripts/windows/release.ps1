@@ -4,7 +4,7 @@
 # Usage       : git checkout -b release/v0.1.0
 #               ./release.ps1 -Version 0.1.0
 #               ./release.ps1 -Bump Patch -DryRun
-# Requires    : PowerShell 7.0+, Git, Node.js 26
+# Requires    : PowerShell 7.0+, Git, Node.js 26, pnpm
 #
 # 前提:
 #   - MSI / ポータブル ZIP を作る場合は環境変数 LOKUTRANS_SIGNING_KEY に更新署名用 minisign 秘密鍵のパスを設定すること
@@ -151,12 +151,22 @@ Invoke-ScriptMain {
     # 実モデルでの用語集検証 (CI が無いため必須。モデル未取得なら失敗する)
     # Hy-MT3 はテストの実行ファイルの隣に llama-server.exe が無いため、同梱する固定版を環境変数で指す
     $llamaPackage = Get-LlamaPackage -CargoTargetDir (Get-CargoTargetDirectory -ProjectRoot $ProjectRoot) -Triple (Get-RustHostTriple)
+    # 対話中のシェルへ値を残さないよう、終了時に元へ戻す (未設定だった場合は削除する)
+    $previousLlama = $env:LOKUTRANS_LLAMA
     $env:LOKUTRANS_LLAMA = Join-Path $llamaPackage 'llama-server.exe'
-    Write-Host '実モデルで用語集を検証します (glossary_model)...'
-    Write-Host ''
-    cargo test --test glossary_model -- --ignored --nocapture
-    if ($LASTEXITCODE -ne 0) {
-        throw "エラー: cargo test --test glossary_model が終了コード $LASTEXITCODE で失敗しました (モデルが未取得の場合は、debug ビルドが読む $env:LOCALAPPDATA\lokutrans-dev\models へ用意してから再実行する。cargo run で FuguMT・quickmt・Hy-MT3 をそれぞれ選んで日英・英日を一度ずつ翻訳するか、製品版の $env:LOCALAPPDATA\lokutrans\models の中身をコピーする)"
+    try {
+        Write-Host '実モデルで用語集を検証します (glossary_model)...'
+        Write-Host ''
+        cargo test --test glossary_model -- --ignored --nocapture
+        if ($LASTEXITCODE -ne 0) {
+            throw "エラー: cargo test --test glossary_model が終了コード $LASTEXITCODE で失敗しました (モデルが未取得の場合は、debug ビルドが読む $env:LOCALAPPDATA\lokutrans-dev\models へ用意してから再実行する。cargo run で FuguMT・quickmt・Hy-MT3 をそれぞれ選んで日英・英日を一度ずつ翻訳するか、製品版の $env:LOCALAPPDATA\lokutrans\models の中身をコピーする)"
+        }
+    } finally {
+        if ($null -eq $previousLlama) {
+            Remove-Item Env:\LOKUTRANS_LLAMA -ErrorAction SilentlyContinue
+        } else {
+            $env:LOKUTRANS_LLAMA = $previousLlama
+        }
     }
     Write-Host ''
 

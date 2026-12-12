@@ -1,0 +1,17 @@
+// Markdown の静的検査 (`pnpm run lint:md`)。文書の規約は .claude/rules/docs.md
+{
+    "config": {
+        "default": true,
+        // 日本語の文は改行せずに 1 段落 1 行で書くため、行の長さは制限しない
+        "MD013": false,
+        // CHANGELOG の `### Fixed` などはバージョンごとに繰り返すため、同じ親の下だけ検査する
+        "MD024": { "siblings_only": true },
+        // README の中央寄せのロゴなど HTML を使う
+        "MD033": false,
+        // README は HTML のロゴから、docs/user/changelog.md は mdBook の include から始まる
+        "MD041": false
+    },
+    "globs": ["**/*.md"],
+    "ignores": ["**/node_modules/**", "target/**", "crates/lokutrans/ui/dist/**"],
+    "gitignore": true
+}

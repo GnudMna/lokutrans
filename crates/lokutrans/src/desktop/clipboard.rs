@@ -3,7 +3,10 @@
 //! グローバルホットキーと GUI から共有するテキストの入出力
 //! ホットキー翻訳は読み取り時点の本文と世代を照合し、変わっていれば書き戻さない
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "クリップボード世代番号の取得 (Win32)。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 use arboard::SetExtWindows;
 use lokutrans::{ClipboardError, Error};
@@ -58,6 +61,9 @@ pub fn read_text() -> Result<String, Error> {
 ///
 /// # Arguments
 /// * `text` - 書き込む文字列
+///
+/// # Returns
+/// * `Result<(), Error>` - 成功時は `()`
 ///
 /// # Errors
 /// クリップボードが使えない場合

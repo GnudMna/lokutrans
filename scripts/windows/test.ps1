@@ -2,7 +2,7 @@
 # Script Name : test.ps1
 # Description : Windows用のテスト実行スクリプト
 # Usage       : ./test.ps1
-# Requires    : PowerShell 7.0+, Node.js 26
+# Requires    : PowerShell 7.0+, Node.js 26, pnpm
 # ========================================================================
 
 #requires -Version 7.0

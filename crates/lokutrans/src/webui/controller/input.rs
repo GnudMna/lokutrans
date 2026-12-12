@@ -13,14 +13,24 @@ use crate::desktop::status::StatusTone;
 use crate::webui::view::beam_blocker;
 
 impl Controller {
+    // ======================================================================
+    // 入力と翻訳方向
+    // ======================================================================
+
     /// 入力欄の内容を受け取る
     ///
-    /// 画面が持つ入力欄をそのまま写すだけなので、`input_rev` は進めない。
+    /// 画面が持つ入力欄をそのまま写すだけなので、`input_rev` は進めない
     /// 案内の作り直しは打鍵が止まってからにする
+    ///
+    /// バックエンドが入力を書き換えた後に、書き換え前の画面から届いた古い送信は捨てる
     ///
     /// # Arguments
     /// * `text` - 入力欄の文字列
-    pub(super) fn set_input(&mut self, text: String) {
+    /// * `input_rev` - 画面が最後に反映した `input_rev`
+    pub(super) fn set_input(&mut self, text: String, input_rev: u64) {
+        if input_rev != self.input_rev {
+            return;
+        }
         self.input = text;
         self.typing_until = Some(Instant::now() + HINT_DEBOUNCE);
     }
@@ -108,6 +118,10 @@ impl Controller {
         );
     }
 
+    // ======================================================================
+    // 出力欄と入力欄の操作
+    // ======================================================================
+
     /// 出力をクリップボードへコピーする
     pub(super) fn copy_output(&mut self) {
         if self.output.is_empty() {
@@ -162,6 +176,10 @@ impl Controller {
         self.last_truncated = 0;
         self.set_status("入力と出力を入れ替えました", StatusTone::Neutral);
     }
+
+    // ======================================================================
+    // 翻訳の制御
+    // ======================================================================
 
     /// 訳している途中なら、欄を書き換える操作を断って伝える
     ///

@@ -77,9 +77,10 @@ fn tagging_engine() -> TranslatorService {
     .expect("start stub")
 }
 
+/// `path` と同じフォルダへ既定の名前で保存する指定 (`path` は保存される名前を指す)
 fn spec(path: &Path, layout: FileLayout) -> OutputSpec {
     OutputSpec {
-        destination: OutputDestination::Path(path.to_path_buf()),
+        destination: OutputDestination::Directory(path.parent().expect("parent").to_path_buf()),
         layout,
     }
 }
@@ -130,7 +131,7 @@ fn text_file_keeps_paragraphs_and_line_endings() {
         "notes.txt",
         b"Hello world. Nice to meet you.\r\n\r\nSecond paragraph here.\r\n",
     );
-    let output = sandbox.path("out.txt");
+    let output = sandbox.path("notes.ja.txt");
 
     let summary = run_text(
         &tagging_engine(),
@@ -180,7 +181,7 @@ fn text_file_follows_japanese_direction() {
 fn text_file_respects_manual_direction() {
     let sandbox = Sandbox::new("text-manual");
     let input = sandbox.write("a.txt", "今日は晴れです。\n".as_bytes());
-    let output = sandbox.path("out.txt");
+    let output = sandbox.path("a.ja.txt");
 
     let summary = run_text(
         &tagging_engine(),
@@ -200,7 +201,7 @@ fn text_file_respects_manual_direction() {
 fn text_file_applies_glossary() {
     let sandbox = Sandbox::new("text-glossary");
     let input = sandbox.write("a.txt", b"Use OpenAI today.\n");
-    let output = sandbox.path("out.txt");
+    let output = sandbox.path("a.ja.txt");
     let mut glossary = Glossary::default();
     glossary
         .add("OpenAI", "オープンエーアイ", GlossaryScope::Both)
@@ -231,7 +232,7 @@ fn text_file_applies_glossary() {
 fn text_file_both_layout_writes_bilingual_file() {
     let sandbox = Sandbox::new("text-both");
     let input = sandbox.write("a.txt", b"First paragraph.\n\nSecond paragraph.\n");
-    let output = sandbox.path("out.txt");
+    let output = sandbox.path("a.ja.txt");
 
     let summary = run_text(
         &tagging_engine(),
@@ -290,7 +291,7 @@ fn text_file_decodes_shift_jis_and_saves_utf8() {
 ",
     );
     let input = sandbox.write("sjis.txt", &bytes);
-    let output = sandbox.path("out.txt");
+    let output = sandbox.path("sjis.ja.txt");
 
     run_text(
         &tagging_engine(),
@@ -322,7 +323,7 @@ fn text_file_decodes_utf16_and_saves_utf8() {
         bytes.extend_from_slice(&unit.to_le_bytes());
     }
     let input = sandbox.write("utf16.txt", &bytes);
-    let output = sandbox.path("out.txt");
+    let output = sandbox.path("utf16.ja.txt");
 
     run_text(
         &tagging_engine(),
@@ -350,7 +351,7 @@ fn text_file_keeps_utf8_bom() {
 ",
     );
     let input = sandbox.write("bom.txt", &bytes);
-    let output = sandbox.path("out.txt");
+    let output = sandbox.path("bom.ja.txt");
 
     run_text(
         &tagging_engine(),
@@ -370,7 +371,7 @@ fn text_file_keeps_utf8_bom() {
 fn text_file_reports_ordered_progress() {
     let sandbox = Sandbox::new("text-progress");
     let input = sandbox.write("a.txt", b"One.\n\nTwo.\n\nThree.\n");
-    let output = sandbox.path("out.txt");
+    let output = sandbox.path("a.ja.txt");
     let mut events = Vec::new();
 
     translate_text_file(
@@ -403,7 +404,7 @@ fn text_file_reports_ordered_progress() {
 fn text_file_cancel_stops_before_saving() {
     let sandbox = Sandbox::new("text-cancel");
     let input = sandbox.write("a.txt", b"Hello world.\n");
-    let output = sandbox.path("out.txt");
+    let output = sandbox.path("a.ja.txt");
     let cancel = Arc::new(AtomicBool::new(true));
 
     let result = translate_text_file(
@@ -426,7 +427,7 @@ fn text_file_cancel_stops_before_saving() {
 fn text_file_without_translatable_text_is_rejected() {
     let sandbox = Sandbox::new("text-empty");
     let input = sandbox.write("blank.txt", b"\n\n   \n");
-    let output = sandbox.path("out.txt");
+    let output = sandbox.path("blank.ja.txt");
 
     let result = run_text(
         &tagging_engine(),
@@ -466,7 +467,7 @@ fn text_file_missing_input_is_read_error() {
 fn text_file_with_stopped_engine_reports_engine_stopped() {
     let sandbox = Sandbox::new("text-stopped");
     let input = sandbox.write("a.txt", b"Hello world.\n");
-    let output = sandbox.path("out.txt");
+    let output = sandbox.path("a.ja.txt");
 
     let result = run_text(
         &TranslatorService::disabled(),
@@ -599,7 +600,7 @@ fn vtt_keeps_header_notes_settings_and_inline_markup() {
 fn subtitle_without_text_is_rejected() {
     let sandbox = Sandbox::new("srt-empty");
     let input = sandbox.write("a.srt", b"1\n00:00:01,000 --> 00:00:02,000\n\n");
-    let output = sandbox.path("out.srt");
+    let output = sandbox.path("a.ja.srt");
 
     let result = run_text(
         &tagging_engine(),
@@ -676,7 +677,7 @@ fn html_file_decodes_declared_charset_and_saves_utf8() {
     let source = "<html><head><meta charset=\"Shift_JIS\"></head><body><p>今日は晴れです。</p></body></html>";
     let (bytes, _, _) = encoding_rs::SHIFT_JIS.encode(source);
     let input = sandbox.write("sjis.html", &bytes);
-    let output = sandbox.path("out.html");
+    let output = sandbox.path("sjis.en.html");
 
     let summary = run_html(
         &tagging_engine(),
@@ -716,7 +717,7 @@ fn html_file_without_text_is_rejected() {
         "empty.html",
         b"<html><head><script>var a = 1;</script></head><body></body></html>",
     );
-    let output = sandbox.path("out.html");
+    let output = sandbox.path("empty.ja.html");
 
     let result = run_html(
         &tagging_engine(),
@@ -792,7 +793,7 @@ fn mhtml_file_translates_root_and_keeps_other_parts() {
 fn mhtml_without_html_part_is_rejected() {
     let sandbox = Sandbox::new("mhtml-invalid");
     let input = sandbox.write("broken.mhtml", b"not a multipart message at all");
-    let output = sandbox.path("out.mhtml");
+    let output = sandbox.path("broken.ja.mhtml");
 
     let result = run_html(
         &tagging_engine(),
@@ -966,7 +967,7 @@ fn word_file_both_layout_writes_bilingual_document() {
 fn word_file_invalid_is_rejected() {
     let sandbox = Sandbox::new("word-invalid");
     let input = sandbox.write("old.docx", b"\xd0\xcf\x11\xe0 legacy binary");
-    let output = sandbox.path("out.docx");
+    let output = sandbox.path("old.ja.docx");
 
     let result = run_word(
         &tagging_engine(),
@@ -986,7 +987,7 @@ fn word_file_invalid_is_rejected() {
 fn word_file_without_text_is_rejected() {
     let sandbox = Sandbox::new("word-empty");
     let input = sandbox.write("empty.docx", &sample_docx("<w:p/><w:sectPr/>", "<w:p/>"));
-    let output = sandbox.path("out.docx");
+    let output = sandbox.path("empty.ja.docx");
 
     let result = run_word(
         &tagging_engine(),
@@ -1080,7 +1081,8 @@ fn text_file_resumes_from_checkpoint() {
     assert_eq!(calls.load(Ordering::Relaxed), 20 - recorded);
 
     // 途中経過を使わずに訳したときと同じ内容になる
-    let fresh_output = sandbox.path("fresh.ja.txt");
+    std::fs::create_dir_all(sandbox.path("fresh")).expect("mkdir");
+    let fresh_output = sandbox.path("fresh/long.ja.txt");
     run_text(
         &tagging_engine(),
         &input,

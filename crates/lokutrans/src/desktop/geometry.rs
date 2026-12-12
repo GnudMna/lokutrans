@@ -35,7 +35,11 @@ fn round_u32(value: f32) -> Option<u32> {
     if rounded > u32_to_f32(u32::MAX) {
         return None;
     }
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "直前で有限・非負・u32 の範囲内と確かめている"
+    )]
     Some(rounded as u32)
 }
 

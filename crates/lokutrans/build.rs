@@ -5,7 +5,8 @@
 use std::env;
 use std::fmt::Write;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 #[cfg(not(windows))]
 compile_error!("lokutrans は Windows 専用です");
@@ -19,6 +20,7 @@ fn main() {
     warn_if_crt_not_static();
     embed_windows_resources();
     embed_ui_assets();
+    warn_if_ui_dist_stale();
 }
 
 /// CRT が静的リンクにならない場合に警告する
@@ -58,7 +60,7 @@ fn embed_windows_resources() {
 
 /// 画面 (`ui/dist`) を埋め込む一覧を `OUT_DIR` へ書き出す
 ///
-/// ファイルごとに配信パス・MIME 型・`include_bytes!` を並べる。`ui/dist` は `ui/` で `npm run build` して作る
+/// ファイルごとに配信パス・MIME 型・`include_bytes!` を並べる。`ui/dist` は `ui/` で `pnpm run build` して作る
 ///
 /// # Panics
 /// `ui/dist/index.html` が無い、配信できない拡張子がある、または生成ファイルの書き込みに失敗した場合
@@ -69,7 +71,7 @@ fn embed_ui_assets() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(DIST_DIR);
     assert!(
         root.join("index.html").is_file(),
-        "エラー: {DIST_DIR}/index.html がありません。ui/ で npm ci と npm run build を実行してください"
+        "エラー: {DIST_DIR}/index.html がありません。ui/ で pnpm install と pnpm run build を実行してください"
     );
     let mut files = Vec::new();
     collect_files(&root, &mut files);
@@ -84,9 +86,9 @@ fn embed_ui_assets() {
         println!("cargo:rerun-if-changed={}", path.display());
         let relative = path
             .strip_prefix(&root)
-            .expect("ui/dist 配下のパス")
+            .unwrap_or_else(|err| panic!("{} が ui/dist 配下にありません: {err}", path.display()))
             .to_str()
-            .expect("ui/dist のパスが UTF-8 ではありません")
+            .unwrap_or_else(|| panic!("ui/dist のパスが UTF-8 ではありません: {}", path.display()))
             .replace('\\', "/");
         let mime = mime_type(path);
         writeln!(
@@ -94,28 +96,84 @@ fn embed_ui_assets() {
             "    ({relative:?}, {mime:?}, include_bytes!({:?})),",
             path.display().to_string()
         )
-        .expect("write asset");
+        .unwrap_or_else(|err| panic!("UI 埋め込みファイルの組み立てに失敗: {err}"));
     }
     source.push_str(
         "];
 ",
     );
 
-    let dest = Path::new(&env::var("OUT_DIR").expect("OUT_DIR")).join("ui_assets.rs");
+    let dest =
+        Path::new(&env::var("OUT_DIR").unwrap_or_else(|err| panic!("OUT_DIR が読めません: {err}")))
+            .join("ui_assets.rs");
     fs::write(&dest, source).unwrap_or_else(|err| {
         panic!("UI 埋め込みファイルの書き込みに失敗: {err}");
     });
+}
+
+/// 画面の入力 (`ui/` 配下のソース・設定) が `ui/dist` より新しければ警告する
+///
+/// 画面の自動再ビルドは Claude Code の Stop フックにしかなく、手で実行した cargo や
+/// ブランチの切り替えのあとでは古い画面が埋め込まれるため、気付けるようにする。
+/// 入力を `rerun-if-changed` に登録するので、画面を直すだけでも build.rs が再実行される
+fn warn_if_ui_dist_stale() {
+    const INPUTS: [&str; 6] = [
+        "ui/src",
+        "ui/index.html",
+        "ui/vite.config.ts",
+        "ui/package.json",
+        "ui/tsconfig.json",
+        "ui/tsconfig.node.json",
+    ];
+    // ロックファイルは pnpm ワークスペースのルート (リポジトリ直下) にある
+    const LOCKFILE: &str = "../../pnpm-lock.yaml";
+
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut newest: Option<(SystemTime, PathBuf)> = None;
+    for input in INPUTS.iter().copied().chain([LOCKFILE]) {
+        let path = manifest_dir.join(input);
+        println!("cargo:rerun-if-changed={}", path.display());
+        let mut files = Vec::new();
+        if path.is_dir() {
+            collect_files(&path, &mut files);
+        } else if path.is_file() {
+            files.push(path);
+        }
+        for file in files {
+            let Ok(modified) = fs::metadata(&file).and_then(|meta| meta.modified()) else {
+                continue;
+            };
+            if newest.as_ref().is_none_or(|(time, _)| modified > *time) {
+                newest = Some((modified, file));
+            }
+        }
+    }
+
+    let dist_index = manifest_dir.join("ui/dist/index.html");
+    let Ok(dist_time) = fs::metadata(&dist_index).and_then(|meta| meta.modified()) else {
+        return;
+    };
+    if let Some((time, path)) = newest
+        && time > dist_time
+    {
+        println!(
+            "cargo:warning=画面のソースが ui/dist より新しいため、古い画面が埋め込まれます ({})。crates/lokutrans/ui/ で pnpm run build を実行してください",
+            path.display()
+        );
+    }
 }
 
 /// ディレクトリ配下のファイルを再帰的に集める
 ///
 /// # Panics
 /// ディレクトリを列挙できない場合
-fn collect_files(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
+fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) {
     for entry in
         fs::read_dir(dir).unwrap_or_else(|err| panic!("{} の列挙に失敗: {err}", dir.display()))
     {
-        let path = entry.expect("ui/dist の列挙").path();
+        let path = entry
+            .unwrap_or_else(|err| panic!("{} の列挙に失敗: {err}", dir.display()))
+            .path();
         if path.is_dir() {
             collect_files(&path, files);
         } else {

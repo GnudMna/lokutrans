@@ -48,7 +48,7 @@ impl Controller {
     /// イベントループの終了時に、保存していない状態を書き切る
     ///
     /// ログオフ・シャットダウンでは tao が `Controller` を破棄せずにプロセスを終えるため、
-    /// 開いたままのウィンドウの位置とサイズと、履歴の書き込みスレッドに溜まった分をここで保存する。
+    /// 開いたままのウィンドウの位置とサイズと、履歴の書き込みスレッドに溜まった分をここで保存する
     /// 何度呼んでもよい
     pub(in crate::webui) fn finish_session(&mut self) {
         if !self.shell.exiting && self.shell.window_open {

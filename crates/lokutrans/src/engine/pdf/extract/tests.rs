@@ -238,7 +238,9 @@ fn split_marker_recognizes_bullets_and_numbers() {
     assert_eq!(split_marker("•"), None);
 }
 
-/// 英単語 2 語以上か和文 2 文字以上を訳す語とみなすこと (全部が大文字の語も数える)
+/// 英単語 2 語以上か和文 2 文字以上を訳す語とみなすこと
+///
+/// 全部が大文字の語も数える
 #[test]
 fn has_words_requires_enough_letters() {
     assert!(has_words("support for:"));

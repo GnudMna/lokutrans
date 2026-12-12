@@ -56,6 +56,9 @@ impl HotkeyConfig {
     /// 登録に使えない割り当てを既定値へ戻す
     ///
     /// 衝突している場合は 3 つとも既定へ戻す
+    ///
+    /// # Arguments
+    /// * `self` - 戻す対象の割り当て
     pub fn sanitize(&mut self) {
         if !self.translate.is_valid_global() {
             self.translate = HotkeySpec::translate_default();
@@ -74,7 +77,10 @@ impl HotkeyConfig {
 
 /// 1 つのグローバルホットキー
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[expect(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "修飾キーごとの押下の有無をそのまま持つため"
+)]
 pub struct HotkeySpec {
     /// Ctrl
     pub ctrl: bool,

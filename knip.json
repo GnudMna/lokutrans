@@ -1,0 +1,35 @@
+{
+    "$schema": "https://unpkg.com/knip@6/schema.json",
+    "workspaces": {
+        ".": {
+            "entry": [],
+            "project": []
+        },
+        "crates/lokutrans/ui": {
+            "entry": [
+                "src/main.ts",
+                "test/**/*.test.ts",
+                "scripts/*.mjs"
+            ],
+            "project": [
+                "src/**/*.ts",
+                "test/**/*.ts",
+                "scripts/**/*.mjs",
+                "*.{js,ts}"
+            ]
+        }
+    },
+    "include": [
+        "files",
+        "dependencies",
+        "devDependencies",
+        "unlisted",
+        "binaries",
+        "unresolved",
+        "exports",
+        "types",
+        "enumMembers",
+        "duplicates",
+        "cycles"
+    ]
+}

@@ -237,7 +237,10 @@ impl FileLayout {
 
 /// 永続化するアプリ設定
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[expect(clippy::struct_excessive_bools)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "設定のオン・オフの項目をそのまま TOML のキーにするため"
+)]
 pub struct AppConfig {
     /// 翻訳に使うモデルの系統 (英日・日英で共通)
     #[serde(default)]
@@ -546,6 +549,9 @@ impl AppConfig {
     /// # Arguments
     /// * `self` - 保存する設定
     ///
+    /// # Returns
+    /// * `Result<(), Error>` - 成功時は `()`
+    ///
     /// # Errors
     /// ディレクトリ作成、書き込み、または差し替えに失敗した場合
     pub fn save(&self) -> Result<(), Error> {
@@ -559,6 +565,9 @@ impl AppConfig {
     /// # Arguments
     /// * `self` - 保存する設定
     /// * `path` - 書き込み先の TOML パス
+    ///
+    /// # Returns
+    /// * `Result<(), Error>` - 成功時は `()`
     ///
     /// # Errors
     /// ディレクトリ作成、書き込み、または差し替えに失敗した場合

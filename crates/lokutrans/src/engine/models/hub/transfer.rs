@@ -121,11 +121,12 @@ pub(super) fn copy_and_hash_limited<R: Read, W: Write>(
 
 #[cfg(test)]
 mod tests {
+    use std::io::{self, Cursor};
+
     use lokutrans_updater::digest::to_hex;
     use sha2::Digest;
 
     use super::*;
-    use std::io::{self, Cursor};
 
     /// 上限ちょうどの入力はコピーできること
     #[test]

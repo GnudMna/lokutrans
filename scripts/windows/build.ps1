@@ -2,7 +2,7 @@
 # Script Name : build.ps1
 # Description : Windows用のビルド実行スクリプト
 # Usage       : ./build.ps1 [--release|-r]
-# Requires    : PowerShell 7.0+, Node.js 26
+# Requires    : PowerShell 7.0+, Node.js 26, pnpm
 # ========================================================================
 
 #requires -Version 7.0

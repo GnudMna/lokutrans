@@ -187,13 +187,13 @@ describe("操作", () => {
     assert.equal(byId(dom, "input-count").textContent, "3 文字");
     assert.deepEqual(dom.sent, []);
     await sleep(250);
-    assert.deepEqual(dom.sent, [{ cmd: "set_input", text: "abc" }]);
+    assert.deepEqual(dom.sent, [{ cmd: "set_input", text: "abc", inputRev: 1 }]);
 
     dom.sent.length = 0;
     input.value = "abcd";
     fire(dom, input, "input");
     byId<HTMLButtonElement>(dom, "swap").click();
-    assert.deepEqual(dom.sent, [{ cmd: "set_input", text: "abcd" }, { cmd: "swap_sides" }]);
+    assert.deepEqual(dom.sent, [{ cmd: "set_input", text: "abcd", inputRev: 1 }, { cmd: "swap_sides" }]);
     await sleep(250);
     assert.equal(dom.sent.length, 2);
   });

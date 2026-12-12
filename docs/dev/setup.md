@@ -3,10 +3,11 @@
 ## 前提環境
 
 - Windows 10 以降 (x86_64)。他 OS ではコンパイルしません (`compile_error!`)
-- [Rust](https://rustup.rs/) 1.100 (`rust-toolchain.toml`。`rustfmt` と `clippy` を含む)
+- [Rust](https://rustup.rs/) 1.100 (`rust-toolchain.toml`。`rustfmt`・`clippy`・`rust-analyzer` を含む)
 - Visual Studio の C++ ビルドツール (MSVC)
 - [CMake](https://cmake.org/) (CTranslate2 のコンパイル)
-- [Node.js](https://nodejs.org/) (26 以降。npm を含む。画面のビルド。`crates/lokutrans/ui/.node-version` は 26 で、`crates/lokutrans/ui/.npmrc` の `engine-strict=true` により古い Node では `npm ci` が失敗します。導入例: `winget install OpenJS.NodeJS`。[画面](#画面))
+- [Node.js](https://nodejs.org/) (26 以降。画面のビルドと Markdown などの検査。`.node-version` は 26 で、`.npmrc` の `engine-strict=true` により古い Node では `pnpm install` が失敗します。導入例: `winget install OpenJS.NodeJS`。[画面](#画面))
+- [pnpm](https://pnpm.io/) 11 (直下の `package.json` の `packageManager` で版を固定。リポジトリ直下がワークスペースのルートで、画面 `crates/lokutrans/ui/` をメンバーに持ちます。ロックファイルは直下の `pnpm-lock.yaml` の 1 つです。導入例: `corepack enable pnpm` または `winget install pnpm.pnpm`)
 - PowerShell 7 以降 (リポジトリの `scripts/windows/*.ps1` を使う場合)
 
 品質チェックと配布物の作成では、次も必要です。
@@ -16,16 +17,16 @@
 | サプライチェーン監査 | [cargo-deny](https://github.com/EmbarkStudios/cargo-deny) | `cargo install cargo-deny --locked` |
 | MSI 作成 | [cargo-wix](https://github.com/volks73/cargo-wix) と WiX Toolset v3 | `cargo install cargo-wix --locked` と `winget install WiXToolset.WiXToolset` |
 | MSI / ポータブル ZIP の同梱文書 | [cargo-about](https://github.com/EmbarkStudios/cargo-about) と [mdBook](https://rust-lang.github.io/mdBook/) (固定版) | `cargo install cargo-about --locked --features cli` と `cargo install mdbook --locked --version <固定版>` ([同梱文書](scripts.md#同梱文書)) |
-| Python スクリプト (`scripts/*.py`) | [uv](https://docs.astral.sh/uv/) | `winget install astral-sh.uv` ([Python スクリプトの依存](scripts.md#python-スクリプトの依存)) |
+| アイコンの再生成 (`scripts/make-icon.py`) | [uv](https://docs.astral.sh/uv/) | `winget install astral-sh.uv` ([Python スクリプトの依存](scripts.md#python-スクリプトの依存)) |
 
-推奨エディタ拡張は [`.vscode/extensions.json`](../../.vscode/extensions.json) にあります。保存時フォーマットと Clippy (`-D warnings`) は [`.vscode/settings.json`](../../.vscode/settings.json) で有効です。
+推奨エディタ拡張は [`.vscode/extensions.json`](../../.vscode/extensions.json) にあります。保存時フォーマット・ESLint の自動修正・Clippy (`-D warnings`) は [`.vscode/settings.json`](../../.vscode/settings.json) で有効です。品質チェック・Clippy・テスト・画面のビルドは [`.vscode/tasks.json`](../../.vscode/tasks.json) のタスク (`Tasks: Run Task`) から実行できます。
 
 ## ビルド
 
 先に `crates/lokutrans/ui/` で画面をビルドしてください ([画面](#画面))。`ui/dist` が無いと build.rs が止まります。
 
 ```powershell
-cd crates/lokutrans/ui; npm ci; npm run build; cd ../../..
+cd crates/lokutrans/ui; pnpm install --frozen-lockfile; pnpm run build; cd ../../..
 cargo build
 cargo build --release
 ```
@@ -57,17 +58,19 @@ Windows では CTranslate2 に合わせて静的 CRT (`crt-static`) でリンク
 
 ### 画面
 
-UI の画面 ([アーキテクチャ](architecture.md#ui)) は `crates/lokutrans/ui/` の Vite + TypeScript です。画面 (`ui/dist`) は build.rs が exe へ埋め込むため、`cargo build` / `cargo test` / `cargo clippy` の前に `crates/lokutrans/ui/` でビルドしてください (無いと build.rs が止まります。`scripts/windows/` のスクリプトは先にビルドします)。画面だけを直したときも、`npm run build` のあとに `cargo build` し直します (`ui/dist` の変更で build.rs が再実行されます)。
+UI の画面 ([アーキテクチャ](architecture.md#ui)) は `crates/lokutrans/ui/` の Vite + TypeScript です。画面 (`ui/dist`) は build.rs が exe へ埋め込むため、`cargo build` / `cargo test` / `cargo clippy` の前に `crates/lokutrans/ui/` でビルドしてください (無いと build.rs が止まります。`scripts/windows/` のスクリプトは先にビルドします)。画面だけを直したときも、`pnpm run build` のあとに `cargo build` し直します (`ui/dist` の変更で build.rs が再実行されます)。`ui/` のソースが `ui/dist` より新しいまま cargo を実行すると、build.rs が「古い画面が埋め込まれる」という警告 (`cargo:warning`) を出します。手で実行した cargo やブランチの切り替えのあとでも気付けます。
 
 ```powershell
 cd crates/lokutrans/ui
-npm ci
-npm run build
+pnpm install --frozen-lockfile
+pnpm run build
 cd ..
 cargo run
 ```
 
-画面のコードを直したら、`crates/lokutrans/ui/` で `npm run format` (Prettier) と `npm run lint` (ESLint) と `npm run lint:css` (Stylelint) と `npm run test` (`node --test`) も通してください (`check.ps1` も実行します)。
+画面のコードを直したら、`crates/lokutrans/ui/` で `pnpm run format` (Prettier) と `pnpm run lint` (ESLint) と `pnpm run lint:css` (Stylelint) と `pnpm run test` (`node --test`) も通してください (`check.ps1` も実行します)。`pnpm install` は `crates/lokutrans/ui/` で実行してもワークスペース全体 (直下の検査用の依存を含む) を入れます。
+
+リポジトリ全体の検査は直下で実行します。Markdown の書式は `pnpm run lint:md` (直すときは `pnpm run lint:md:fix`。設定は `.markdownlint-cli2.jsonc`)、未使用の export・ファイル・依存は `pnpm run knip` (設定は `knip.json`)、npm 依存の脆弱性は `pnpm run audit:deps` (high 以上で失敗) です。
 
 - WebView2 ランタイムは OS 標準のものを使います (Windows 11 と更新済みの Windows 10 には入っています)
 

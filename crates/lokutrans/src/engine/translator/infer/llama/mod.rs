@@ -7,15 +7,16 @@
 mod job;
 mod prompt;
 
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader};
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
-use std::sync::Arc;
+use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -54,6 +55,12 @@ const REQUEST_TIMEOUT: Duration = Duration::from_mins(10);
 const CANCEL_POLL: Duration = Duration::from_millis(50);
 /// ポートの取り合いで起動に失敗したときに試す回数
 const START_ATTEMPTS: usize = 2;
+/// 起動失敗のログに残す標準エラー出力の行数
+const STDERR_TAIL_LINES: usize = 20;
+/// 標準エラー出力の 1 行から残す最大の文字数
+const STDERR_LINE_CHARS: usize = 400;
+/// 終了した子プロセスの標準エラー出力を読み終えるまで待つ上限
+const STDERR_DRAIN_WAIT: Duration = Duration::from_millis(500);
 /// 子プロセスにコンソールの窓を出さない (`CREATE_NO_WINDOW`)
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// `llama-server` が API キーを受け取る環境変数名
@@ -74,6 +81,93 @@ pub(super) enum StartError {
     Failed(String),
 }
 
+/// 起動中の標準エラー出力の末尾
+///
+/// 読み出しは終了まで続けてパイプを詰まらせないが、残すのは準備が終わるまでの出力だけにする
+/// 準備後の出力には原文が含まれ得るため、残さず捨てる
+struct StderrTail {
+    lines: Arc<Mutex<VecDeque<String>>>,
+    /// 準備が終わるまで `true`
+    recording: Arc<AtomicBool>,
+    /// 標準エラー出力を読み終えたら `true`
+    done: Arc<AtomicBool>,
+}
+
+impl StderrTail {
+    /// 標準エラー出力を読むスレッドを起動する
+    fn spawn(stderr: Option<ChildStderr>) -> Self {
+        let tail = Self {
+            lines: Arc::new(Mutex::new(VecDeque::new())),
+            recording: Arc::new(AtomicBool::new(true)),
+            done: Arc::new(AtomicBool::new(false)),
+        };
+        let Some(stderr) = stderr else {
+            tail.done.store(true, Ordering::Release);
+            return tail;
+        };
+        let lines = Arc::clone(&tail.lines);
+        let recording = Arc::clone(&tail.recording);
+        let done = Arc::clone(&tail.done);
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stderr);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                if !recording.load(Ordering::Acquire) {
+                    continue;
+                }
+                let line = String::from_utf8_lossy(&buf);
+                let line: String = line.trim_end().chars().take(STDERR_LINE_CHARS).collect();
+                if line.is_empty() {
+                    continue;
+                }
+                let mut lines = lines.lock().unwrap_or_else(PoisonError::into_inner);
+                if lines.len() >= STDERR_TAIL_LINES {
+                    lines.pop_front();
+                }
+                lines.push_back(line);
+            }
+            done.store(true, Ordering::Release);
+        });
+        tail
+    }
+
+    /// 準備が終わったので、以後の出力を残さず、残した分も捨てる
+    fn stop_recording(&self) {
+        self.recording.store(false, Ordering::Release);
+        self.lines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// 残した末尾をログへ出す。終了直後の出力を読み終えるまで少し待つ
+    fn log_tail(&self) {
+        let deadline = Instant::now() + STDERR_DRAIN_WAIT;
+        while !self.done.load(Ordering::Acquire) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        if lines.is_empty() {
+            log::warn!("{LLAMA_SERVER_EXE} の標準エラー出力は空でした");
+            return;
+        }
+        let text = lines
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        log::warn!(
+            "{LLAMA_SERVER_EXE} の起動中の出力 (末尾 {} 行):\n{text}",
+            lines.len()
+        );
+    }
+}
+
 /// 翻訳の依頼が訳文を返さなかった理由
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum RequestError {
@@ -87,9 +181,12 @@ pub(super) enum RequestError {
 ///
 /// 落とすと子プロセスを止める。本体が異常終了したときはジョブオブジェクトが止める
 pub(super) struct LlamaServer {
-    child: Child,
+    /// 取り消しで別のスレッドから止められるよう `Mutex` に入れる
+    child: Mutex<Child>,
     /// 子プロセスを本体と道連れにする。`child` より後に落とす
     _job: KillOnCloseJob,
+    /// 起動中の標準エラー出力の末尾
+    stderr: StderrTail,
     /// `http://127.0.0.1:{port}`
     base_url: String,
     /// `Authorization` ヘッダーの値
@@ -171,7 +268,7 @@ impl LlamaServer {
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|error| {
@@ -187,9 +284,11 @@ impl LlamaServer {
             )));
         }
 
+        let stderr = StderrTail::spawn(child.stderr.take());
         let mut server = Self {
-            child,
+            child: Mutex::new(child),
             _job: job,
+            stderr,
             base_url: format!("http://{}:{port}", Ipv4Addr::LOCALHOST),
             authorization: format!("Bearer {api_key}"),
             agent: loopback_agent(),
@@ -208,16 +307,20 @@ impl LlamaServer {
             if cancel.load(Ordering::Relaxed) {
                 return Err(StartError::Cancelled);
             }
-            if let Ok(Some(status)) = self.child.try_wait() {
+            if let Ok(Some(status)) = self.child_mut().try_wait() {
+                self.stderr.log_tail();
                 return Err(StartError::Failed(format!(
                     "{LLAMA_SERVER_EXE} が準備中に終了しました ({status})"
                 )));
             }
             // 読み込み中は 503 が返る。2xx だけを準備完了とみなす
             if self.agent.get(&health).call().is_ok() {
-                return self.verify_peer();
+                let verified = self.verify_peer();
+                self.stderr.stop_recording();
+                return verified;
             }
             if Instant::now() >= deadline {
+                self.stderr.log_tail();
                 return Err(StartError::Failed(format!(
                     "{LLAMA_SERVER_EXE} の準備が {} 秒以内に終わりませんでした",
                     START_TIMEOUT.as_secs()
@@ -229,8 +332,8 @@ impl LlamaServer {
 
     /// `/health` に答えた相手が、自分が起動した `llama-server` かを確かめる
     ///
-    /// `/health` は API キーなしで答える公開エンドポイントなので、ポートを横取りした別のプロセスも 200 を返し得る。
-    /// API キーを送らずに、キーが要る `/v1/models` を呼んで 401 になること、子プロセスが生きていることを確かめる。
+    /// `/health` は API キーなしで答える公開エンドポイントなので、ポートを横取りした別のプロセスも 200 を返し得る
+    /// API キーを送らずに、キーが要る `/v1/models` を呼んで 401 になること、子プロセスが生きていることを確かめる
     /// どちらかが違えば API キーも原文も送らずに失敗にする
     fn verify_peer(&mut self) -> Result<(), StartError> {
         let url = format!("{}/v1/models", self.base_url);
@@ -254,7 +357,20 @@ impl LlamaServer {
     /// # Returns
     /// * `bool` - 子プロセスが終わっていなければ `true`
     pub(super) fn is_running(&mut self) -> bool {
-        matches!(self.child.try_wait(), Ok(None))
+        matches!(self.child_mut().try_wait(), Ok(None))
+    }
+
+    /// 子プロセスを排他なしで取り出す
+    fn child_mut(&mut self) -> &mut Child {
+        self.child.get_mut().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// 子プロセスを止める
+    ///
+    /// 止めたあとは `is_running` が `false` になり、次の翻訳の前に起動し直される
+    fn stop(&self) {
+        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = child.kill();
     }
 
     /// 1 件を訳す
@@ -283,14 +399,16 @@ impl LlamaServer {
             text,
             direction,
             cancel,
+            &|| self.stop(),
         )
     }
 }
 
 impl Drop for LlamaServer {
     fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
+        let child = self.child_mut();
+        let _ = child.kill();
+        let _ = child.wait();
     }
 }
 
@@ -375,9 +493,11 @@ fn random_api_key() -> Result<String, getrandom::Error> {
 
 /// `/v1/chat/completions` へ 1 件の翻訳を依頼し、取り消されたら応答を待たずに戻る
 ///
-/// HTTP の読み取りは次のデータが届くまで戻らないため、別のスレッドで行う。
-/// 取り消すと、そのスレッドは次のデータが届いた時点で接続を閉じ、`llama-server` は切断を見て推論をやめる。
-/// サーバーは落とさないので、次の翻訳はモデルを読み込み直さない
+/// HTTP の読み取りは次のデータが届くまで戻らないため、別のスレッドで行う
+/// 応答が流れ始めたあとに取り消すと、そのスレッドは次のデータが届いた時点で接続を閉じ、
+/// `llama-server` は切断を見て推論をやめる。サーバーは落とさないので、次の翻訳はモデルを読み込み直さない。
+/// 最初のデータが届く前 (原文の読み込み中) に取り消すと、サーバーは切断に気づかず読み込みを続け、
+/// 次の依頼も待たされる。そのため `stop_server` で止めて、次の翻訳で起動し直す
 ///
 /// # Errors
 /// 取り消された、通信に失敗した、または応答の形が違う場合。説明は原文を含まない
@@ -388,6 +508,38 @@ fn request_translation(
     text: &str,
     direction: TranslationDirection,
     cancel: &AtomicBool,
+    stop_server: &dyn Fn(),
+) -> Result<Reply, RequestError> {
+    let streaming = Arc::new(AtomicBool::new(false));
+    request_translation_observed(
+        agent,
+        base_url,
+        authorization,
+        text,
+        direction,
+        cancel,
+        stop_server,
+        &streaming,
+    )
+}
+
+/// `request_translation` の本体。応答が流れ始めたかを `streaming` で外から見られる
+///
+/// # Errors
+/// `request_translation` と同じ
+#[expect(
+    clippy::too_many_arguments,
+    reason = "テストが流れ始めを待てるよう、`request_translation` の引数に `streaming` だけを足した本体"
+)]
+fn request_translation_observed(
+    agent: &ureq::Agent,
+    base_url: &str,
+    authorization: &str,
+    text: &str,
+    direction: TranslationDirection,
+    cancel: &AtomicBool,
+    stop_server: &dyn Fn(),
+    streaming: &Arc<AtomicBool>,
 ) -> Result<Reply, RequestError> {
     if cancel.load(Ordering::Relaxed) {
         return Err(RequestError::Cancelled);
@@ -400,8 +552,9 @@ fn request_translation(
         let authorization = authorization.to_owned();
         let body = request_body(text, direction);
         let abandoned = Arc::clone(&abandoned);
+        let streaming = Arc::clone(streaming);
         move || {
-            let reply = stream_reply(&agent, &url, &authorization, &body, &abandoned);
+            let reply = stream_reply(&agent, &url, &authorization, &body, &abandoned, &streaming);
             // 取り消して戻ったあとは受け取り手がいないため、送れなくてよい
             let _ = sender.send(reply);
         }
@@ -415,6 +568,9 @@ fn request_translation(
     loop {
         if cancel.load(Ordering::Relaxed) {
             abandoned.store(true, Ordering::Relaxed);
+            if !streaming.load(Ordering::Relaxed) {
+                stop_server();
+            }
             return Err(RequestError::Cancelled);
         }
         match receiver.recv_timeout(CANCEL_POLL) {
@@ -439,6 +595,7 @@ fn stream_reply(
     authorization: &str,
     body: &Value,
     abandoned: &AtomicBool,
+    streaming: &AtomicBool,
 ) -> Result<Reply, String> {
     let mut response = agent
         .post(url)
@@ -446,15 +603,24 @@ fn stream_reply(
         .send_json(body)
         .map_err(|error| format!("{LLAMA_SERVER_EXE} への依頼に失敗しました: {error}"))?;
     // 途中で戻ると `response` が落ち、読み残しのある接続は再利用されずに閉じる
-    read_stream(BufReader::new(response.body_mut().as_reader()), abandoned)
+    read_stream(
+        BufReader::new(response.body_mut().as_reader()),
+        abandoned,
+        streaming,
+    )
 }
 
 /// Server-Sent Events の応答から訳文を組み立てる
 ///
 /// # Errors
-/// 読み取りの失敗、サーバーのエラー、形の違い、終了理由が届く前の切断、または `abandoned` が立った場合。
+/// 読み取りの失敗、サーバーのエラー、形の違い、終了理由が届く前の切断、または `abandoned` が立った場合
+/// 1 行でも読めたら `streaming` を立てる
 /// 説明は原文を含まない
-fn read_stream(reader: impl BufRead, abandoned: &AtomicBool) -> Result<Reply, String> {
+fn read_stream(
+    reader: impl BufRead,
+    abandoned: &AtomicBool,
+    streaming: &AtomicBool,
+) -> Result<Reply, String> {
     let mut text = String::new();
     let mut finish_reason = None;
     for line in reader.lines() {
@@ -463,6 +629,8 @@ fn read_stream(reader: impl BufRead, abandoned: &AtomicBool) -> Result<Reply, St
         }
         let line =
             line.map_err(|error| format!("{LLAMA_SERVER_EXE} の応答を読めませんでした: {error}"))?;
+        // 最初の 1 行が届けば原文の読み込みは終わっており、切断で推論を止められる
+        streaming.store(true, Ordering::Relaxed);
         // エラーの内容は原文を含み得るため、説明に入れない
         if line.starts_with("error:") {
             return Err(format!("{LLAMA_SERVER_EXE} が推論中にエラーを返しました"));
@@ -675,6 +843,63 @@ mod tests {
         server.join().expect("server");
     }
 
+    /// 最初のデータの前に取り消すとサーバーを止め、流れ始めたあとなら止めないこと
+    #[test]
+    fn request_translation_stops_server_only_before_first_data() {
+        let run = |send_first_line: bool| {
+            let cancel = Arc::new(AtomicBool::new(false));
+            let streaming = Arc::new(AtomicBool::new(false));
+            let (release, released) = mpsc::channel::<()>();
+            let (base_url, server) = serve_once(move |stream| {
+                if send_first_line {
+                    let event = concat!(
+                        r#"data: {"choices":[{"delta":{"content":"あ"}}]}"#,
+                        "
+
+"
+                    );
+                    write!(stream, "{STREAM_HEAD}{event}").expect("head");
+                    stream.flush().expect("flush");
+                }
+                let _ = released.recv_timeout(SERVER_WAIT);
+            });
+            // 読み取りスレッドが 1 行読んだこと (読む行がなければ依頼が届いたあと少し置く) を待ってから取り消す
+            let canceller = {
+                let cancel = Arc::clone(&cancel);
+                let streaming = Arc::clone(&streaming);
+                thread::spawn(move || {
+                    let deadline = Instant::now() + SERVER_WAIT;
+                    if send_first_line {
+                        while !streaming.load(Ordering::Relaxed) && Instant::now() < deadline {
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                    } else {
+                        thread::sleep(Duration::from_millis(200));
+                    }
+                    cancel.store(true, Ordering::Relaxed);
+                })
+            };
+            let stopped = AtomicBool::new(false);
+            let result = request_translation_observed(
+                &loopback_agent(),
+                &base_url,
+                "Bearer secret",
+                "Hello.",
+                TranslationDirection::EnJa,
+                &cancel,
+                &|| stopped.store(true, Ordering::Relaxed),
+                &streaming,
+            );
+            assert_eq!(result, Err(RequestError::Cancelled));
+            canceller.join().expect("canceller");
+            drop(release);
+            server.join().expect("server");
+            stopped.load(Ordering::Relaxed)
+        };
+        assert!(run(false));
+        assert!(!run(true));
+    }
+
     /// 取り消し印が立っていれば依頼を送らないこと
     #[test]
     fn request_translation_skips_when_already_cancelled() {
@@ -687,7 +912,12 @@ mod tests {
     #[test]
     fn read_stream_marks_length_as_truncated() {
         let events = r#"data: {"choices":[{"delta":{"content":"途中"},"finish_reason":"length"}]}"#;
-        let reply = read_stream(events.as_bytes(), &AtomicBool::new(false)).expect("reply");
+        let reply = read_stream(
+            events.as_bytes(),
+            &AtomicBool::new(false),
+            &AtomicBool::new(false),
+        )
+        .expect("reply");
         assert_eq!(reply.text, "途中");
         assert!(reply.truncated);
     }
@@ -701,7 +931,11 @@ mod tests {
             r#"data: {"error":{"message":"failed"}}"#,
             "",
         ] {
-            let result = read_stream(events.as_bytes(), &AtomicBool::new(false));
+            let result = read_stream(
+                events.as_bytes(),
+                &AtomicBool::new(false),
+                &AtomicBool::new(false),
+            );
             assert!(result.is_err(), "{events}");
         }
     }
@@ -715,6 +949,7 @@ mod tests {
             "Hello.",
             TranslationDirection::EnJa,
             cancel,
+            &|| {},
         )
     }
 

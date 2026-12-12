@@ -3,26 +3,26 @@
 | パス | 内容 |
 | --- | --- |
 | `scripts/windows/build.ps1` | `cargo build` (`--release` / `-r` 可。それ以外の引数はエラー) |
-| `scripts/windows/check.ps1` | 品質チェック一式 (画面のビルドを含む) |
+| `scripts/windows/check.ps1` | 品質チェック一式 (画面のビルドを含む)。`-Quick` で `origin/develop` からの変更に関係するレーンだけを実行する ([品質チェック](quality.md)) |
 | `scripts/windows/format.ps1` | `cargo fmt` |
 | `scripts/windows/clippy.ps1` | Clippy |
 | `scripts/windows/test.ps1` | `cargo test --all-targets` と `cargo test --doc` |
 | `scripts/windows/check-pre-commit.ps1` | `pre-commit` フック用の軽量チェック (`cargo fmt --check`) |
 | `scripts/windows/install-hooks.ps1` | Git フック (`scripts/git/hooks/`) を有効にする。`pre-commit` が `cargo fmt --check`、`pre-push` が push 前に `check.ps1` を実行する (省略する場合は `LOKUTRANS_SKIP_HOOK=1` または `--no-verify`) |
 | `scripts/windows/uninstall-hooks.ps1` | `install-hooks.ps1` で有効にした Git フックを無効にする |
-| `scripts/windows/build-msi.ps1` | `dist` プロファイルでビルドし MSI を作成 |
+| `scripts/windows/build-msi.ps1` | `dist` プロファイルでビルドし MSI を作成。作成後に `verify-msi.ps1` と同じ検証をする (`-SkipVerify` で省く) |
+| `scripts/windows/verify-msi.ps1` | ビルド済み MSI のメタデータと同梱ファイルの検証 (`-MsiPath` で対象を指定、`-SkipExtract` で展開の検証を省く) |
 | `scripts/windows/build-portable.ps1` | `dist` プロファイルでビルドしポータブル ZIP を作成 |
 | `scripts/windows/fetch-pdfium.ps1` | 固定版の `pdfium.dll` を取得し、`{target}/debug` と `{target}/release` へ置く (開発時に PDF の翻訳を動かすため) |
 | `scripts/windows/fetch-llama.ps1` | 固定版の llama.cpp (`llama-server.exe` と DLL) を取得し、`{target}/debug/llama` と `{target}/release/llama` へ置く (開発時に Hy-MT3 で翻訳するため) |
 | `scripts/windows/release.ps1` | リリース手順の一括実行 (バージョン更新 / 品質チェック / MSI / ポータブル ZIP) |
-| `scripts/convert-models.py` | 元 FuguMT を CTranslate2 形式へ変換してローカルへ配置 (`uv run scripts/convert-models.py`) |
 | `scripts/make-icon.py` | アプリアイコンと MSI 用ビットマップ (`assets/`) の再生成 (`uv run scripts/make-icon.py`) |
 
-`scripts/common/` は上記スクリプトから読む共通ヘルパーです (プロジェクトルート移動、外部コマンドの終了コード検証、バージョン更新、WiX 検証、`cargo-deny` 呼び出し、`deny.toml` と `about.toml` の許可ライセンスの一致検証、`native-notices.txt` の版の検証、画面 (`crates/lokutrans/ui/`) のビルド (cargo を呼ぶスクリプトはどれも先に行う)、更新アセットへの minisign 署名と検証、Cargo target / host triple の解決、`THIRD_PARTY_NOTICES` の生成、利用者向けドキュメントの mdBook ビルドと WiX 断片の生成、PDFium と llama.cpp の取得と検証、OpenMP ランタイム (`vcomp140.dll`) の検出と署名確認、ダブルクリック時の待機など)。`scripts/templates/` は `THIRD_PARTY_NOTICES` の雛形と、cargo-about が扱わない素材の表示です。
+`scripts/common/` は上記スクリプトから読む共通ヘルパーです (プロジェクトルート移動、実行中のコンソールの出力の UTF-8 化 (`console-encoding.ps1`。pwsh は既定でコンソールのコードページ (CP932) で外部コマンドの出力を読むため、cargo・pnpm の日本語や Git フックの出力が化けるのを防ぐ)、外部コマンドの終了コード検証、バージョン更新、WiX 検証、MSI の検証 (`verify-msi.ps1`)、品質チェックのレーンの並列実行 (`parallel.ps1`) と変更ファイルからの絞り込み (`changed-files.ps1`)、`cargo-deny` 呼び出し、`deny.toml` と `about.toml` の許可ライセンスの一致検証、`native-notices.txt` の版の検証、画面 (`crates/lokutrans/ui/`) のビルド (cargo を呼ぶスクリプトはどれも先に行う)、更新アセットへの minisign 署名と検証、Cargo target / host triple の解決、`THIRD_PARTY_NOTICES` の生成、利用者向けドキュメントの mdBook ビルドと WiX 断片の生成、PDFium と llama.cpp の取得と検証、OpenMP ランタイム (`vcomp140.dll`) の検出と署名確認、ダブルクリック時の待機など)。`scripts/templates/` は `THIRD_PARTY_NOTICES` の雛形と、cargo-about が扱わない素材の表示です。
 
 このページの `{target}` は Cargo の target ディレクトリです。環境変数 `CARGO_TARGET_DIR` → Cargo の設定の `build.target-dir` (親ディレクトリの `.cargo/config.toml` を含む。`cargo metadata` で読む) → プロジェクト直下の `target` の順に決めます (`scripts/common/cargo-target.ps1`)。`-SkipBuild` で再利用する成果物と、`release.ps1` が署名するアセットも同じ場所から探すため、一連の作業では `CARGO_TARGET_DIR` を同じ値にしてください。
 
-`build-msi.ps1` の出力先は `{target}/wix/lokutrans-{version}-{arch}.msi` です (そこに MSI が無ければ失敗します)。本体と更新プログラムは `cargo build --profile dist --locked -p lokutrans -p lokutrans-updater` で先にビルドし、`cargo wix` には `--no-build` を渡します (`cargo wix` は本体のパッケージしかビルドしないため)。既存の `{target}/dist/*.exe` から MSI だけ作る場合は `-SkipBuild` を付けます。WiX ソースは [`wix/main.wxs`](../../wix/main.wxs)、日本語文字列は [`wix/ja-jp.wxl`](../../wix/ja-jp.wxl) です。バナーと Welcome / Exit 背景は `assets/wix-banner.bmp` / `assets/wix-dialog.bmp` で、`scripts/make-icon.py` から再生成できます。インストーラーは perUser で、既定の配置先は `%LOCALAPPDATA%\lokutrans` です。実行ファイルは `bin\lokutrans.exe`・`bin\lokutrans-updater.exe` (更新プログラム)・`bin\pdfium.dll`・`bin\vcomp140.dll`・`bin\llama\` (Hy-MT3 の推論に使う llama.cpp)、同梱文書は `LICENSE` / `THIRD_PARTY_NOTICES` / `docs\` (利用者向けドキュメント) で、スタートメニューに「Lokutrans」と「Lokutrans ドキュメント」(`docs\index.html`) を追加します。
+`build-msi.ps1` の出力先は `{target}/wix/lokutrans-{version}-{arch}.msi` です (そこに MSI が無ければ失敗します)。本体と更新プログラムは `cargo build --profile dist --locked -p lokutrans -p lokutrans-updater` で先にビルドし、`cargo wix` には `--no-build` を渡します (`cargo wix` は本体のパッケージしかビルドしないため)。既存の `{target}/dist/*.exe` から MSI だけ作る場合は `-SkipBuild` を付けます。作成後は `scripts/common/verify-msi.ps1` が、`crates/lokutrans/Cargo.toml` の `upgrade-guid` と `wix/main.wxs` の `UpgradeCode` の一致、MSI の ProductName・ProductVersion (ワークスペースの版)・Manufacturer・言語・UpgradeCode・perUser・Platform (x64)・Feature、同梱ファイル (下の一覧と `$LlamaRuntimeFiles`、`docs/user/SUMMARY.md` の各ページ) を確かめ、管理インストール (`msiexec /a`。インストールはしない) で一時フォルダへ展開して、実行ファイルの大きさ・PE のマシン種別 (x64)・`THIRD_PARTY_NOTICES` の見出しを確かめます。`build-msi.ps1` からは今回書き出した MSI のパスを渡し、`THIRD_PARTY_NOTICES` が今回の生成物と一致することも確かめます (`-CompareNotices`。単独の `verify-msi.ps1` は別時点の MSI を検証し得るため比べません)。利用者向けドキュメントのページを足したら、同ファイルの `$MsiRequiredDocPages` にも足してください。WiX ソースは [`wix/main.wxs`](../../wix/main.wxs)、日本語文字列は [`wix/ja-jp.wxl`](../../wix/ja-jp.wxl) です。バナーと Welcome / Exit 背景は `assets/wix-banner.bmp` / `assets/wix-dialog.bmp` で、`scripts/make-icon.py` から再生成できます。インストーラーは perUser で、既定の配置先は `%LOCALAPPDATA%\lokutrans` です。実行ファイルは `bin\lokutrans.exe`・`bin\lokutrans-updater.exe` (更新プログラム)・`bin\pdfium.dll`・`bin\vcomp140.dll`・`bin\llama\` (Hy-MT3 の推論に使う llama.cpp)、同梱文書は `LICENSE` / `THIRD_PARTY_NOTICES` / `docs\` (利用者向けドキュメント) で、スタートメニューに「Lokutrans」と「Lokutrans ドキュメント」(`docs\index.html`) を追加します。
 
 `build-portable.ps1` の出力先は次のとおりです。
 
@@ -35,14 +35,14 @@
 
 ## Python スクリプトの依存
 
-`scripts/*.py` は [uv](https://docs.astral.sh/uv/) で実行します。依存は各スクリプト冒頭の [PEP 723](https://peps.python.org/pep-0723/) メタデータ (`# /// script` ブロック) に書き、requirements ファイルや仮想環境の手作業の用意は要りません。
+`scripts/make-icon.py` は [uv](https://docs.astral.sh/uv/) で実行します。依存はスクリプト冒頭の [PEP 723](https://peps.python.org/pep-0723/) メタデータ (`# /// script` ブロック) に書き、requirements ファイルや仮想環境の手作業の用意は要りません。
 
 | 項目 | 内容 |
 | :--- | :--- |
 | 直接依存 | `==` で版を固定する |
 | 間接依存 | `[tool.uv]` の `exclude-newer` で、解決に使う公開日の上限を固定する。上限を動かすと間接依存も更新される |
 | Python | `requires-python` の範囲で uv が用意する |
-| 更新 | 版と `exclude-newer` を同時に書き換え、`make-icon.py` なら `assets/` に差分が出ないこと、`convert-models.py` なら変換が最後まで通ることを確かめる |
+| 更新 | 版と `exclude-newer` を同時に書き換え、`assets/` に差分が出ないことを確かめる |
 
 `make-icon.py` は固定した Pillow で、コミット済みの `assets/` と同一のバイト列を出力します。
 
@@ -56,7 +56,7 @@ MSI とポータブル ZIP には、`LICENSE`・`THIRD_PARTY_NOTICES`・利用�
 | 利用者向けドキュメントの原稿 | `docs/user/` (設定 [`book.toml`](../user/book.toml)、目次 [`SUMMARY.md`](../user/SUMMARY.md)、表紙 `introduction.md`) |
 | 生成 | `scripts/common/build-user-docs.ps1`。出力は `target/user-docs/` (`CARGO_TARGET_DIR` に依らずプロジェクト直下) |
 | mdBook の版 | `build-user-docs.ps1` の `$UserDocsMdBookVersion` に固定し、異なる版では失敗する (0.5 以降は静的ファイル名にハッシュが付き、版で出力が変わるため)。版の指定はこの定数だけに置き、他の文書には書かない |
-| 変更履歴ページ | 原稿を `target/user-docs-src/` へ複製し、`changelog.md` を `CHANGELOG.md` の内容で置き換えてからビルドする。先頭の記載規約 (開発者向け) は除く。`docs/user/...` へのリンクは本のページへ書き換え、本に含めない相対リンクはリンクを外す。箇条書きは「。」の位置で折り返す |
+| 変更履歴ページ | 原稿を `target/user-docs-src/` へ複製し、`changelog.md` を `CHANGELOG.md` の内容で置き換えてからビルドする。最初のバージョン見出しより前 (形式の説明と書き方への案内。開発者向け) は除く。`docs/user/...` へのリンクは本のページへ書き換え、本に含めない相対リンクはリンクを外す。箇条書きは「。」の位置で折り返す |
 | リンク検証 | 出力 HTML の相対リンクについて、リンク先ファイルとアンカーが存在しなければ失敗する |
 | MSI への収録 | ファイル名が版で変わるため、出力から WiX 断片 `{target}/wix/user-docs.wxs` (ComponentGroup `UserDocs`) を生成し、`cargo wix` に `-I` で渡す。perUser 構成のため、ディレクトリごとに HKCU の値を KeyPath とする Component を作る |
 

@@ -65,6 +65,13 @@ impl Granularity {
         }
     }
 
+    /// 区切りの無い長い節を強制的に分けるか
+    ///
+    /// 文脈の上限を超えると推論が失敗する LLM だけが分ける
+    const fn forces_split(self) -> bool {
+        matches!(self, Self::Paragraph)
+    }
+
     /// 複製 1 つが一度に推論する件数と目安文字数
     const fn batch_limits(self) -> (usize, usize) {
         match self {
@@ -573,6 +580,7 @@ fn translate_group(
     let plan = SegmentPlan::new(
         &protected_sentences,
         granularity.split_tokens(),
+        granularity.forces_split(),
         |sentence| backend.count_tokens(direction, sentence),
     );
     let pieces = plan.pieces();

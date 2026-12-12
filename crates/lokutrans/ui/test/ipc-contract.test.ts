@@ -60,6 +60,15 @@ describe("call", () => {
       [{ cmd: "pick_files" }, { cmd: "translate_files", fresh: true }, { cmd: "set_beam_size", beamSize: 6 }],
     );
   });
+
+  it("引数に cmd があっても操作の名前を上書きさせない", () => {
+    const sent = captureIpc();
+    call("x", { cmd: "y", fresh: true });
+    assert.deepEqual(
+      sent.map((message) => JSON.parse(message) as unknown),
+      [{ cmd: "x", fresh: true }],
+    );
+  });
 });
 
 describe("connect", () => {

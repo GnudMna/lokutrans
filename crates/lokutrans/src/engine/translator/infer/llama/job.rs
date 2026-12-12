@@ -2,7 +2,10 @@
 //!
 //! 本体が異常終了してもハンドルの解放で OS が子プロセスを止め、`llama-server` とモデルのメモリが残らないようにする
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "子プロセスを止めるジョブオブジェクト (Win32)。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 use std::io;
 use std::os::windows::io::AsRawHandle;

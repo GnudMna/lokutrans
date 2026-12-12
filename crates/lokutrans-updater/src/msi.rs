@@ -3,7 +3,10 @@
 //! インストーラーの画面は出さない (`/qn`)。進捗と結果は更新プログラムの画面に表示する
 //! インストール先 (`APPLICATIONFOLDER`) は、導入済みの製品から読んだものを引き継ぐ
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "導入済みの製品のインストール先の取得 (Msi API)。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};

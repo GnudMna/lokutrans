@@ -604,6 +604,23 @@ fn inference_path_flags_unsplittable_long_sentence() {
     assert_eq!(output.truncated_sentences, 1);
 }
 
+/// 段落ごとの単位では、区切りの無い長い段落を強制的に分けて送ること
+///
+/// 分けた断片はどれも文脈に収まる上限以内で、つなぐと元の段落に戻る
+#[test]
+fn paragraph_granularity_force_splits_unsplittable_paragraph() {
+    let mut backend = MockBackend::new(MockFail::None);
+    backend.granularity = Granularity::Paragraph;
+    let text = "あ".repeat(2_500);
+    infer(&text, DirectionMode::JaEn, &mut backend).expect("ok");
+
+    let sent: Vec<&String> = backend.seen_batches.iter().flat_map(|(_, b)| b).collect();
+    assert!(sent.len() >= 3);
+    assert!(sent.iter().all(|piece| estimate_spm_tokens(piece) <= 1_024));
+    let joined: String = sent.iter().map(|piece| piece.as_str()).collect();
+    assert_eq!(joined, text);
+}
+
 /// 切れを返す推論では、固定の上限を超える長い訳でも警告しないこと
 #[test]
 fn inference_path_ignores_fixed_limits_when_backend_reports_truncation() {

@@ -1,12 +1,15 @@
 # ========================================================================
 # Script Name : wait-if-double-clicked.ps1
 # Description : エクスプローラーからのダブルクリック実行時にウィンドウを開いたままにする
+#               実行中はコンソールの出力を UTF-8 にして日本語の化けを防ぎ、終了時に呼び出し前のエンコーディングへ戻す
 # Usage       : . (Join-Path $PSScriptRoot '..\common\wait-if-double-clicked.ps1')
 #               Invoke-ScriptMain { ... }
 # Requires    : PowerShell 7.0+
 # ========================================================================
 
 #requires -Version 7.0
+
+. (Join-Path $PSScriptRoot 'console-encoding.ps1')
 
 # pwsh がスクリプトファイル実行用に起動されたか (対話セッションで .\script.ps1 した場合は false)
 function Test-StartedAsFileInvocation {
@@ -76,6 +79,10 @@ function Invoke-ScriptMain {
     # カレントディレクトリはセッション全体で共有されるため、終了時に呼び出し元へ戻す
     Push-Location
 
+    # pwsh は既定でコンソールのコードページ (CP932) で外部コマンドの出力を読むため、
+    # UTF-8 で出力する cargo / pnpm / node の日本語が化ける。実行中だけ UTF-8 にする
+    $originalEncoding = Set-Utf8ConsoleEncoding
+
     try {
         # StrictMode 下の未設定参照エラーと、直前コマンドの終了コード混入を防ぐ
         $global:LASTEXITCODE = 0
@@ -97,6 +104,7 @@ function Invoke-ScriptMain {
         }
     } finally {
         Pop-Location
+        Restore-ConsoleEncoding -Previous $originalEncoding
         Wait-IfDoubleClicked
     }
 

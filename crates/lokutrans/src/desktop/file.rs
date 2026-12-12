@@ -1,8 +1,8 @@
 //! ファイル翻訳 (PDF・テキスト・Markdown・字幕・HTML・Word) の依頼と進行状態
 //!
 //! 選んだファイル (複数可)・進行中ジョブ・結果を `FileSession` に置き、別スレッドで 1 つずつ
-//! `translate_pdf` / `translate_text_file` / `translate_html_file` / `translate_word_file` を回す (起床は呼び出し側が渡す)。
-//! 推論スレッドはテキスト翻訳と共有するため、ファイル翻訳中はテキスト翻訳とモデル再取得を受け付けない。
+//! `translate_pdf` / `translate_text_file` / `translate_html_file` / `translate_word_file` を回す (起床は呼び出し側が渡す)
+//! 推論スレッドはテキスト翻訳と共有するため、ファイル翻訳中はテキスト翻訳とモデル再取得を受け付けない
 //! 選択・保存先は `inputs`、ジョブは `job`、画面に出す文言は `labels` に置く
 
 mod inputs;

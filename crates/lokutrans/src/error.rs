@@ -439,8 +439,9 @@ pub fn format_bytes(bytes: u64) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use std::path::Path;
+
+    use super::*;
 
     /// 取り消しとディスク不足を種類で見分けられること
     #[test]

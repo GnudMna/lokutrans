@@ -1,6 +1,6 @@
 //! 翻訳ウィンドウ (tao) と、その中の WebView2 (wry)
 //!
-//! 位置は物理ピクセル、サイズは論理ポイントの `WindowGeometry` で保存し、どのモニタからも外れていれば中央へ戻す。
+//! 位置は物理ピクセル、サイズは論理ポイントの `WindowGeometry` で保存し、どのモニタからも外れていれば中央へ戻す
 //! 履歴・用語集・設定はこのウィンドウの中の画面として開く
 
 use lokutrans::{APP_NAME, AppConfig, ColorScheme, WindowGeometry};
@@ -206,7 +206,7 @@ fn build_webview(
     WebViewBuilder::new_with_web_context(context)
         .with_custom_protocol(SCHEME.to_owned(), |_, request| assets::respond(&request))
         .with_url(MAIN_URL)
-        // 埋め込んだ画面の外 (落としたファイルやリンク先) へは移らず、新しいウィンドウも開かない。
+        // 埋め込んだ画面の外 (落としたファイルやリンク先) へは移らず、新しいウィンドウも開かない
         // 外部のページは画面から IPC で頼み、決まった URL だけをブラウザで開く
         .with_navigation_handler(|url| assets::is_embedded_url(&url))
         .with_new_window_req_handler(|url, _| {

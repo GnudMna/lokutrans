@@ -74,7 +74,7 @@ impl InputHints {
 impl Controller {
     /// 入力欄から決まる案内を作り直す
     ///
-    /// 全文の言語判定と文の走査は重いので、打鍵が続いている間は前の案内のまま待つ。
+    /// 全文の言語判定と文の走査は重いので、打鍵が続いている間は前の案内のまま待つ
     /// 方向が変わったときは待たずに作り直す
     pub(super) fn refresh_hints(&mut self) {
         let multilingual = self.config.model.uses_llama();

@@ -42,6 +42,9 @@ pub enum BundledDocument {
 impl BundledDocument {
     /// 配布フォルダの直下からの相対パス
     ///
+    /// # Arguments
+    /// * `self` - 同梱ドキュメントの種類
+    ///
     /// # Returns
     /// * `&'static str` - `/` 区切りの相対パス
     #[must_use]
@@ -54,6 +57,9 @@ impl BundledDocument {
     }
 
     /// 同梱先を探し、実在するファイルのパスを返す
+    ///
+    /// # Arguments
+    /// * `self` - 同梱ドキュメントの種類
     ///
     /// # Returns
     /// * `Option<PathBuf>` - 見つかったパス。同梱されていなければ `None`
@@ -99,6 +105,9 @@ impl BundledDocument {
     /// # Arguments
     /// * `path` - `locate` が返したパス
     ///
+    /// # Returns
+    /// * `io::Result<()>` - 成功時は `()`
+    ///
     /// # Errors
     /// システムフォルダを取得できない、またはプロセスを起動できない場合
     pub fn open(self, path: &Path) -> io::Result<()> {
@@ -120,6 +129,9 @@ impl BundledDocument {
 ///
 /// # Arguments
 /// * `path` - 開くファイル
+///
+/// # Returns
+/// * `io::Result<()>` - 成功時は `()`
 ///
 /// # Errors
 /// システムフォルダを取得できない、またはプロセスを起動できない場合
@@ -151,6 +163,9 @@ fn spawn_explorer(path: &Path) -> io::Result<()> {
 /// # Arguments
 /// * `url` - 開くページ
 ///
+/// # Returns
+/// * `io::Result<()>` - 成功時は `()`
+///
 /// # Errors
 /// `https://` で始まらない、システムフォルダを取得できない、またはプロセスを起動できない場合
 pub fn open_web_page(url: &str) -> io::Result<()> {
@@ -170,6 +185,9 @@ pub fn open_web_page(url: &str) -> io::Result<()> {
 ///
 /// # Arguments
 /// * `path` - 選ぶファイル
+///
+/// # Returns
+/// * `io::Result<()>` - 成功時は `()`
 ///
 /// # Errors
 /// システムフォルダを取得できない、またはプロセスを起動できない場合

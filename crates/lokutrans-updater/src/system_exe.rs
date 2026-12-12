@@ -3,7 +3,10 @@
 //! `PATH` やアプリと同じフォルダに置かれた同名ファイルを起動しないよう、
 //! `msiexec` などはシステムフォルダ配下のフルパスで呼ぶ
 
-#![expect(unsafe_code)]
+#![expect(
+    unsafe_code,
+    reason = "システムフォルダの取得 (Win32)。docs/dev/quality.md の Lint 方針で許可"
+)]
 
 use std::ffi::OsString;
 use std::io;
@@ -22,6 +25,9 @@ use windows::Win32::System::SystemInformation::{GetSystemDirectoryW, GetSystemWi
 /// # Arguments
 /// * `file_name` - 実行ファイル名 (例: `cmd.exe`)
 ///
+/// # Returns
+/// * `io::Result<PathBuf>` - 実行ファイルのフルパス
+///
 /// # Errors
 /// システムフォルダを取得できない場合
 pub fn system32_exe(file_name: &str) -> io::Result<PathBuf> {
@@ -36,6 +42,9 @@ pub fn system32_exe(file_name: &str) -> io::Result<PathBuf> {
 ///
 /// # Arguments
 /// * `file_name` - 実行ファイル名 (例: `explorer.exe`)
+///
+/// # Returns
+/// * `io::Result<PathBuf>` - 実行ファイルのフルパス
 ///
 /// # Errors
 /// Windows フォルダを取得できない場合

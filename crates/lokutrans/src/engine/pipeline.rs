@@ -264,13 +264,9 @@ pub fn run<H: FileHandler>(
             rendered.push((path, bytes));
         }
     }
-    // 利用者のファイルを置き換える書き込みは最後にし、後続の失敗で上書き済みのファイルを失わない
-    let mut order: Vec<usize> = (0..rendered.len()).collect();
-    order.sort_by_key(|&index| output.destination.may_replace(&rendered[index].0));
     let mut written = Vec::new();
-    for index in order {
-        let (path, bytes) = &rendered[index];
-        if let Err(error) = store(path, bytes, output.destination.may_replace(path)) {
+    for (path, bytes) in &rendered {
+        if let Err(error) = store(path, bytes) {
             // 失敗した実行の結果に載らない新規ファイルを残さない
             for created in &written {
                 crate::persist::remove_file_best_effort(created);

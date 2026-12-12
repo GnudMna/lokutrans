@@ -97,7 +97,7 @@ pub struct PinnedFile {
 pub enum TokenizerSpec {
     /// `CTranslate2` の既定の配置から自動で選ぶ。入力の末尾に `</s>` を付ける
     ///
-    /// `source.spm`+`target.spm` のほか、変換スクリプトが置く `spm.model` も受け付ける
+    /// `source.spm`+`target.spm` のほか、単一の `spm.model` (自前で変換したモデルなど) も受け付ける
     Auto,
     /// 入力側と出力側で別の `SentencePiece` を使う。入力の末尾に `</s>` を付けない
     SentencePiece {

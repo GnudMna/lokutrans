@@ -1,7 +1,7 @@
 //! UI の状態と操作
 //!
-//! 翻訳の依頼・取り消し・差し替え、クリップボード往復、トレイ・ホットキー・翻訳スレッドの通知を扱う。
-//! メインスレッドだけで動かし、操作のたびに `publish` で画面へ状態を送る。
+//! 翻訳の依頼・取り消し・差し替え、クリップボード往復、トレイ・ホットキー・翻訳スレッドの通知を扱う
+//! メインスレッドだけで動かし、操作のたびに `publish` で画面へ状態を送る
 //! 翻訳とモデルは `translate`、ファイル翻訳は `file`、画面の切り替えは `page`、履歴の画面は `history`、
 //! 用語集の画面は `glossary`、設定画面は `settings`、保存と通知は `persist`、
 //! 起動時の準備は `startup`、画面からの個別の操作は `input`、入力欄の案内は `hints`、
@@ -381,7 +381,7 @@ impl Controller {
         match message {
             // 読み込み直後 (再読み込みを含む) は、変わっていなくても状態を送り直す
             UiMessage::Ready => self.published = None,
-            UiMessage::SetInput { text } => self.set_input(text),
+            UiMessage::SetInput { text, input_rev } => self.set_input(text, input_rev),
             UiMessage::Translate { text } => self.translate_input(text),
             UiMessage::CancelTranslate => self.cancel_translate(),
             UiMessage::SetDirection { mode } => self.set_direction(mode),

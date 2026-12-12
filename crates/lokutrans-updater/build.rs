@@ -23,7 +23,7 @@ const UPDATER_BIN_NAME: &str = "lokutrans-updater";
 const ICON_PATH: &str = "../../assets/icon.ico";
 /// 更新プログラムのマニフェスト
 ///
-/// 更新画面の `TaskDialogIndirect` は Common Controls v6 にしか無い。
+/// 更新画面の `TaskDialogIndirect` は Common Controls v6 にしか無い
 /// 名前に `updater` を含む実行ファイルは、`asInvoker` の指定が無いとインストーラーとみなされ管理者権限を求められる
 const MANIFEST_PATH: &str = "lokutrans-updater.manifest";
 
@@ -42,7 +42,7 @@ fn main() {
 
 /// CRT が静的リンクにならない場合に警告する
 ///
-/// 更新プログラムは `%TEMP%` へ単体でコピーして動かすため、VC++ 再頒布可能パッケージに頼れない。
+/// 更新プログラムは `%TEMP%` へ単体でコピーして動かすため、VC++ 再頒布可能パッケージに頼れない
 /// 環境変数 `RUSTFLAGS` などがあると `.cargo/config.toml` の rustflags は使われないため、原因を示す
 fn warn_if_crt_not_static() {
     let crt_static = env::var("CARGO_CFG_TARGET_FEATURE")
@@ -90,12 +90,16 @@ fn embed_windows_resources() {
 /// # Panics
 /// `OUT_DIR` が無い、公開鍵の形式が不正、または生成ファイルの書き込みに失敗した場合
 fn embed_update_signing_keys() {
-    let out_dir = env::var("OUT_DIR").expect("OUT_DIR");
+    let out_dir = env::var("OUT_DIR").unwrap_or_else(|err| panic!("OUT_DIR が読めません: {err}"));
     let dest = Path::new(&out_dir).join("update_signing_keys.rs");
 
     let mut paths = match fs::read_dir(UPDATE_SIGNING_KEYS_DIR) {
         Ok(entries) => entries
-            .map(|entry| entry.expect("更新署名鍵ディレクトリの列挙").path())
+            .map(|entry| {
+                entry
+                    .unwrap_or_else(|err| panic!("更新署名鍵ディレクトリの列挙に失敗: {err}"))
+                    .path()
+            })
             .filter(|path| path.extension().is_some_and(|ext| ext == "pub"))
             .collect::<Vec<_>>(),
         Err(_) => Vec::new(),
@@ -110,7 +114,8 @@ fn embed_update_signing_keys() {
     for path in &paths {
         println!("cargo:rerun-if-changed={}", path.display());
         let key = read_minisign_public_key(path);
-        writeln!(source, "    \"{key}\",").expect("write key");
+        writeln!(source, "    \"{key}\",")
+            .unwrap_or_else(|err| panic!("公開鍵の一覧の組み立てに失敗: {err}"));
     }
     source.push_str(
         "];

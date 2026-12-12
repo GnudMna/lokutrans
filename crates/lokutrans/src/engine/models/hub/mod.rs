@@ -169,6 +169,9 @@ pub fn is_safe_hub_filename(name: &str) -> bool {
 /// * `on_progress` - 書き込み進捗
 /// * `cancel` - 取り消し印
 ///
+/// # Returns
+/// * `Result<(), Error>` - 成功時は `()`
+///
 /// # Errors
 /// 通信・保存・サイズ不一致・ハッシュ不一致・取り消しのいずれか
 pub fn download_snapshot(

@@ -33,6 +33,9 @@ wix/*
 # Claude Code (個人設定はリポジトリに含めない)
 .claude/settings.local.json
 
+# pnpm ワークスペース (直下の検査用の依存)
+/node_modules/
+
 # WebView 版 UI (フロントエンドの依存とビルド成果物)
 /crates/lokutrans/ui/node_modules/
 /crates/lokutrans/ui/dist/
