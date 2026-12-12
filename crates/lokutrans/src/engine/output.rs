@@ -27,28 +27,6 @@ pub enum OutputDestination {
     ///
     /// 複数のファイルをまとめて訳すときに、保存先を 1 つのフォルダへそろえるために使う
     Directory(PathBuf),
-    /// 指定したパスへ保存する (既存なら上書きする)
-    ///
-    /// 訳したものと並べたものの両方を保存するときは、訳したものがこのパスになり、
-    /// 並べたものは `名前.ja.side-by-side.pdf` のように隣へ保存する (同名があれば番号を付ける)
-    Path(PathBuf),
-}
-
-impl OutputDestination {
-    /// 保存先のパスの既存ファイルを、置き換えてよいか
-    ///
-    /// 利用者が指定したパスだけが対象で、番号を付けて空きを選んだパスは、決めてから書くまでに
-    /// 別のファイルができていても置き換えない
-    ///
-    /// # Arguments
-    /// * `path` - これから書くパス
-    ///
-    /// # Returns
-    /// * `bool` - 利用者が指定したパスそのものなら `true`
-    #[must_use]
-    pub fn may_replace(&self, path: &Path) -> bool {
-        matches!(self, Self::Path(chosen) if chosen == path)
-    }
 }
 
 /// 訳したファイルの保存先と出力形式
@@ -72,23 +50,6 @@ pub struct OutputPaths {
 // ======================================================================
 // パブリック関数
 // ======================================================================
-
-/// 既存のファイルと重ならない保存先を返す
-///
-/// `name.ja.pdf` があれば `name.ja (2).pdf`、`name.ja (3).pdf` と番号を上げる
-///
-/// # Arguments
-/// * `path` - 希望の保存先
-///
-/// # Returns
-/// * `PathBuf` - まだ存在しないパス
-#[must_use]
-pub fn unique_path(path: &Path) -> PathBuf {
-    (1_u32..=MAX_NUMBERED_COPIES)
-        .map(|number| numbered(path, number))
-        .find(|candidate| !candidate.exists())
-        .unwrap_or_else(|| path.to_path_buf())
-}
 
 /// 番号を付けたパスを返す (1 は元のまま)
 ///
@@ -145,8 +106,7 @@ pub(crate) fn tagged_path(path: &Path, tag: &str, fallback_extension: &str) -> P
 
 /// 出力形式と保存先から、保存するファイルのパスを決める
 ///
-/// 元のファイルの隣やフォルダへ保存するときは、どのファイルも重ならない番号をそろえて付ける
-/// 指定したパスへ両方を保存するときは、そのパスを訳文にし、並べたファイルは隣へ番号を付けて置く
+/// どのファイルも重ならない番号をそろえて付ける
 ///
 /// # Arguments
 /// * `destination` - 保存先
@@ -168,20 +128,6 @@ pub fn resolve_outputs(
             let name = default.file_name().unwrap_or_default();
             numbered_outputs(&dir.join(name), layout, &side_by_side_path)
         }
-        OutputDestination::Path(path) => match layout {
-            FileLayout::Translated => OutputPaths {
-                translated: Some(path.clone()),
-                side_by_side: None,
-            },
-            FileLayout::SideBySide => OutputPaths {
-                translated: None,
-                side_by_side: Some(path.clone()),
-            },
-            FileLayout::Both => OutputPaths {
-                translated: Some(path.clone()),
-                side_by_side: Some(unique_path(&side_by_side_path(path))),
-            },
-        },
     }
 }
 
@@ -234,23 +180,7 @@ fn numbered_outputs(
 
 #[cfg(test)]
 mod tests {
-    use std::fs;
-
     use super::*;
-    use crate::test_support::TempDir;
-
-    /// 同名のファイルがあれば番号を付けること
-    #[test]
-    fn unique_path_numbers_existing_files() {
-        let guard = TempDir::new("output-unique");
-        let path = guard.path().join("spec.ja.pdf");
-        assert_eq!(unique_path(&path), path);
-        fs::write(&path, b"x").expect("write");
-        let second = guard.path().join("spec.ja (2).pdf");
-        assert_eq!(unique_path(&path), second);
-        fs::write(&second, b"x").expect("write");
-        assert_eq!(unique_path(&path), guard.path().join("spec.ja (3).pdf"));
-    }
 
     /// 番号 1 は元のパスのままにし、2 以降は拡張子の前に付けること
     #[test]
