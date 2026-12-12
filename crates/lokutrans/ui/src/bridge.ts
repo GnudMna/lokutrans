@@ -15,7 +15,7 @@ declare global {
 
 /** バックエンドへ操作を送る */
 export function call(command: string, args?: Record<string, unknown>) {
-  window.ipc.postMessage(JSON.stringify({ cmd: command, ...args }));
+  window.ipc.postMessage(JSON.stringify({ ...args, cmd: command }));
 }
 
 /**
