@@ -5,7 +5,8 @@
 use std::env;
 use std::fmt::Write;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 #[cfg(not(windows))]
 compile_error!("lokutrans は Windows 専用です");
@@ -19,6 +20,7 @@ fn main() {
     warn_if_crt_not_static();
     embed_windows_resources();
     embed_ui_assets();
+    warn_if_ui_dist_stale();
 }
 
 /// CRT が静的リンクにならない場合に警告する
@@ -109,11 +111,63 @@ fn embed_ui_assets() {
     });
 }
 
+/// 画面の入力 (`ui/` 配下のソース・設定) が `ui/dist` より新しければ警告する
+///
+/// 画面の自動再ビルドは Claude Code の Stop フックにしかなく、手で実行した cargo や
+/// ブランチの切り替えのあとでは古い画面が埋め込まれるため、気付けるようにする。
+/// 入力を `rerun-if-changed` に登録するので、画面を直すだけでも build.rs が再実行される
+fn warn_if_ui_dist_stale() {
+    const INPUTS: [&str; 6] = [
+        "ui/src",
+        "ui/index.html",
+        "ui/vite.config.ts",
+        "ui/package.json",
+        "ui/tsconfig.json",
+        "ui/tsconfig.node.json",
+    ];
+    // ロックファイルは pnpm ワークスペースのルート (リポジトリ直下) にある
+    const LOCKFILE: &str = "../../pnpm-lock.yaml";
+
+    let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut newest: Option<(SystemTime, PathBuf)> = None;
+    for input in INPUTS.iter().copied().chain([LOCKFILE]) {
+        let path = manifest_dir.join(input);
+        println!("cargo:rerun-if-changed={}", path.display());
+        let mut files = Vec::new();
+        if path.is_dir() {
+            collect_files(&path, &mut files);
+        } else if path.is_file() {
+            files.push(path);
+        }
+        for file in files {
+            let Ok(modified) = fs::metadata(&file).and_then(|meta| meta.modified()) else {
+                continue;
+            };
+            if newest.as_ref().is_none_or(|(time, _)| modified > *time) {
+                newest = Some((modified, file));
+            }
+        }
+    }
+
+    let dist_index = manifest_dir.join("ui/dist/index.html");
+    let Ok(dist_time) = fs::metadata(&dist_index).and_then(|meta| meta.modified()) else {
+        return;
+    };
+    if let Some((time, path)) = newest
+        && time > dist_time
+    {
+        println!(
+            "cargo:warning=画面のソースが ui/dist より新しいため、古い画面が埋め込まれます ({})。crates/lokutrans/ui/ で pnpm run build を実行してください",
+            path.display()
+        );
+    }
+}
+
 /// ディレクトリ配下のファイルを再帰的に集める
 ///
 /// # Panics
 /// ディレクトリを列挙できない場合
-fn collect_files(dir: &Path, files: &mut Vec<std::path::PathBuf>) {
+fn collect_files(dir: &Path, files: &mut Vec<PathBuf>) {
     for entry in
         fs::read_dir(dir).unwrap_or_else(|err| panic!("{} の列挙に失敗: {err}", dir.display()))
     {

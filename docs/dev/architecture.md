@@ -6,7 +6,7 @@
 crates/
   lokutrans/           本体
     Cargo.toml         本体のパッケージ (依存は `workspace = true` で参照。MSI の設定 `[package.metadata.wix]`)
-    build.rs           Windows リソース・画面 (`ui/dist`) の埋め込み・静的 CRT が外れた場合の警告
+    build.rs           Windows リソース・画面 (`ui/dist`) の埋め込み・画面のソースが `ui/dist` より新しい場合と静的 CRT が外れた場合の警告
     src/
       main.rs          バイナリ。単一インスタンス、ログ、UI の起動
       lib.rs           ライブラリ。設定・パス・ログ・ホットキー・自動起動

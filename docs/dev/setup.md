@@ -58,7 +58,7 @@ Windows では CTranslate2 に合わせて静的 CRT (`crt-static`) でリンク
 
 ### 画面
 
-UI の画面 ([アーキテクチャ](architecture.md#ui)) は `crates/lokutrans/ui/` の Vite + TypeScript です。画面 (`ui/dist`) は build.rs が exe へ埋め込むため、`cargo build` / `cargo test` / `cargo clippy` の前に `crates/lokutrans/ui/` でビルドしてください (無いと build.rs が止まります。`scripts/windows/` のスクリプトは先にビルドします)。画面だけを直したときも、`pnpm run build` のあとに `cargo build` し直します (`ui/dist` の変更で build.rs が再実行されます)。
+UI の画面 ([アーキテクチャ](architecture.md#ui)) は `crates/lokutrans/ui/` の Vite + TypeScript です。画面 (`ui/dist`) は build.rs が exe へ埋め込むため、`cargo build` / `cargo test` / `cargo clippy` の前に `crates/lokutrans/ui/` でビルドしてください (無いと build.rs が止まります。`scripts/windows/` のスクリプトは先にビルドします)。画面だけを直したときも、`pnpm run build` のあとに `cargo build` し直します (`ui/dist` の変更で build.rs が再実行されます)。`ui/` のソースが `ui/dist` より新しいまま cargo を実行すると、build.rs が「古い画面が埋め込まれる」という警告 (`cargo:warning`) を出します。手で実行した cargo やブランチの切り替えのあとでも気付けます。
 
 ```powershell
 cd crates/lokutrans/ui
