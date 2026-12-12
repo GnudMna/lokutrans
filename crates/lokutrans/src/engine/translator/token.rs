@@ -61,8 +61,13 @@ pub fn estimate_spm_tokens(text: &str) -> usize {
 pub fn count_long_sentences(text: &str) -> usize {
     let layout = TextLayout::parse(text);
     let sentences = layout.sentences();
-    SegmentPlan::new(&sentences, TRANSLATE_SPLIT_TOKENS, estimate_spm_tokens)
-        .count_oversized(estimate_spm_tokens)
+    SegmentPlan::new(
+        &sentences,
+        TRANSLATE_SPLIT_TOKENS,
+        false,
+        estimate_spm_tokens,
+    )
+    .count_oversized(estimate_spm_tokens)
 }
 
 // ======================================================================
