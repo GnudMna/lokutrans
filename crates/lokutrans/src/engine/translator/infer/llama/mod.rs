@@ -7,12 +7,13 @@
 mod job;
 mod prompt;
 
+use std::collections::VecDeque;
 use std::fmt::Write as _;
 use std::io::{BufRead, BufReader};
 use std::net::{Ipv4Addr, TcpListener};
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStderr, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -54,6 +55,12 @@ const REQUEST_TIMEOUT: Duration = Duration::from_mins(10);
 const CANCEL_POLL: Duration = Duration::from_millis(50);
 /// ポートの取り合いで起動に失敗したときに試す回数
 const START_ATTEMPTS: usize = 2;
+/// 起動失敗のログに残す標準エラー出力の行数
+const STDERR_TAIL_LINES: usize = 20;
+/// 標準エラー出力の 1 行から残す最大の文字数
+const STDERR_LINE_CHARS: usize = 400;
+/// 終了した子プロセスの標準エラー出力を読み終えるまで待つ上限
+const STDERR_DRAIN_WAIT: Duration = Duration::from_millis(500);
 /// 子プロセスにコンソールの窓を出さない (`CREATE_NO_WINDOW`)
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// `llama-server` が API キーを受け取る環境変数名
@@ -74,6 +81,93 @@ pub(super) enum StartError {
     Failed(String),
 }
 
+/// 起動中の標準エラー出力の末尾
+///
+/// 読み出しは終了まで続けてパイプを詰まらせないが、残すのは準備が終わるまでの出力だけにする
+/// 準備後の出力には原文が含まれ得るため、残さず捨てる
+struct StderrTail {
+    lines: Arc<Mutex<VecDeque<String>>>,
+    /// 準備が終わるまで `true`
+    recording: Arc<AtomicBool>,
+    /// 標準エラー出力を読み終えたら `true`
+    done: Arc<AtomicBool>,
+}
+
+impl StderrTail {
+    /// 標準エラー出力を読むスレッドを起動する
+    fn spawn(stderr: Option<ChildStderr>) -> Self {
+        let tail = Self {
+            lines: Arc::new(Mutex::new(VecDeque::new())),
+            recording: Arc::new(AtomicBool::new(true)),
+            done: Arc::new(AtomicBool::new(false)),
+        };
+        let Some(stderr) = stderr else {
+            tail.done.store(true, Ordering::Release);
+            return tail;
+        };
+        let lines = Arc::clone(&tail.lines);
+        let recording = Arc::clone(&tail.recording);
+        let done = Arc::clone(&tail.done);
+        thread::spawn(move || {
+            let mut reader = BufReader::new(stderr);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {}
+                }
+                if !recording.load(Ordering::Acquire) {
+                    continue;
+                }
+                let line = String::from_utf8_lossy(&buf);
+                let line: String = line.trim_end().chars().take(STDERR_LINE_CHARS).collect();
+                if line.is_empty() {
+                    continue;
+                }
+                let mut lines = lines.lock().unwrap_or_else(PoisonError::into_inner);
+                if lines.len() >= STDERR_TAIL_LINES {
+                    lines.pop_front();
+                }
+                lines.push_back(line);
+            }
+            done.store(true, Ordering::Release);
+        });
+        tail
+    }
+
+    /// 準備が終わったので、以後の出力を残さず、残した分も捨てる
+    fn stop_recording(&self) {
+        self.recording.store(false, Ordering::Release);
+        self.lines
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clear();
+    }
+
+    /// 残した末尾をログへ出す。終了直後の出力を読み終えるまで少し待つ
+    fn log_tail(&self) {
+        let deadline = Instant::now() + STDERR_DRAIN_WAIT;
+        while !self.done.load(Ordering::Acquire) && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let lines = self.lines.lock().unwrap_or_else(PoisonError::into_inner);
+        if lines.is_empty() {
+            log::warn!("{LLAMA_SERVER_EXE} の標準エラー出力は空でした");
+            return;
+        }
+        let text = lines
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        log::warn!(
+            "{LLAMA_SERVER_EXE} の起動中の出力 (末尾 {} 行):\n{text}",
+            lines.len()
+        );
+    }
+}
+
 /// 翻訳の依頼が訳文を返さなかった理由
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum RequestError {
@@ -91,6 +185,8 @@ pub(super) struct LlamaServer {
     child: Mutex<Child>,
     /// 子プロセスを本体と道連れにする。`child` より後に落とす
     _job: KillOnCloseJob,
+    /// 起動中の標準エラー出力の末尾
+    stderr: StderrTail,
     /// `http://127.0.0.1:{port}`
     base_url: String,
     /// `Authorization` ヘッダーの値
@@ -172,7 +268,7 @@ impl LlamaServer {
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
+            .stderr(Stdio::piped())
             .creation_flags(CREATE_NO_WINDOW)
             .spawn()
             .map_err(|error| {
@@ -188,9 +284,11 @@ impl LlamaServer {
             )));
         }
 
+        let stderr = StderrTail::spawn(child.stderr.take());
         let mut server = Self {
             child: Mutex::new(child),
             _job: job,
+            stderr,
             base_url: format!("http://{}:{port}", Ipv4Addr::LOCALHOST),
             authorization: format!("Bearer {api_key}"),
             agent: loopback_agent(),
@@ -210,15 +308,19 @@ impl LlamaServer {
                 return Err(StartError::Cancelled);
             }
             if let Ok(Some(status)) = self.child_mut().try_wait() {
+                self.stderr.log_tail();
                 return Err(StartError::Failed(format!(
                     "{LLAMA_SERVER_EXE} が準備中に終了しました ({status})"
                 )));
             }
             // 読み込み中は 503 が返る。2xx だけを準備完了とみなす
             if self.agent.get(&health).call().is_ok() {
-                return self.verify_peer();
+                let verified = self.verify_peer();
+                self.stderr.stop_recording();
+                return verified;
             }
             if Instant::now() >= deadline {
+                self.stderr.log_tail();
                 return Err(StartError::Failed(format!(
                     "{LLAMA_SERVER_EXE} の準備が {} 秒以内に終わりませんでした",
                     START_TIMEOUT.as_secs()
