@@ -24,7 +24,8 @@ pub(super) const ORIGIN_HOST: &str = "lokutrans.localhost";
 pub(super) const MAIN_URL: &str = "http://lokutrans.localhost/index.html";
 
 /// 画面に付ける CSP。スクリプト・スタイル・画像は埋め込んだファイルだけを許す
-const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'";
+/// `base-uri` と `form-action` は `default-src` にフォールバックしないので個別に塞ぐ
+const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'none'; base-uri 'none'; form-action 'none'";
 
 // ======================================================================
 // 関数
