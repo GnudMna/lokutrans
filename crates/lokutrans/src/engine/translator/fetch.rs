@@ -41,7 +41,9 @@ impl FetchWorker {
             reply,
         }) = rx.recv()
         {
-            let result = guard_panic(|| self.run_ensure(family, direction, index, count, force));
+            let result = run_and_notify(&self.sink, || {
+                self.run_ensure(family, direction, index, count, force)
+            });
             let _ = reply.send(result);
         }
     }
@@ -84,6 +86,25 @@ impl FetchWorker {
 // プライベート関数
 // ======================================================================
 
+/// 取得処理を実行し、成否にかかわらず終了を知らせる
+///
+/// 応答を受けた側の処理より先に届くよう、結果を返す前に送る
+///
+/// # Arguments
+/// * `sink` - 終了の送り先
+/// * `task` - 取得処理
+///
+/// # Returns
+/// * `Result<PathBuf, Error>` - 取得結果。panic 時は `ModelError::Transient`
+fn run_and_notify(
+    sink: &EventSink,
+    task: impl FnOnce() -> Result<PathBuf, Error>,
+) -> Result<PathBuf, Error> {
+    let result = guard_panic(task);
+    sink.emit(EngineEvent::FetchFinished);
+    result
+}
+
 /// 取得処理を実行し、panic はエラーに変えて応答できるようにする
 ///
 /// 取得スレッドは再起動しないため、panic で止めずに次の依頼を受けられる状態を保つ
@@ -107,7 +128,32 @@ fn guard_panic(task: impl FnOnce() -> Result<PathBuf, Error>) -> Result<PathBuf,
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+
     use super::*;
+
+    /// 成功・失敗・panic のいずれでも取得の終了を 1 回知らせること
+    #[test]
+    fn run_and_notify_reports_finish_for_every_result() {
+        let (events, rx) = mpsc::channel();
+        let sink = EventSink {
+            events,
+            on_wake: Arc::new(|| {}),
+        };
+        let tasks: [fn() -> Result<PathBuf, Error>; 3] = [
+            || Ok(PathBuf::from("model")),
+            || Err(Error::FetchCancelled),
+            || panic!("boom"),
+        ];
+
+        for task in tasks {
+            let _ = run_and_notify(&sink, task);
+            assert_eq!(
+                rx.try_iter().collect::<Vec<_>>(),
+                vec![EngineEvent::FetchFinished]
+            );
+        }
+    }
 
     /// panic した取得処理はエラーになり、続く依頼を処理できること
     #[test]

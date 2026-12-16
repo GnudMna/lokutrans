@@ -370,6 +370,12 @@ impl Controller {
                         self.show_window();
                     }
                 }
+                EngineEvent::FetchFinished => {
+                    // 再取得は両方向の取得と読み込みが続くため、完了の通知まで表示を残す
+                    if !self.model_refreshing {
+                        self.fetch_percent = None;
+                    }
+                }
                 EngineEvent::Ready => {
                     let refreshed = self.model_refreshing;
                     self.end_fetch();
