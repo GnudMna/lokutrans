@@ -2,6 +2,7 @@
 //
 // ファイルの選択はダイアログとドロップで行い、どちらもバックエンドが受ける (WebView2 はドロップしたファイルのパスをページへ渡さない)
 // 押せるかどうかと押せない理由は、届いた状態をそのまま使う
+// 状態は進捗のたびに届くため、内容が同じ要素と文言は作り直さない (選択とフォーカスを保つ)
 
 import { call, element, fillOptions, glyph, iconButton, infoBar, textElement } from "./bridge.ts";
 import {
@@ -62,6 +63,58 @@ const ui = {
 /** 直前に描いた状態 */
 let current: FileView | null = null;
 
+/** 一覧の子を作ったときの内容 */
+const renderKeys = new WeakMap<Element, string>();
+
+/** 文言が変わるときだけ書き換える (同じ文言でも代入すると選択が外れる) */
+function setText(node: HTMLElement, text: string) {
+  if (node.textContent !== text) {
+    node.textContent = text;
+  }
+}
+
+/**
+ * 一覧の子を項目に合わせる。内容が同じ項目の要素は、作り直さず動かさない
+ *
+ * @param keyOf - 項目の内容を表す文字列。一覧の中で重ならないこと
+ */
+function syncChildren<T>(
+  parent: HTMLElement,
+  items: T[],
+  keyOf: (item: T, index: number) => string,
+  create: (item: T, index: number) => HTMLElement[],
+) {
+  const previous = new Map<string, Element[]>();
+  for (const child of Array.from(parent.children)) {
+    const key = renderKeys.get(child) ?? "";
+    previous.set(key, [...(previous.get(key) ?? []), child]);
+  }
+  const next = items.flatMap((item, index) => {
+    const key = keyOf(item, index);
+    const kept = previous.get(key);
+    if (kept !== undefined) {
+      return kept;
+    }
+    const created = create(item, index);
+    for (const node of created) {
+      renderKeys.set(node, key);
+    }
+    return created;
+  });
+  // 先に要らない要素を外し、残す要素を動かさずに済ませる (DOM 上で動かすとフォーカスが外れる)
+  const keep = new Set(next);
+  for (const child of Array.from(parent.children)) {
+    if (!keep.has(child)) {
+      child.remove();
+    }
+  }
+  next.forEach((node, index) => {
+    if (parent.children[index] !== node) {
+      parent.insertBefore(node, parent.children[index] ?? null);
+    }
+  });
+}
+
 /** 名前を出し、ツールチップにパスの全体を出す要素を作る */
 function pathElement(path: PathView, className: string) {
   const node = textElement("span", className, path.name);
@@ -87,11 +140,18 @@ function fileRow(row: FileView["rows"][number], index: number) {
     });
     item.append(remove);
   } else {
-    const state = textElement("span", "tag file-state", row.stateLabel);
-    state.dataset["state"] = row.state;
-    item.append(state);
+    item.append(textElement("span", "tag file-state", ""));
   }
   return item;
+}
+
+/** 翻訳の進み具合で変わる部分を、行を作り直さずに反映する */
+function applyRowState(item: Element | undefined, row: FileView["rows"][number]) {
+  const state = item?.querySelector<HTMLElement>(".file-state");
+  if (state) {
+    setText(state, row.stateLabel);
+    state.dataset["state"] = row.state;
+  }
 }
 
 /** 保存先の表の 1 行を作る */
@@ -166,7 +226,7 @@ function resultBlock(result: FileView["results"][number]) {
 
 /** 操作ボタンへ表示名・説明・押せるかを反映する */
 function applyAction(button: HTMLButtonElement, action: FileView["mainAction"]) {
-  button.textContent = action.label;
+  setText(button, action.label);
   button.disabled = !action.enabled;
   button.title = action.disabledReason ?? action.hint;
 }
@@ -188,15 +248,24 @@ export function renderFile(view: FileView) {
   ui.dropEmpty.hidden = !empty;
   ui.pickEmpty.disabled = running;
   ui.listBlock.hidden = empty;
-  ui.list.replaceChildren(...view.rows.map(fileRow));
-  ui.commonDir.textContent = view.commonDir ?? "";
+  syncChildren(
+    ui.list,
+    view.rows,
+    // 外すボタンは位置を送るため、位置が変わった行は作り直す
+    (row, index) => JSON.stringify([index, row.path, row.name, row.sizeWarning, row.removable]),
+    (row, index) => [fileRow(row, index)],
+  );
+  view.rows.forEach((row, index) => {
+    applyRowState(ui.list.children[index], row);
+  });
+  setText(ui.commonDir, view.commonDir ?? "");
   ui.commonDir.title = view.commonDir ?? "";
   ui.commonDir.hidden = view.commonDir === null;
   ui.listActions.hidden = running;
   const pickMore = pickMoreLabel(hasResults);
-  ui.pickMore.textContent = pickMore.text;
+  setText(ui.pickMore, pickMore.text);
   ui.pickMore.title = pickMore.title;
-  ui.formatDetails.textContent = view.formatDetails;
+  setText(ui.formatDetails, view.formatDetails);
 
   fillOptions(ui.direction, view.directionOptions, view.direction);
   describeSelection(ui.direction, view.directionOptions);
@@ -211,31 +280,36 @@ export function renderFile(view: FileView) {
   ui.outputDirRow.hidden = view.outputDir === null;
   if (view.outputDir !== null) {
     const dir = view.outputDir;
-    ui.outputDir.textContent = dir.path ?? "未選択";
+    setText(ui.outputDir, dir.path ?? "未選択");
     ui.outputDir.title = dir.path ?? "";
     ui.outputDir.dataset["tone"] = outputDirTone(dir);
   }
 
   ui.plan.hidden = view.plan === null;
   if (view.plan !== null) {
-    ui.planCaption.textContent = view.plan.caption;
+    setText(ui.planCaption, view.plan.caption);
     ui.planBlocked.hidden = view.plan.blocked === null;
-    ui.planBlocked.textContent = view.plan.blocked ?? "";
+    setText(ui.planBlocked, view.plan.blocked ?? "");
     ui.planTable.hidden = view.plan.blocked !== null;
-    ui.planRows.replaceChildren(...view.plan.rows.map(planRow));
+    syncChildren(
+      ui.planRows,
+      view.plan.rows,
+      (row) => JSON.stringify(row),
+      (row) => [planRow(row)],
+    );
     ui.planNote.hidden = view.plan.note === null;
-    ui.planNote.textContent = view.plan.note ?? "";
+    setText(ui.planNote, view.plan.note ?? "");
   }
 
   ui.progress.hidden = view.progress === null;
   if (view.progress !== null) {
-    ui.progressLabel.textContent = view.progress.label;
-    ui.progressPercent.textContent = `${view.progress.percent}%`;
+    setText(ui.progressLabel, view.progress.label);
+    setText(ui.progressPercent, `${view.progress.percent}%`);
     ui.progressBar.style.width = `${view.progress.percent}%`;
   }
 
   ui.results.hidden = !hasResults;
-  ui.results.replaceChildren(...view.results.flatMap(resultBlock));
+  syncChildren(ui.results, view.results, (result, index) => JSON.stringify([index, result]), resultBlock);
 
   ui.cancel.hidden = !running;
   ui.cancel.disabled = view.phase === "cancelling";

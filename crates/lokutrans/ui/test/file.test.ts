@@ -167,6 +167,48 @@ describe("renderFile", () => {
     assert.deepEqual(captions, ["b.txt: 続きから訳せます", "取り消しました"]);
   });
 
+  it("進捗が届いても、内容が同じ要素は作り直さずフォーカスと文言を保つ", () => {
+    const state = (percent: number, stateLabel: string) =>
+      view({
+        phase: "running",
+        rows: [row("a.txt", { removable: false, stateLabel })],
+        plan: {
+          caption: "保存先",
+          blocked: null,
+          rows: [{ input: { name: "a.txt", path: "C:/in/a.txt" }, outputs: [], folder: null }],
+          note: null,
+        },
+        progress: { label: "1/2", percent },
+        results: [doneResult()],
+      });
+    renderFile(state(10, "待機中"));
+    const list = byId(dom, "file-list");
+    const item = list.children[0];
+    const name = item?.querySelector(".file-name")?.firstChild;
+    const planRow = byId(dom, "plan-rows").children[0];
+    const label = byId(dom, "file-progress-label").firstChild;
+    const open = byId(dom, "file-results").querySelector<HTMLElement>(".output-row .icon-button");
+    open?.focus();
+
+    renderFile(state(20, "翻訳中"));
+    assert.equal(list.children[0], item);
+    assert.equal(item?.querySelector(".file-name")?.firstChild, name);
+    assert.equal(item?.querySelector(".file-state")?.textContent, "翻訳中");
+    assert.equal(byId(dom, "plan-rows").children[0], planRow);
+    assert.equal(byId(dom, "file-progress-label").firstChild, label);
+    assert.equal(dom.document.activeElement, open);
+  });
+
+  it("行が外れて位置が詰まったら、外すボタンは新しい位置を送る", () => {
+    renderFile(view({ rows: [row("a.txt"), row("b.txt")] }));
+    renderFile(view({ rows: [row("b.txt")] }));
+    dom.sent.length = 0;
+    const list = byId(dom, "file-list");
+    assert.equal(list.children.length, 1);
+    list.querySelector<HTMLElement>(".icon-button")?.click();
+    assert.deepEqual(dom.sent, [{ cmd: "remove_file", index: 0, path: "C:/in/b.txt" }]);
+  });
+
   it("外部由来の文字列は HTML として解釈しない", () => {
     renderFile(view({ rows: [row("<img src=x>.txt")] }));
     assert.equal(byId(dom, "file-list").querySelector("img"), null);
