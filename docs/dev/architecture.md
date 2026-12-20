@@ -375,7 +375,7 @@ PDF 以外は `pipeline::run` の共通の流れ (読み込んだ内容の解析
 
 #### HTML・XHTML・MHTML
 
-- **読み込み:** ファイルの大きさでは断りません (HTML・XHTML は 16 MiB、MHTML と PDF は 64 MiB が `filesize` の警告の目安)。MHTML は `mhtml::Archive` が境界で部分に分け、ルート (`start` の指す部分、無ければ最初の HTML 部分) の転送符号化を解きます。文字コードは BOM → MHTML の `charset` → XML 宣言 (XHTML) → 先頭 4 KiB の `<meta>` の順に宣言を探し、無ければテキストと同じ判定にします (`charset`)。HTML は html5ever、XHTML は xml5ever で `RcDom` に読みます
+- **読み込み:** ファイルの大きさでは断りません (HTML・XHTML は 16 MiB、MHTML と PDF は 64 MiB が `filesize` の警告の目安)。MHTML は `mhtml::Archive` が境界で部分に分け、ルート (`start` の指す部分、無ければ最初の HTML 部分) の転送符号化を解きます。文字コードは BOM → MHTML の `charset` → XML 宣言 (XHTML) → 先頭 4 KiB の `<meta>` の順に宣言を探し、無ければテキストと同じ判定にします。宣言された文字コードと中身が合わなければ断ります (`charset`)。HTML は html5ever、XHTML は xml5ever で `RcDom` に読みます
 - **訳す単位:** `segment::collect` が属性 (`title`・`aria-label`・`alt`・`placeholder`・`<meta name="description">`) と本文を訳す単位に分けます。本文はブロック要素・`<br>`・訳さないブロック (`<pre>`・`<title>`・`<head>` など) で区切ったインラインの並びを 1 段落とし、インライン要素 (`<a>`・`<em>` など) の開始・終了タグと中身ごと残す要素 (`<code>`・`<img>`・`<script>`・`<svg>`・`translate="no"`・`class="notranslate"`) と URL を、用語集と同じ流儀のプレースホルダへ退避します (空白だけを挟んで続くものは 1 つにまとめ、段落全体を包むタグと端の画像などは外に出す)
 - **書き戻し:** プレースホルダを元の要素に戻して入れ子を確かめ、元の節を使い回して木を組み直します。モデルが 1 文字だけ崩した綴りも当てます。タグを戻せないときは、文字がすべてリンクなどの中にある段落 (ナビなど) はタグの間の語句ごとにもう一度訳し、それ以外は戻せなかったタグだけを外して訳文を使います (`simplified_blocks`)。残す要素や URL が消えた段落は原文のまま残します (`kept_original_blocks`)
 - **保存:** `<meta>` の charset と XML 宣言を UTF-8 に、ルートの `lang` / `xml:lang` を訳文の言語に書き換え、UTF-8 で書き出します。rcdom の直列化は `<template>` の中身と DOCTYPE の識別子を落とし、xml5ever の直列化は接頭辞付き属性の名前空間宣言を落とすため、直列化は自前で木をたどります (`dom::Tree`・`write_xml`)。MHTML はルートの部分を UTF-8 の quoted-printable で入れ替え、ほかの部分は元のバイト列のまま残します

@@ -3,7 +3,7 @@
 //! BOM・呼び出し側が知っている宣言 (MHTML の `Content-Type`)・XML 宣言・`<meta>` の宣言の順に見る
 //! どれにも宣言が無ければ、テキストファイルと同じく UTF-8 として読めるかを見て、読めなければ `Shift_JIS` とみなす
 
-use encoding_rs::Encoding;
+use encoding_rs::{Encoding, SHIFT_JIS, UTF_8};
 
 use crate::error::TextFileError;
 use crate::textfile::encoding;
@@ -25,7 +25,8 @@ const BOM_PREFIXES: [&[u8]; 3] = [&[0xEF, 0xBB, 0xBF], &[0xFF, 0xFE], &[0xFE, 0x
 
 /// HTML のバイト列を、宣言された文字コードで文字列にする
 ///
-/// 宣言があれば読めない箇所を置換文字にして読み、宣言が無ければ UTF-8・`Shift_JIS` の順に厳密に試す
+/// 宣言があればその文字コードで厳密に読み、宣言が無ければ UTF-8・`Shift_JIS` の順に厳密に試す
+/// 宣言が実際と違うとみられる場合は、文字化けしたまま訳さないように断る
 ///
 /// # Arguments
 /// * `bytes` - HTML の内容
@@ -36,7 +37,8 @@ const BOM_PREFIXES: [&[u8]; 3] = [&[0xEF, 0xBB, 0xBF], &[0xFF, 0xFE], &[0xFE, 0x
 /// * `Result<String, TextFileError>` - 本文 (BOM は含まない)
 ///
 /// # Errors
-/// 宣言が無く、UTF-8・UTF-16 (BOM あり)・`Shift_JIS` のいずれとしても読めない場合
+/// 宣言が無く、UTF-8・UTF-16 (BOM あり)・`Shift_JIS` のいずれとしても読めない場合は `TextFileError::Encoding`、
+/// 宣言された文字コードと中身が合わない場合は `TextFileError::CharsetMismatch`
 pub(super) fn decode(
     bytes: &[u8],
     declared: Option<&str>,
@@ -50,10 +52,7 @@ pub(super) fn decode(
         .or_else(|| xml.then(|| xml_declared(bytes)).flatten())
         .or_else(|| meta_declared(bytes));
     match label.as_deref().and_then(resolve_label) {
-        Some(codec) => {
-            let (text, _) = codec.decode_without_bom_handling(bytes);
-            Ok(text.into_owned())
-        }
+        Some(codec) => decode_declared(bytes, codec),
         None => encoding::decode(bytes).map(|decoded| decoded.text),
     }
 }
@@ -67,6 +66,26 @@ pub(super) fn decode(
 /// UTF-16 の宣言は、BOM が無い以上 ASCII 互換で書かれているので UTF-8 とみなす (HTML の仕様と同じ)
 fn resolve_label(label: &str) -> Option<&'static Encoding> {
     Encoding::for_label(label.trim().as_bytes()).map(Encoding::output_encoding)
+}
+
+/// 宣言された文字コードで読み、中身と合わなければ断る
+///
+/// 復号に失敗しなくても文字化けする次の 2 つも断る
+/// * UTF-8 以外の宣言で、中身が ASCII 以外を含む UTF-8 として読める
+/// * `Shift_JIS` の宣言で、中身が EUC-JP とみられる
+///
+/// 1 バイトの文字コード (`windows-1252` など) の宣言で中身が `Shift_JIS` などの場合は、見分けられない
+fn decode_declared(bytes: &[u8], codec: &'static Encoding) -> Result<String, TextFileError> {
+    let is_utf8_in_disguise =
+        codec != UTF_8 && !bytes.is_ascii() && std::str::from_utf8(bytes).is_ok();
+    let is_euc_jp_in_disguise = codec == SHIFT_JIS && encoding::looks_like_euc_jp(bytes);
+    if is_utf8_in_disguise || is_euc_jp_in_disguise {
+        return Err(TextFileError::CharsetMismatch);
+    }
+    codec
+        .decode_without_bom_handling_and_without_replacement(bytes)
+        .map(std::borrow::Cow::into_owned)
+        .ok_or(TextFileError::CharsetMismatch)
 }
 
 /// XML 宣言 (`<?xml ... encoding="..."?>`) の文字コードを返す
@@ -244,5 +263,39 @@ mod tests {
             decode(b"\0\x01", None, false),
             Err(TextFileError::Encoding)
         ));
+    }
+
+    /// 宣言された文字コードで読めないバイト列は、置換文字にせず断ること
+    #[test]
+    fn rejects_bytes_invalid_for_declared_charset() {
+        let (bytes, _, _) = SHIFT_JIS.encode("<meta charset=\"utf-8\"><p>日本語</p>");
+        assert!(matches!(
+            decode(&bytes, None, false),
+            Err(TextFileError::CharsetMismatch)
+        ));
+    }
+
+    /// 復号に失敗しなくても、宣言と中身が違えば断ること
+    #[test]
+    fn rejects_mismatch_that_decodes_without_error() {
+        // UTF-8 の中身に別の宣言
+        let utf8 = "<p>日本語</p>";
+        assert!(matches!(
+            decode(utf8.as_bytes(), Some("windows-1252"), false),
+            Err(TextFileError::CharsetMismatch)
+        ));
+        // EUC-JP の中身に Shift_JIS の宣言
+        let (bytes, _, _) = EUC_JP.encode("<p>これはかなです</p>");
+        assert!(matches!(
+            decode(&bytes, Some("shift_jis"), false),
+            Err(TextFileError::CharsetMismatch)
+        ));
+    }
+
+    /// ASCII だけの本文は、UTF-8 以外の宣言でも読むこと
+    #[test]
+    fn decodes_ascii_with_any_declaration() {
+        let html = "<meta charset=\"shift_jis\"><p>hello</p>";
+        assert_eq!(decode(html.as_bytes(), None, false).expect("ascii"), html);
     }
 }

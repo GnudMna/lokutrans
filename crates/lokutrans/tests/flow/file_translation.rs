@@ -692,6 +692,44 @@ fn html_file_decodes_declared_charset_and_saves_utf8() {
     assert!(html.contains("lang=\"en\""), "{html}");
 }
 
+/// 文字コードの指定が中身と違う HTML・XHTML・MHTML は、出力せずに断ること
+#[test]
+fn html_file_with_wrong_charset_is_rejected() {
+    let sandbox = Sandbox::new("html-charset");
+    // 中身はどれも Shift_JIS で、指定だけが UTF-8 (XHTML は XML 宣言、MHTML は `Content-Type`)
+    let cases = [
+        (
+            "meta.html",
+            "<html><head><meta charset=\"utf-8\"></head><body><p>今日は晴れです。</p></body></html>",
+        ),
+        (
+            "xml.xhtml",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?><html><body><p>今日は晴れです。</p></body></html>",
+        ),
+        (
+            "part.mhtml",
+            "Content-Type: multipart/related; boundary=\"b\"\r\n\r\n--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>今日は晴れです。</p>\r\n--b--\r\n",
+        ),
+    ];
+    for (name, source) in cases {
+        let (bytes, _, _) = encoding_rs::SHIFT_JIS.encode(source);
+        let input = sandbox.write(name, &bytes);
+        let output = sandbox.path(&format!("out-{name}"));
+
+        let result = run_html(
+            &tagging_engine(),
+            &input,
+            &spec(&output, FileLayout::Translated),
+        );
+
+        assert!(
+            matches!(result, Err(Error::TextFile(TextFileError::CharsetMismatch))),
+            "{name}"
+        );
+        assert!(!output.exists(), "{name}");
+    }
+}
+
 /// 出力形式を両方にすると、並べたページも保存すること
 #[test]
 fn html_file_both_layout_writes_side_by_side_page() {
