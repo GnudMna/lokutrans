@@ -65,26 +65,23 @@ cargo deny --all-features check
 
 ## 保守放棄の検知と ignore
 
-`unmaintained = "all"` で、直接依存だけでなく推移依存の保守放棄 (RUSTSEC の unmaintained) も検知します。避けられない警告は、`deny.toml` の `[advisories]` の `ignore` に `{ id = "RUSTSEC-...", reason = "..." }` の形で理由付きで入れます。解消できるものは依存の更新で外します。現状の `ignore` は次の 1 件です。
-
-- `RUSTSEC-2026-0543` — `pdfium-render` が `chrono` に無条件で依存するため回避できません (`chrono` は注釈の日付 API 用で、lokutrans はその API を使いません)。上流で `chrono` が optional になるか別のクレートへ替わったら外します
+`unmaintained = "all"` で、直接依存だけでなく推移依存の保守放棄 (RUSTSEC の unmaintained) も検知します。避けられない警告は、`deny.toml` の `[advisories]` の `ignore` に `{ id = "RUSTSEC-...", reason = "..." }` の形で理由付きで入れます。解消できるものは依存の更新で外します。現状の `ignore` は空です。不要になった `ignore` は `cargo deny` が `advisory-not-detected` の警告で知らせるので、見つけたら外します。
 
 ## 重複バージョンの記録
 
 `multiple-versions = "warn"` は `check` を止めないため、重複が増えても見逃しやすくなります。ct2rs・allsorts・whatlang・WebView2 周りの重複は避けにくいので、現状を次に控えます。`cargo update` や依存の追加・更新のあとに `cargo deny --all-features check bans` を実行し、この表と比べて増減を確かめてください。増えた場合は、導入元の更新で解消できないかを先に調べます。
 
-2026-12-03 時点 (wry 0.58 / tao 0.38 / tray-icon 0.28 / ct2rs 0.11 / `x86_64-pc-windows-msvc`、`Cargo.lock` の版):
+2026-12-20 時点 (wry 0.58 / tao 0.38 / tray-icon 0.28 / ct2rs 0.11 / `x86_64-pc-windows-msvc`、`Cargo.lock` の版)。このターゲットで使わない依存だけが持ち込む版は、`Cargo.lock` にあっても載せません (`ring` が使う `getrandom` 0.2 など)。
 
 | クレート | 版 | 主な導入元 |
 | :--- | :--- | :--- |
 | `foldhash` | 0.1.5 / 0.2.0 | 0.1: `hashbrown` 0.15 (`whatlang`)、0.2: `cxx` (`ct2rs-sys`) |
-| `getrandom` | 0.2.17 / 0.4.3 | 0.2: `ring`、0.4: `lokutrans`・`lopdf`・`rand`・`zip` |
 | `hashbrown` | 0.15.5 / 0.17.2 | 0.15: `whatlang`、0.17: `indexmap` |
 | `itertools` | 0.14.0 / 0.15.0 | 0.14: `allsorts`、0.15: `pdfium-render`・`prost-derive` |
 | `miniz_oxide` | 0.8.9 / 0.9.1 | 0.8: `png`、0.9: `flate2` |
 | `syn` | 2.0.119 / 3.0.10 | 2: `windows-implement`・`prost-derive` など、3: `serde_derive`・`thiserror-impl` など |
 | `windows-link` | 0.2.1 / 0.101.0 | 0.2: `windows-sys` 0.61・`windows-core` 0.62 ほか、0.101: `windows-sys` 0.101 |
-| `windows-sys` | 0.59.0 / 0.61.2 / 0.101.0 | 0.59: `global-hotkey` (0.11.0 が最新)、0.61: `tray-icon`・`arboard`・`rfd` ほか多数、0.101: `anstream` (`env_logger`) |
+| `windows-sys` | 0.52.0 / 0.59.0 / 0.61.2 / 0.101.0 | 0.52: `arboard`・`winapi-util`、0.59: `global-hotkey` (0.11.0 が最新)・`winreg`、0.61: `tray-icon`・`rfd`・`zip` ほか、0.101: `anstream` (`env_logger`) |
 
 ## Lint 方針
 

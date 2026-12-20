@@ -1,5 +1,7 @@
 # スクリプトと同梱文書
 
+## スクリプトの一覧
+
 | パス | 内容 |
 | --- | --- |
 | `scripts/windows/build.ps1` | `cargo build` (`--release` / `-r` 可。それ以外の引数はエラー) |
@@ -23,9 +25,36 @@
 
 このページの `{target}` は Cargo の target ディレクトリです。環境変数 `CARGO_TARGET_DIR` → Cargo の設定の `build.target-dir` (親ディレクトリの `.cargo/config.toml` を含む。`cargo metadata` で読む) → プロジェクト直下の `target` の順に決めます (`scripts/common/cargo-target.ps1`)。`-SkipBuild` で再利用する成果物と、`release.ps1` が署名するアセットも同じ場所から探すため、一連の作業では `CARGO_TARGET_DIR` を同じ値にしてください。
 
-`build-msi.ps1` の出力先は `{target}/wix/lokutrans-{version}-{arch}.msi` です (そこに MSI が無ければ失敗します)。本体と更新プログラムは `cargo build --profile dist --locked -p lokutrans -p lokutrans-updater` で先にビルドし、`cargo wix` には `--no-build` を渡します (`cargo wix` は本体のパッケージしかビルドしないため)。既存の `{target}/dist/*.exe` から MSI だけ作る場合は `-SkipBuild` を付けます。作成後は `scripts/common/verify-msi.ps1` が、`crates/lokutrans/Cargo.toml` の `upgrade-guid` と `wix/main.wxs` の `UpgradeCode` の一致、MSI の ProductName・ProductVersion (ワークスペースの版)・Manufacturer・言語・UpgradeCode・perUser・Platform (x64)・Feature、同梱ファイル (下の一覧と `$LlamaRuntimeFiles`、`docs/user/SUMMARY.md` の各ページ) を確かめ、管理インストール (`msiexec /a`。インストールはしない) で一時フォルダへ展開して、実行ファイルの大きさ・PE のマシン種別 (x64)・`THIRD_PARTY_NOTICES` の見出しを確かめます。`build-msi.ps1` からは今回書き出した MSI のパスを渡し、`THIRD_PARTY_NOTICES` が今回の生成物と一致することも確かめます (`-CompareNotices`。単独の `verify-msi.ps1` は別時点の MSI を検証し得るため比べません)。利用者向けドキュメントのページを足したら、同ファイルの `$MsiRequiredDocPages` にも足してください。WiX ソースは [`wix/main.wxs`](../../wix/main.wxs)、日本語文字列は [`wix/ja-jp.wxl`](../../wix/ja-jp.wxl) です。バナーと Welcome / Exit 背景は `assets/wix-banner.bmp` / `assets/wix-dialog.bmp` で、`scripts/make-icon.py` から再生成できます。インストーラーは perUser で、既定の配置先は `%LOCALAPPDATA%\lokutrans` です。実行ファイルは `bin\lokutrans.exe`・`bin\lokutrans-updater.exe` (更新プログラム)・`bin\pdfium.dll`・`bin\vcomp140.dll`・`bin\llama\` (Hy-MT3 の推論に使う llama.cpp)、同梱文書は `LICENSE` / `THIRD_PARTY_NOTICES` / `docs\` (利用者向けドキュメント) で、スタートメニューに「Lokutrans」と「Lokutrans ドキュメント」(`docs\index.html`) を追加します。
+## 配布物の作成
 
-`build-portable.ps1` の出力先は次のとおりです。
+### MSI (`build-msi.ps1`)
+
+出力先は `{target}/wix/lokutrans-{version}-{arch}.msi` です (そこに MSI が無ければ失敗します)。
+
+- **ビルド:** 本体と更新プログラムは `cargo build --profile dist --locked -p lokutrans -p lokutrans-updater` で先にビルドし、`cargo wix` には `--no-build` を渡します (`cargo wix` は本体のパッケージしかビルドしないため)。既存の `{target}/dist/*.exe` から MSI だけ作る場合は `-SkipBuild` を付けます
+- **WiX ソース:** [`wix/main.wxs`](../../wix/main.wxs)、日本語文字列は [`wix/ja-jp.wxl`](../../wix/ja-jp.wxl) です。バナーと Welcome / Exit 背景は `assets/wix-banner.bmp` / `assets/wix-dialog.bmp` で、`scripts/make-icon.py` から再生成できます
+- **スタートメニュー:** 「Lokutrans」と「Lokutrans ドキュメント」(`docs\index.html`) を追加します
+
+インストーラーは perUser で、既定の配置先は `%LOCALAPPDATA%\lokutrans` です。
+
+| 配置 | 内容 |
+| :--- | :--- |
+| `bin\` | `lokutrans.exe`・`lokutrans-updater.exe` (更新プログラム)・`pdfium.dll`・`vcomp140.dll` |
+| `bin\llama\` | Hy-MT3 の推論に使う llama.cpp |
+| 直下 | `LICENSE`・`THIRD_PARTY_NOTICES` |
+| `docs\` | 利用者向けドキュメント |
+
+作成後は `scripts/common/verify-msi.ps1` が次を確かめます。
+
+- `crates/lokutrans/Cargo.toml` の `upgrade-guid` と `wix/main.wxs` の `UpgradeCode` の一致
+- MSI の ProductName・ProductVersion (ワークスペースの版)・Manufacturer・言語・UpgradeCode・perUser・Platform (x64)・Feature
+- 同梱ファイル (上の表と `$LlamaRuntimeFiles`、`docs/user/SUMMARY.md` の各ページ)。利用者向けドキュメントのページを足したら、同ファイルの `$MsiRequiredDocPages` にも足してください
+- 管理インストール (`msiexec /a`。インストールはしない) で一時フォルダへ展開した、実行ファイルの大きさ・PE のマシン種別 (x64)・`THIRD_PARTY_NOTICES` の見出し
+- `THIRD_PARTY_NOTICES` と今回の生成物の一致 (`-CompareNotices`)。今回書き出した MSI のパスを渡す `build-msi.ps1` からだけ確かめます (単独の `verify-msi.ps1` は別時点の MSI を検証し得るため)
+
+### ポータブル ZIP (`build-portable.ps1`)
+
+出力先は次のとおりです。
 
 | 種類 | パス |
 | --- | --- |

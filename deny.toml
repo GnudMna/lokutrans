@@ -26,11 +26,7 @@ yanked = "deny"
 # 推移依存のメンテ放棄も検知する ("workspace" は直接依存だけを見る)。
 # 避けられない警告は ignore に { id = "RUSTSEC-...", reason = "..." } で理由付きで入れる
 unmaintained = "all"
-ignore = [
-    # pdfium-render が無条件に依存する (注釈の日付 API 用)。lokutrans はその API を使わない。
-    # 上流で chrono が optional になるか別クレートへ替わったら外す
-    { id = "RUSTSEC-2026-0543", reason = "pdfium-render の無条件依存で回避できない。注釈の日付 API は未使用" },
-]
+ignore = []
 
 [licenses]
 unused-allowed-license = "allow"

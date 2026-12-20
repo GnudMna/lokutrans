@@ -90,7 +90,6 @@ git switch -c release/v1.1.0 origin/develop
 原因を直し、同じブランチで同じ `-Version` を指定して `release.ps1` を再実行します。`CHANGELOG.md` に `## x.y.z - YYYY-MM-DD` の節があれば再開とみなし、次のように進めます。
 
 - 続行するかを確認します (`y` 以外は中止)。完了済みのリリースを再実行した場合も再開とみなすため、そのときは中止してください
-
 - 更新済みの `CHANGELOG.md` と `Cargo.toml` は書き換えません (リリース日は最初の実行のまま)
 - `Cargo.toml`・`Cargo.lock`・`CHANGELOG.md` の未コミット変更は許可します。ほかの変更は先にコミットします
 - `Release: v{version}` のコミット後に失敗していた場合、コミットは作り直しません
