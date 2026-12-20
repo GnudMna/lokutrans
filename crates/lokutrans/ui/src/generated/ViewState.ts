@@ -116,9 +116,13 @@ footerHint: string,
  */
 copyCount: number, 
 /**
- * ファイル翻訳の画面
+ * ファイルを訳している途中か。ナビゲーションの印は開いていない画面でも出す
  */
-file: FileView, 
+fileRunning: boolean, 
+/**
+ * ファイル翻訳の画面。開いているときだけ載せる (組み立てで保存先を調べるため)
+ */
+file: FileView | null, 
 /**
  * 履歴の画面。開いているときだけ載せる
  */

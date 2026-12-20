@@ -55,7 +55,8 @@ const view = (overrides: Partial<ViewState> = {}): ViewState => ({
   modelBlocker: null,
   footerHint: "Ctrl+Enter で翻訳",
   copyCount: 0,
-  file: fileView(),
+  fileRunning: false,
+  file: null,
   history: null,
   glossary: null,
   settings: null,
@@ -87,6 +88,13 @@ describe("render", () => {
     assert.deepEqual(active, ["file"]);
     assert.equal(items.find((item) => item.dataset["page"] === "text")?.classList.contains("busy"), true);
     assert.equal(items.find((item) => item.dataset["page"] === "file")?.getAttribute("aria-current"), "page");
+  });
+
+  it("ファイルの画面を開いていなくても、訳している途中の印を付ける", () => {
+    dom.receive(view({ fileRunning: true }));
+    assert.equal(dom.document.querySelectorAll('.rail-item.busy[data-page="file"]').length, 1);
+    dom.receive(view());
+    assert.equal(dom.document.querySelectorAll('.rail-item.busy[data-page="file"]').length, 0);
   });
 
   it("上端の注意書きとモデル取得の進み具合を描く", () => {

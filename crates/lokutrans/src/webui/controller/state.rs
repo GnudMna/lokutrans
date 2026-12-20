@@ -4,9 +4,9 @@ use super::Controller;
 use crate::desktop::tray::{ModelMenuState, TrayState};
 use crate::desktop::update::UpdateSummary;
 use crate::webui::view::{
-    BannerTone, BannerView, FileContext, StatusView, ViewState, WorkspaceMode, beam_blocker,
-    beam_options, file_footer_hint, file_view, footer_hint, language_select, model_options,
-    persist_blocked_banner,
+    BannerTone, BannerView, FileContext, FileView, StatusView, ViewState, WorkspaceMode,
+    beam_blocker, beam_options, file_footer_hint, file_view, footer_hint, language_select,
+    model_options, persist_blocked_banner,
 };
 
 impl Controller {
@@ -126,15 +126,29 @@ impl Controller {
             model_blocker: self.model_switch_blocker(),
             footer_hint,
             copy_count: self.copy_count,
-            file: file_view(&FileContext {
-                session: &self.file,
-                config: &self.config,
-                blocker: self.file_translate_blocker(),
-                drop_hover: self.drop_hover,
-            }),
+            file_running,
+            file: self.file_page(),
             history: (self.workspace == WorkspaceMode::History).then(|| self.history_page()),
             glossary: (self.workspace == WorkspaceMode::Glossary).then(|| self.glossary_page()),
             settings: (self.workspace == WorkspaceMode::Settings).then(|| self.settings_page()),
         }
+    }
+
+    /// ファイル翻訳の画面の状態を組み立てる
+    ///
+    /// 保存先の確認はファイルを調べるので、ネットワークドライブで他の画面の操作が
+    /// 止まらないよう、開いているときだけ組み立てる
+    ///
+    /// # Returns
+    /// * `Option<FileView>` - ファイル翻訳の画面を開いていなければ `None`
+    fn file_page(&self) -> Option<FileView> {
+        (self.workspace == WorkspaceMode::File).then(|| {
+            file_view(&FileContext {
+                session: &self.file,
+                config: &self.config,
+                blocker: self.file_translate_blocker(),
+                drop_hover: self.drop_hover,
+            })
+        })
     }
 }
