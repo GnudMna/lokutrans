@@ -11,7 +11,7 @@ use pdfium_render::prelude::{
     PdfBookmark, PdfColor, PdfDocument, PdfFontToken, PdfFontWeight, PdfMatrix, PdfPage,
     PdfPageContentRegenerationStrategy, PdfPageObjectCommon, PdfPageObjectsCommon,
     PdfPagePaperSize, PdfPageRenderRotation, PdfPageText, PdfPageTextObject,
-    PdfPageXObjectFormObject, PdfPoints, Pdfium, PdfiumError, PdfiumInternalError,
+    PdfPageXObjectFormObject, PdfPoints, PdfRect, Pdfium, PdfiumError, PdfiumInternalError,
 };
 
 use super::compose::{Measures, Placement};
@@ -138,16 +138,6 @@ pub(crate) fn page_box(page: &PdfPage<'_>) -> Result<PageBox, PdfError> {
         right: bounds.right().value,
         top: bounds.top().value,
     }))
-}
-
-/// ページを表示するときに正立する文字の向きを返す
-fn upright_orientation(page: &PdfPage<'_>) -> Orientation {
-    match page.rotation() {
-        Ok(PdfPageRenderRotation::Degrees90) => Orientation::Deg90,
-        Ok(PdfPageRenderRotation::Degrees180) => Orientation::Deg180,
-        Ok(PdfPageRenderRotation::Degrees270) => Orientation::Deg270,
-        Ok(PdfPageRenderRotation::None) | Err(_) => Orientation::Deg0,
-    }
 }
 
 /// ページから読み取った文字
@@ -548,7 +538,7 @@ fn pin_colors(page: &PdfPage<'_>) {
 /// 1. 原文・訳文のページを 1 回ずつまとめて取り込み、原文と訳文が交互に並ぶ文書を作る
 /// 2. 訳文ページの左端へ区切り線を引き、2 ページを 1 枚へ並べ直す
 ///
-/// 1 枚の大きさは 1 ページ目の幅の 2 倍と高さで、ページごとに縮小して収める
+/// 1 枚の大きさは原文ページの幅の 2 倍と高さで、ページの大きさは変えない
 /// ページを 1 枚ずつ取り込むとフォントなどの共有資源がページ数だけ複製されて出力が膨らみ、
 /// 全ページを 1 つの文書に入れるとページの再生成が文書の大きさに比例して遅くなるため、塊で処理する
 ///
@@ -572,9 +562,6 @@ pub(crate) fn side_by_side_bytes(
     let edit_error = |error: PdfiumError| PdfError::Edit(error.to_string());
     let count = original.pages().len();
     let total = usize::try_from(count).unwrap_or(0);
-    let first = original.pages().first().map_err(edit_error)?;
-    let size = PdfPagePaperSize::Custom(PdfPoints::new(first.width().value * 2.0), first.height());
-
     let mut output = pdfium.create_new_pdf().map_err(edit_error)?;
     let mut start = 0;
     while start < count {
@@ -584,7 +571,6 @@ pub(crate) fn side_by_side_bytes(
             original,
             translated,
             start..start + len,
-            size,
             &mut output,
         )?;
         start += len;
@@ -651,7 +637,6 @@ fn read_outline_level(
 /// * `original` - 書き換える前の文書
 /// * `translated` - 訳文を置いた文書
 /// * `pages` - 並べるページ (0 始まり)
-/// * `size` - 並べた 1 枚の大きさ
 /// * `output` - 並べたページを足す文書
 ///
 /// # Errors
@@ -661,7 +646,6 @@ fn side_by_side_chunk(
     original: &PdfDocument<'_>,
     translated: &PdfDocument<'_>,
     pages: Range<i32>,
-    size: PdfPagePaperSize,
     output: &mut PdfDocument<'_>,
 ) -> Result<(), PdfError> {
     let edit_error = |error: PdfiumError| PdfError::Edit(error.to_string());
@@ -692,40 +676,117 @@ fn side_by_side_chunk(
         .copy_pages_from_document(&stacked, &order, 0)
         .map_err(edit_error)?;
 
+    // 並べ直しは用紙の大きさが全ページ共通で、合わないページは拡大・縮小される
+    // 塊の最大の大きさまで各ページに余白を足して等倍で並べ、用紙を元の 2 ページ分に切り出す
+    let mut sizes = Vec::new();
+    let mut cell = (0.0_f32, 0.0_f32);
     for index in 0..len {
-        draw_divider(&mut pairs.pages().get(index * 2 + 1).map_err(edit_error)?)?;
+        let page = pairs.pages().get(index * 2).map_err(edit_error)?;
+        let size = (page.width().value, page.height().value);
+        cell = (cell.0.max(size.0), cell.1.max(size.1));
+        sizes.push(size);
     }
+    for (index, &(width, height)) in (0..len).zip(&sizes) {
+        let spare = cell.0 - width;
+        let top = cell.1 - height;
+        // 2 ページが用紙の中央で接するように、原文は左へ、訳文は右へ余白を足す
+        for (offset, left, right) in [(0, spare, 0.0), (1, 0.0, spare)] {
+            let mut page = pairs.pages().get(index * 2 + offset).map_err(edit_error)?;
+            let margin = Margin { left, right, top };
+            pad_page(&mut page, margin)?;
+        }
+    }
+
+    let size = PdfPagePaperSize::Custom(PdfPoints::new(cell.0 * 2.0), PdfPoints::new(cell.1));
     let sheets = pairs
         .pages()
         .tile_into_new_document(1, 2, size)
         .map_err(edit_error)?;
+    for (index, &(width, height)) in (0..len).zip(&sizes) {
+        let mut sheet = sheets.pages().get(index).map_err(edit_error)?;
+        draw_divider(&mut sheet, cell.0, height)?;
+        let area = Rect {
+            left: cell.0 - width,
+            bottom: 0.0,
+            right: cell.0 + width,
+            top: height,
+        };
+        set_page_box(&mut sheet, area)?;
+    }
     output
         .pages_mut()
         .copy_pages_from_document(&sheets, &format!("1-{len}"), pages.start)
         .map_err(edit_error)
 }
 
-/// 訳文ページの左端に、原文と訳文を分ける縦線を引く
-///
-/// ページの外へはみ出す半分は並べたときに切れるため、線の太さは 2 倍で引く
-fn draw_divider(page: &mut PdfPage<'_>) -> Result<(), PdfError> {
+/// 表示上の向きで足す余白 (pt)
+#[derive(Debug, Clone, Copy)]
+struct Margin {
+    left: f32,
+    right: f32,
+    top: f32,
+}
+
+/// ページの表示範囲を広げて余白を足す
+fn pad_page(page: &mut PdfPage<'_>, margin: Margin) -> Result<(), PdfError> {
     let edit_error = |error: PdfiumError| PdfError::Edit(error.to_string());
-    let orientation = upright_orientation(page);
-    let frame = page_box(page)?.frame(orientation);
-    let (start_x, start_y) = frame.point_to_page(0.0, 0.0);
-    let (end_x, end_y) = frame.point_to_page(0.0, frame.height);
-    page.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
-    page.objects_mut()
+    let PageBox(area) = page_box(page)?;
+    let rotation = page.rotation().map_err(edit_error)?;
+    set_page_box(page, padded(area, rotation, margin))
+}
+
+/// 回転を考慮して、表示上の余白の分だけ回転前の矩形を広げる
+fn padded(area: Rect, rotation: PdfPageRenderRotation, margin: Margin) -> Rect {
+    let Margin { left, right, top } = margin;
+    // 回転前の左・下・右・上へ足す量 (回転は時計回り)
+    let [to_left, to_bottom, to_right, to_top] = match rotation {
+        PdfPageRenderRotation::None => [left, 0.0, right, top],
+        PdfPageRenderRotation::Degrees90 => [top, left, 0.0, right],
+        PdfPageRenderRotation::Degrees180 => [right, top, left, 0.0],
+        PdfPageRenderRotation::Degrees270 => [0.0, right, top, left],
+    };
+    Rect {
+        left: area.left - to_left,
+        bottom: area.bottom - to_bottom,
+        right: area.right + to_right,
+        top: area.top + to_top,
+    }
+}
+
+/// ページの `MediaBox` と `CropBox` を同じ矩形にする
+fn set_page_box(page: &mut PdfPage<'_>, area: Rect) -> Result<(), PdfError> {
+    let edit_error = |error: PdfiumError| PdfError::Edit(error.to_string());
+    let rect = PdfRect::new_from_values(area.bottom, area.left, area.top, area.right);
+    let boundaries = page.boundaries_mut();
+    boundaries.set_media(rect).map_err(edit_error)?;
+    boundaries.set_crop(rect).map_err(edit_error)
+}
+
+/// 並べた用紙の中央の右側に、原文と訳文を分ける縦線を引く
+///
+/// # Arguments
+/// * `sheet` - 並べた用紙
+/// * `center` - 原文と訳文の境目の x 座標
+/// * `height` - 線の長さ
+///
+/// # Errors
+/// 線の追加またはコンテンツの再生成に失敗した場合
+fn draw_divider(sheet: &mut PdfPage<'_>, center: f32, height: f32) -> Result<(), PdfError> {
+    let edit_error = |error: PdfiumError| PdfError::Edit(error.to_string());
+    let x = PdfPoints::new(center + DIVIDER_WIDTH / 2.0);
+    sheet.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
+    sheet
+        .objects_mut()
         .create_path_object_line(
-            PdfPoints::new(start_x),
-            PdfPoints::new(start_y),
-            PdfPoints::new(end_x),
-            PdfPoints::new(end_y),
+            x,
+            PdfPoints::ZERO,
+            x,
+            PdfPoints::new(height),
             PdfColor::new(DIVIDER_GRAY, DIVIDER_GRAY, DIVIDER_GRAY, 255),
-            PdfPoints::new(DIVIDER_WIDTH * 2.0),
+            PdfPoints::new(DIVIDER_WIDTH),
         )
         .map_err(edit_error)?;
-    page.regenerate_content().map_err(edit_error)
+    sheet.regenerate_content().map_err(edit_error)
 }
 
 /// 文書をバイト列として書き出す
@@ -755,5 +816,35 @@ mod tests {
     fn font_for_run_rejects_missing_face() {
         let result = font_for_run(&[], 0);
         assert!(matches!(result, Err(PdfError::Font(_))));
+    }
+
+    /// 余白は回転後の見た目の向きに足すこと
+    #[test]
+    fn padded_follows_page_rotation() {
+        let area = Rect {
+            left: 0.0,
+            bottom: 0.0,
+            right: 100.0,
+            top: 200.0,
+        };
+        let margin = Margin {
+            left: 1.0,
+            right: 2.0,
+            top: 3.0,
+        };
+        // 回転ごとの期待値は左・下・右・上の順
+        for (rotation, expected) in [
+            (PdfPageRenderRotation::None, [-1.0, 0.0, 102.0, 203.0]),
+            (PdfPageRenderRotation::Degrees90, [-3.0, -1.0, 100.0, 202.0]),
+            (
+                PdfPageRenderRotation::Degrees180,
+                [-2.0, -3.0, 101.0, 200.0],
+            ),
+            (PdfPageRenderRotation::Degrees270, [0.0, -2.0, 103.0, 201.0]),
+        ] {
+            let result = padded(area, rotation, margin);
+            let actual = [result.left, result.bottom, result.right, result.top];
+            assert_eq!(actual, expected, "{rotation:?}");
+        }
     }
 }
