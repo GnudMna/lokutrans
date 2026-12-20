@@ -4,7 +4,17 @@
 // 押せるかどうかと押せない理由は、届いた状態をそのまま使う
 // 状態は進捗のたびに届くため、内容が同じ要素と文言は作り直さない (選択とフォーカスを保つ)
 
-import { call, element, fillOptions, glyph, iconButton, infoBar, textElement } from "./bridge.ts";
+import {
+  call,
+  element,
+  fillOptions,
+  glyph,
+  iconButton,
+  infoBar,
+  setText,
+  syncChildren,
+  textElement,
+} from "./bridge.ts";
 import {
   canCancel,
   canTranslate,
@@ -62,58 +72,6 @@ const ui = {
 
 /** 直前に描いた状態 */
 let current: FileView | null = null;
-
-/** 一覧の子を作ったときの内容 */
-const renderKeys = new WeakMap<Element, string>();
-
-/** 文言が変わるときだけ書き換える (同じ文言でも代入すると選択が外れる) */
-function setText(node: HTMLElement, text: string) {
-  if (node.textContent !== text) {
-    node.textContent = text;
-  }
-}
-
-/**
- * 一覧の子を項目に合わせる。内容が同じ項目の要素は、作り直さず動かさない
- *
- * @param keyOf - 項目の内容を表す文字列。一覧の中で重ならないこと
- */
-function syncChildren<T>(
-  parent: HTMLElement,
-  items: T[],
-  keyOf: (item: T, index: number) => string,
-  create: (item: T, index: number) => HTMLElement[],
-) {
-  const previous = new Map<string, Element[]>();
-  for (const child of Array.from(parent.children)) {
-    const key = renderKeys.get(child) ?? "";
-    previous.set(key, [...(previous.get(key) ?? []), child]);
-  }
-  const next = items.flatMap((item, index) => {
-    const key = keyOf(item, index);
-    const kept = previous.get(key);
-    if (kept !== undefined) {
-      return kept;
-    }
-    const created = create(item, index);
-    for (const node of created) {
-      renderKeys.set(node, key);
-    }
-    return created;
-  });
-  // 先に要らない要素を外し、残す要素を動かさずに済ませる (DOM 上で動かすとフォーカスが外れる)
-  const keep = new Set(next);
-  for (const child of Array.from(parent.children)) {
-    if (!keep.has(child)) {
-      child.remove();
-    }
-  }
-  next.forEach((node, index) => {
-    if (parent.children[index] !== node) {
-      parent.insertBefore(node, parent.children[index] ?? null);
-    }
-  });
-}
 
 /** 名前を出し、ツールチップにパスの全体を出す要素を作る */
 function pathElement(path: PathView, className: string) {

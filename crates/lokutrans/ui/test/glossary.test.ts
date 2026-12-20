@@ -120,3 +120,21 @@ describe("操作", () => {
     assert.deepEqual(dom.sent, [{ cmd: "remove_glossary", index: 1, source: "dog", key: "en-ja:both" }]);
   });
 });
+
+describe("描き直し", () => {
+  it("内容が同じ行は作り直さず、送る位置だけを更新する", () => {
+    byId<HTMLInputElement>(dom, "glossary-filter").value = "";
+    const initial = view();
+    renderGlossary(initial);
+    const list = byId(dom, "glossary-list");
+    const second = list.children[1];
+    const button = second?.querySelector<HTMLElement>(".icon-button");
+    button?.focus();
+    renderGlossary(view({ entries: initial.entries.slice(1) }));
+    assert.equal(list.children[0], second);
+    assert.equal(dom.document.activeElement, button);
+    dom.sent.length = 0;
+    button?.click();
+    assert.deepEqual(dom.sent, [{ cmd: "remove_glossary", index: 0, source: "dog", key: "en-ja:both" }]);
+  });
+});

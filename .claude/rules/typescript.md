@@ -21,7 +21,7 @@ paths:
 - UI は文言から状態を推測しない。色・無効化・表示切り替えは、届いた状態 (`tone`・`blocker`・フラグなど) だけで決める
 - 状態はバックエンドが持つ。画面は届いた状態をそのまま描き、操作は `call` で送るだけにする。結果は次に届く状態で反映する
 - 外部由来の文字列は `textContent` で入れる。`innerHTML`・`insertAdjacentHTML` は使わない (CSP の前提)
-- 要素は `document.createElement` で作り、一覧は `replaceChildren` で差し替える。進捗のたびに描き直すファイル画面は、内容が同じ要素と文言を作り直さない (`file.ts` の `syncChildren` / `setText`)
+- 要素は `document.createElement` で作る。状態は進捗のたびに届くため、一覧は `syncChildren`、文言は `setText` (どちらも `bridge.ts`) で反映し、内容が同じ要素と文言を作り直さない (`replaceChildren` は選択肢のように内容が変わったときだけ描くものに使う)
 - 複数の画面で使う処理は `bridge.ts` に置く。画面ごとに同じ関数を書き直さない
 
 ## 構成
