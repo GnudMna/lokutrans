@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use minisign::KeyPair;
+use minisign::{KeyAlgorithm, KeyPair};
 use sha2::{Digest, Sha256};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -88,7 +88,9 @@ fn downloaded_archive_path(version: &str, asset_name: &str) -> PathBuf {
 /// テスト全体で共有するリリース署名鍵ペアを返す
 fn signing_key_pair() -> &'static KeyPair {
     static KEY_PAIR: OnceLock<KeyPair> = OnceLock::new();
-    KEY_PAIR.get_or_init(|| KeyPair::generate_unencrypted_keypair().expect("keypair"))
+    KEY_PAIR.get_or_init(|| {
+        KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).expect("keypair")
+    })
 }
 
 /// 署名検証で信頼する公開鍵 (Base64) を返す
@@ -523,7 +525,7 @@ fn update_flow_rejects_signature_from_untrusted_key() {
     let (zip_bytes, _digest, _size) = build_portable_zip_fixture(b"untrusted-signer");
 
     let server = MockReleaseServer::start();
-    let attacker = KeyPair::generate_unencrypted_keypair().expect("keypair");
+    let attacker = KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).expect("keypair");
     let comment = expected_trusted_comment(&version, &asset_name);
     server.set_asset(
         &tag,

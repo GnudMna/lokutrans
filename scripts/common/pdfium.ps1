@@ -4,8 +4,8 @@
 # Usage       : . (Join-Path $PSScriptRoot 'pdfium.ps1')
 # Requires    : PowerShell 7.0+, tar (Windows 10 以降に同梱)
 #
-# 取得元: https://github.com/bblanchon/pdfium-binaries の chromium/8125
-# pdfium-render の feature `pdfium_8125` と版をそろえる (ルートの Cargo.toml の [workspace.dependencies])
+# 取得元: https://github.com/bblanchon/pdfium-binaries の chromium/8179
+# pdfium-render の feature `pdfium_8179` と版をそろえる (ルートの Cargo.toml の [workspace.dependencies])
 # 版を上げるときは $PdfiumRelease・SHA-256・ルートの Cargo.toml の feature を同時に変える
 #
 # 出力: {Cargo target}/pdfium/{target-triple}/ に展開する
@@ -17,13 +17,13 @@
 
 Set-StrictMode -Version Latest
 
-$PdfiumRelease = 'chromium/8125'
+$PdfiumRelease = 'chromium/8179'
 
 # target triple ごとの配布アーカイブと SHA-256 (翻訳エンジンの oneDNN が x64 専用のため x64 のみ)
 $PdfiumArchives = @{
     'x86_64-pc-windows-msvc'  = @{
         Name   = 'pdfium-win-x64.tgz'
-        Sha256 = '9a964261760cff52570aabf038ab346d3a5034dd8b30d0d5fe8861235d356b8b'
+        Sha256 = '836a77c9053f624839c66010cddea7b675628a36b8831d2330178bb169d241b6'
     }
 }
 
