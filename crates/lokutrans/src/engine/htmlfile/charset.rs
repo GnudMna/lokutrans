@@ -99,31 +99,90 @@ fn xml_declared(bytes: &[u8]) -> Option<String> {
 }
 
 /// 先頭近くの `<meta charset>` か `<meta http-equiv="content-type" content="...charset=...">` の文字コードを返す
+///
+/// HTML の仕様の事前走査と同じく、コメント・他のタグの属性値・DOCTYPE などの中の `<meta` は読み飛ばす
 fn meta_declared(bytes: &[u8]) -> Option<String> {
     let head = &bytes[..bytes.len().min(PRESCAN_BYTES)];
     let mut index = 0;
-    while let Some(offset) = find_ascii_ci(&head[index..], b"<meta") {
-        let start = index + offset + b"<meta".len();
-        let end = head[start..]
-            .iter()
-            .position(|&byte| byte == b'>')
-            .map_or(head.len(), |at| start + at);
-        let attrs = attributes(&head[start..end]);
-        if let Some((_, value)) = attrs.iter().find(|(name, _)| name == "charset") {
-            return Some(value.clone());
-        }
-        let is_content_type = attrs.iter().any(|(name, value)| {
-            name == "http-equiv" && value.eq_ignore_ascii_case("content-type")
-        });
-        if is_content_type
-            && let Some((_, content)) = attrs.iter().find(|(name, _)| name == "content")
-            && let Some(charset) = charset_param(content)
-        {
-            return Some(charset);
-        }
-        index = end;
+    while let Some(offset) = head[index..].iter().position(|&byte| byte == b'<') {
+        let start = index + offset;
+        let rest = &head[start..];
+        index = if rest.starts_with(b"<!--") {
+            // `<!-->` も閉じたコメントなので、開きの `--` から閉じを探す
+            start + 2 + find_ascii_ci(&rest[2..], b"-->")? + b"-->".len()
+        } else if is_meta_start(rest) {
+            let name_end = start + b"<meta".len();
+            let end = tag_end(head, name_end);
+            if let Some(charset) = meta_charset(&head[name_end..end]) {
+                return Some(charset);
+            }
+            end
+        } else {
+            match rest {
+                [_, name, ..] | [_, b'/', name, ..] if name.is_ascii_alphabetic() => {
+                    tag_end(head, start + 1)
+                }
+                // `<!DOCTYPE`・`<?` などは引用符を解釈せず、最初の `>` までを読み飛ばす
+                [_, b'!' | b'?' | b'/', ..] => {
+                    start + rest.iter().position(|&byte| byte == b'>')?
+                }
+                _ => start + 1,
+            }
+        };
     }
     None
+}
+
+/// `<meta` の後ろが空白か `/` で、`meta` 要素の開始タグかを返す
+fn is_meta_start(bytes: &[u8]) -> bool {
+    bytes
+        .get(..b"<meta".len())
+        .is_some_and(|name| name.eq_ignore_ascii_case(b"<meta"))
+        && bytes
+            .get(b"<meta".len())
+            .is_some_and(|&byte| byte.is_ascii_whitespace() || byte == b'/')
+}
+
+/// タグを閉じる `>` の位置を返す (無ければ末尾)
+///
+/// 引用符で囲んだ属性値の中の `>` は数えない
+fn tag_end(bytes: &[u8], from: usize) -> usize {
+    let mut index = from;
+    let mut expects_value = false;
+    while let Some(&byte) = bytes.get(index) {
+        match byte {
+            b'>' => return index,
+            b'"' | b'\'' if expects_value => {
+                let Some(at) = bytes[index + 1..].iter().position(|&next| next == byte) else {
+                    break;
+                };
+                index += at + 1;
+                expects_value = false;
+            }
+            b'=' => expects_value = true,
+            _ => expects_value &= byte.is_ascii_whitespace(),
+        }
+        index += 1;
+    }
+    bytes.len()
+}
+
+/// `<meta>` の属性が宣言している文字コードを返す
+fn meta_charset(tag: &[u8]) -> Option<String> {
+    let attrs = attributes(tag);
+    let value_of = |key: &str| {
+        attrs
+            .iter()
+            .find(|(name, _)| name == key)
+            .map(|(_, value)| value.as_str())
+    };
+    if let Some(charset) = value_of("charset") {
+        return Some(charset.to_owned());
+    }
+    value_of("http-equiv")
+        .filter(|value| value.eq_ignore_ascii_case("content-type"))
+        .and_then(|_| value_of("content"))
+        .and_then(charset_param)
 }
 
 /// `text/html; charset=utf-8` のような値から `charset` の値を返す
@@ -230,6 +289,71 @@ mod tests {
                 .expect("decode")
                 .ends_with("本文")
         );
+    }
+
+    /// コメントの中の `<meta>` は宣言とみなさないこと
+    #[test]
+    fn ignores_meta_in_comment() {
+        // 本来の指定より前にあるコメントアウトした指定
+        let html = "<!-- <meta charset=\"shift_jis\"> --><meta charset=\"utf-8\"><p>日本語</p>";
+        assert_eq!(decode(html.as_bytes(), None, false).expect("utf8"), html);
+        // 指定がコメントの中だけにある場合と、閉じていないコメント
+        for html in [
+            "<!-- a > b <meta charset=\"shift_jis\"> --><p>日本語</p>",
+            "<!-- <meta charset=\"shift_jis\"><p>日本語</p>",
+        ] {
+            assert_eq!(meta_declared(html.as_bytes()), None, "{html}");
+        }
+        // `<!-->` はそれだけで閉じたコメント
+        assert_eq!(
+            meta_declared(b"<!--><meta charset=\"euc-jp\">").as_deref(),
+            Some("euc-jp")
+        );
+    }
+
+    /// 属性値の中の `<!--` や `<meta` に惑わされないこと
+    #[test]
+    fn ignores_markup_in_attribute_values() {
+        for html in [
+            "<a title=\"<!--\"><meta charset=\"euc-jp\">",
+            "<a title = '> <meta charset=shift_jis>'><meta charset=\"euc-jp\">",
+            "<meta content=\"<!-- >\"><meta charset=\"euc-jp\">",
+            "<metadata charset=\"shift_jis\"><meta charset=\"euc-jp\">",
+        ] {
+            assert_eq!(
+                meta_declared(html.as_bytes()).as_deref(),
+                Some("euc-jp"),
+                "{html}"
+            );
+        }
+    }
+
+    /// DOCTYPE・処理命令・名前の無い終了タグの中の `<meta` は宣言とみなさないこと
+    #[test]
+    fn ignores_meta_in_declarations() {
+        for html in [
+            "<!DOCTYPE html SYSTEM \"<meta charset=shift_jis>\"><meta charset=\"euc-jp\">",
+            "<?pi <meta charset=shift_jis>?><meta charset=\"euc-jp\">",
+            "</ <meta charset=shift_jis>><meta charset=\"euc-jp\">",
+        ] {
+            assert_eq!(
+                meta_declared(html.as_bytes()).as_deref(),
+                Some("euc-jp"),
+                "{html}"
+            );
+        }
+    }
+
+    /// 大文字のタグ名と `/` で区切った属性でも宣言を読むこと
+    #[test]
+    fn reads_meta_in_any_spelling() {
+        for html in ["<META CHARSET=\"euc-jp\">", "<meta/charset=\"euc-jp\">"] {
+            assert_eq!(
+                meta_declared(html.as_bytes()).as_deref(),
+                Some("euc-jp"),
+                "{html}"
+            );
+        }
     }
 
     /// XHTML では XML 宣言の文字コードを読むこと
