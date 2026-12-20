@@ -79,7 +79,7 @@ function charCount(text: string): string {
 function renderShell(state: ViewState) {
   const busy: Partial<Record<WorkspaceMode, boolean>> = {
     text: state.translating,
-    file: state.file.phase !== "idle",
+    file: state.fileRunning,
   };
   for (const item of ui.railItems) {
     const page = item.dataset["page"] as WorkspaceMode;
@@ -163,7 +163,9 @@ function render(state: ViewState) {
   renderShell(state);
   renderBanners(state);
   renderText(state);
-  renderFile(state.file);
+  if (state.file !== null) {
+    renderFile(state.file);
+  }
   if (state.history !== null) {
     renderHistory(state.history);
   }

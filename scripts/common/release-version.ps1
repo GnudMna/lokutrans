@@ -174,6 +174,38 @@ function Sync-WorkspaceCargoLock {
     }
 }
 
+# CHANGELOG に指定バージョンのリリース節があるかを返す (途中で失敗したリリースの再開の判定に使う)
+function Test-ChangelogReleaseSection {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ProjectRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Version
+    )
+
+    $content = Get-Content -LiteralPath (Join-Path $ProjectRoot 'CHANGELOG.md') -Raw -Encoding utf8
+    return $content -match "(?m)^## $([regex]::Escape($Version)) - "
+}
+
+# 再開時に、Unreleased 節へ後から足した項目がリリース節から漏れないことを検証する
+function Assert-ChangelogUnreleasedEmpty {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory = $true)]
+        [string]$ProjectRoot,
+
+        [Parameter(Mandatory = $true)]
+        [string]$Version
+    )
+
+    $content = Get-Content -LiteralPath (Join-Path $ProjectRoot 'CHANGELOG.md') -Raw -Encoding utf8
+    if ($content -match '(?ms)^## Unreleased\r?\n(?<body>.*?)(?=^## |\z)' -and $Matches['body'] -match '(?m)^\s*-\s') {
+        throw "エラー: CHANGELOG.md の Unreleased 節に項目があります。$Version の節へ移してから再実行してください"
+    }
+}
+
 # CHANGELOG の Unreleased 節をリリース見出しへ移す
 function Update-ChangelogForRelease {
     [CmdletBinding()]
@@ -243,7 +275,10 @@ function Assert-GitWorkingTreeClean {
     [CmdletBinding()]
     param(
         [Parameter(Mandatory = $true)]
-        [string]$ProjectRoot
+        [string]$ProjectRoot,
+
+        # 変更があっても許可するファイル (リポジトリ直下からの相対パス)
+        [string[]]$AllowedPaths = @()
     )
 
     Push-Location -LiteralPath $ProjectRoot
@@ -252,6 +287,9 @@ function Assert-GitWorkingTreeClean {
         if ($LASTEXITCODE -ne 0) {
             throw 'エラー: git status の実行に失敗しました'
         }
+
+        # 各行は「XY パス」の形式
+        $status = @($status | Where-Object { $_.Substring(3) -notin $AllowedPaths }) -join [Environment]::NewLine
 
         if ($status) {
             throw @"
@@ -323,6 +361,16 @@ function New-ReleaseGitCommit {
                     throw "エラー: git add に失敗しました: $filePath"
                 }
             }
+        }
+
+        # 再開時はコミット済みのことがあり、その場合 git commit は失敗するため作らない
+        git diff --cached --quiet -- $FilePaths
+        if ($LASTEXITCODE -eq 0) {
+            Write-Host 'バージョン関連ファイルはコミット済みのため、Git コミットを作成しません'
+            return
+        }
+        if ($LASTEXITCODE -ne 1) {
+            throw 'エラー: git diff の実行に失敗しました'
         }
 
         $commitMessage = "Release: v$NewVersion"

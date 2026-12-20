@@ -1,6 +1,6 @@
 # ========================================================================
 # Script Name : check-helpers.tests.ps1
-# Description : check.ps1 が使うヘルパー (-Quick のレーン判定・レーンの並列実行) のテスト
+# Description : スクリプトのヘルパー (-Quick のレーン判定・レーンの並列実行・リリースの再開) のテスト
 # Usage       : pwsh -NoProfile -File scripts/tests/check-helpers.tests.ps1 (check.ps1 の supply レーンも実行する)
 # Requires    : PowerShell 7.0+
 # ========================================================================
@@ -17,6 +17,7 @@ $ErrorActionPreference = 'Stop'
 $null = Set-Utf8ConsoleEncoding
 . (Join-Path $PSScriptRoot '..\common\changed-files.ps1')
 . (Join-Path $PSScriptRoot '..\common\parallel.ps1')
+. (Join-Path $PSScriptRoot '..\common\release-version.ps1')
 
 $script:Failures = [System.Collections.Generic.List[string]]::new()
 
@@ -145,6 +146,68 @@ try {
 }
 
 # ======================================================================
+# リリースの再開 (release-version.ps1)
+# ======================================================================
+
+# 処理が例外を投げるかを返す
+function Test-Throws {
+    param(
+        [Parameter(Mandatory = $true)]
+        [scriptblock]$Script
+    )
+
+    try {
+        & $Script 6> $null
+        return $false
+    } catch {
+        return $true
+    }
+}
+
+# Git フックから実行されると GIT_DIR などが実リポジトリを指すため、外してから一時リポジトリを操作する
+# (このスクリプトは別プロセスで実行するので戻さない)
+foreach ($name in @(git rev-parse --local-env-vars)) {
+    Remove-Item -LiteralPath "Env:\$name" -ErrorAction SilentlyContinue
+}
+
+$repo = Join-Path ([System.IO.Path]::GetTempPath()) ('lokutrans-release-test-' + [guid]::NewGuid())
+$null = New-Item -ItemType Directory -Path $repo -Force
+try {
+    $changelog = Join-Path $repo 'CHANGELOG.md'
+    Set-Content -LiteralPath $changelog -Value "## Unreleased`n`n## 1.0.1 - 2026-01-02`n`n- b"
+
+    Assert-That (Test-ChangelogReleaseSection -ProjectRoot $repo -Version '1.0.1') 'Test-ChangelogReleaseSection: 節がある版は $true'
+    Assert-That (-not (Test-ChangelogReleaseSection -ProjectRoot $repo -Version '1.0.10')) 'Test-ChangelogReleaseSection: 前方一致する版は $false'
+    Assert-That (-not (Test-Throws { Assert-ChangelogUnreleasedEmpty -ProjectRoot $repo -Version '1.0.1' })) 'Assert-ChangelogUnreleasedEmpty: 空なら通ること'
+
+    git -C $repo init -q
+    git -C $repo config user.name 'test'
+    git -C $repo config user.email 'test@example.invalid'
+    git -C $repo config commit.gpgsign false
+    git -C $repo config core.hooksPath 'no-hooks'
+    git -C $repo add -A
+    git -C $repo commit -q -m 'init'
+
+    # バージョン関連ファイルに変更が無ければ、コミットを作らず正常に終わる
+    Assert-That (-not (Test-Throws { New-ReleaseGitCommit -ProjectRoot $repo -NewVersion '1.0.1' -FilePaths $changelog })) 'New-ReleaseGitCommit: コミット済みなら失敗しないこと'
+    Assert-That ((git -C $repo rev-list --count HEAD) -eq '1') 'New-ReleaseGitCommit: コミット済みならコミットを作らないこと'
+
+    Add-Content -LiteralPath $changelog -Value '- c'
+    Assert-That (Test-Throws { Assert-GitWorkingTreeClean -ProjectRoot $repo }) 'Assert-GitWorkingTreeClean: 変更があれば失敗すること'
+    Assert-That (-not (Test-Throws { Assert-GitWorkingTreeClean -ProjectRoot $repo -AllowedPaths 'CHANGELOG.md' })) 'Assert-GitWorkingTreeClean: 許可したファイルの変更は通ること'
+    Set-Content -LiteralPath (Join-Path $repo 'other.txt') -Value 'x'
+    Assert-That (Test-Throws { Assert-GitWorkingTreeClean -ProjectRoot $repo -AllowedPaths 'CHANGELOG.md' }) 'Assert-GitWorkingTreeClean: 許可していないファイルがあれば失敗すること'
+
+    New-ReleaseGitCommit -ProjectRoot $repo -NewVersion '1.0.1' -FilePaths $changelog 6> $null | Out-Null
+    Assert-That ((git -C $repo rev-list --count HEAD) -eq '2') 'New-ReleaseGitCommit: 変更があればコミットを作ること'
+
+    Set-Content -LiteralPath $changelog -Value "## Unreleased`n`n- d`n`n## 1.0.1 - 2026-01-02`n`n- b"
+    Assert-That (Test-Throws { Assert-ChangelogUnreleasedEmpty -ProjectRoot $repo -Version '1.0.1' }) 'Assert-ChangelogUnreleasedEmpty: 項目があれば失敗すること'
+} finally {
+    Remove-Item -LiteralPath $repo -Recurse -Force -ErrorAction SilentlyContinue
+}
+
+# ======================================================================
 # 結果
 # ======================================================================
 
@@ -155,4 +218,4 @@ if ($script:Failures.Count -gt 0) {
     [Console]::Error.WriteLine("check.ps1 のヘルパーのテスト: $($script:Failures.Count) 件失敗")
     exit 1
 }
-Write-Host "check.ps1 のヘルパーのテスト: すべて成功 ($($planCases.Count) 件のレーン判定と並列実行)"
+Write-Host "check.ps1 のヘルパーのテスト: すべて成功 ($($planCases.Count) 件のレーン判定・並列実行・リリースの再開)"

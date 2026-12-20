@@ -78,7 +78,9 @@ fn frame_attr(source: FrameSource<'_>) -> String {
     }
 }
 
-/// 属性値と本文に使えるよう、`&` `<` `>` `"` を文字参照にする
+/// 属性値と本文に使えるよう、`&` `<` `>` `"` と改行・タブを文字参照にする
+///
+/// XML は属性値にそのまま書いた改行とタブを空白に置き換えるため、`.xhtml` でも残るようにする
 fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for ch in text.chars() {
@@ -87,6 +89,9 @@ fn escape(text: &str) -> String {
             '<' => out.push_str("&lt;"),
             '>' => out.push_str("&gt;"),
             '"' => out.push_str("&quot;"),
+            '\n' => out.push_str("&#10;"),
+            '\r' => out.push_str("&#13;"),
+            '\t' => out.push_str("&#9;"),
             _ => out.push(ch),
         }
     }
@@ -114,6 +119,18 @@ mod tests {
             "<iframe title=\"原文\" srcdoc=\"&lt;p class=&quot;x&quot;&gt;a &amp; b&lt;/p&gt;\"></iframe>"
         ));
         assert!(page.contains("<iframe title=\"訳文\" srcdoc=\"&lt;p&gt;訳&lt;/p&gt;\"></iframe>"));
+    }
+
+    /// `srcdoc` の改行とタブを文字参照にすること
+    #[test]
+    fn inline_frames_keep_line_breaks_and_tabs() {
+        let page = side_by_side_page(
+            None,
+            FrameSource::Inline("<pre>a\r\n\tb</pre>"),
+            FrameSource::Inline("<pre>訳\n文</pre>"),
+        );
+        assert!(page.contains("srcdoc=\"&lt;pre&gt;a&#13;&#10;&#9;b&lt;/pre&gt;\""));
+        assert!(page.contains("srcdoc=\"&lt;pre&gt;訳&#10;文&lt;/pre&gt;\""));
     }
 
     /// URL の枠は `src` で引くこと

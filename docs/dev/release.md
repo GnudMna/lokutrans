@@ -51,9 +51,9 @@ git switch -c release/v1.1.0 origin/develop
 **自動で行うこと:**
 
 1. MSI / ポータブル ZIP を作る場合は、署名の準備 (`minisign` コマンド・`keys/update-signing/*.pub`・`LOKUTRANS_SIGNING_KEY`) と、同梱文書の生成に使う mdBook (固定版)・cargo-about があることを検証します (成果物を作ってから失敗しないよう、ビルド前に確認する)
-2. 新しいバージョンが現在のバージョンより大きいことと、現在のブランチが `release/v{version}` であることを検証します (どちらかを満たさなければ失敗)
-3. ルートの `Cargo.toml` の `[workspace.package]` の `version` を更新します (両クレートが共有する)
-4. [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` 節を `## x.y.z - YYYY-MM-DD` へ移し、空の `Unreleased` を残します
+2. 新しいバージョンが現在のバージョンより大きいことと、現在のブランチが `release/v{version}` であることを検証します (どちらかを満たさなければ失敗。[再開](#途中で失敗した場合)の場合は同じバージョンも受け付ける)
+3. [CHANGELOG.md](../../CHANGELOG.md) の `Unreleased` 節を `## x.y.z - YYYY-MM-DD` へ移し、空の `Unreleased` を残します
+4. ルートの `Cargo.toml` の `[workspace.package]` の `version` を更新します (両クレートが共有する)
 5. `Cargo.lock` のパッケージ version を同期します
 6. `check.ps1` で品質チェックをします (fmt / clippy / deny / test / doc / 画面 / Markdown / knip / pnpm audit。`-Quick` なしの全項目)
 7. `cargo test --test glossary_model -- --ignored --nocapture` で、実モデルで用語集を検証します (スキップ不可。`-SkipCheck` でも実行する。モデルの用意は下の「前提」を参照)
@@ -84,6 +84,26 @@ git switch -c release/v1.1.0 origin/develop
 - FuguMT と quickmt の日英・英日のモデルと Hy-MT3 のモデルを、debug ビルドのデータフォルダ (`%LOCALAPPDATA%\lokutrans-dev\models`) に取得済みであることが必要です (実モデルでの用語集検証に使う。`-DryRun` では検証しない)。`cargo test` は debug ビルドのため、製品版のモデル (`%LOCALAPPDATA%\lokutrans\models`) は読みません ([開発ビルドと製品版](setup.md#開発ビルドと製品版))。debug ビルド (`cargo run`) で各モデルを選んで両方向を一度ずつ翻訳するか、製品版の `models` フォルダの中身をコピーしておきます
 - 既定では作業ツリーがクリーンであることが必要です (`-AllowDirty` で上書き可)
 - MSI 作成には `cargo-wix` と WiX Toolset v3、MSI / ポータブル ZIP の作成には `cargo-about` と mdBook が必要です ([同梱文書](scripts.md#同梱文書))
+
+### 途中で失敗した場合
+
+原因を直し、同じブランチで同じ `-Version` を指定して `release.ps1` を再実行します。`CHANGELOG.md` に `## x.y.z - YYYY-MM-DD` の節があれば再開とみなし、次のように進めます。
+
+- 続行するかを確認します (`y` 以外は中止)。完了済みのリリースを再実行した場合も再開とみなすため、そのときは中止してください
+- 更新済みの `CHANGELOG.md` と `Cargo.toml` は書き換えません (リリース日は最初の実行のまま)
+- `Cargo.toml`・`Cargo.lock`・`CHANGELOG.md` の未コミット変更は許可します。ほかの変更は先にコミットします
+- `Release: v{version}` のコミット後に失敗していた場合、コミットは作り直しません
+- 品質チェック以降はすべて実行し直します
+
+修正の変更履歴は `Unreleased` 節ではなく、そのバージョンの節へ書きます (`Unreleased` に項目があると再開できません)。`-Bump` は現在のバージョンから数えるため、再開には使えません。
+
+MSI とポータブル ZIP の作成が成功し、署名だけが失敗した場合 (パスワードの入力誤りなど) は、署名のみやり直せます。
+
+```powershell
+./scripts/windows/sign-release.ps1
+```
+
+`Cargo.toml` のバージョンのアセットへ署名します。MSI は署名前に `verify-msi.ps1` と同じ検証をします。作成していない種別は `-SkipMsi` / `-SkipPortable` で除きます。ビルドが失敗した場合は、同じバージョンの古いアセットが残っていることがあるため、`release.ps1` を再実行してください。
 
 **手動で残る作業:**
 

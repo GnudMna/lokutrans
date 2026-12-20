@@ -304,3 +304,22 @@ describe("操作", () => {
     ]);
   });
 });
+
+describe("描き直し", () => {
+  it("途中経過とホットキーの行は、進み具合や入力待ちが変わっても作り直さない", () => {
+    const checkpoint = { name: "a.docx", detail: "40%", input: null, path: "C:/cp/a.json" };
+    renderSettings(state(settings({ checkpoints: [checkpoint] })));
+    const remove = byId(dom, "checkpoints").querySelector("button");
+    const change = byId(dom, "hotkeys").children[1]?.querySelector("button");
+    change?.focus();
+    renderSettings(state(settings({ checkpoints: [{ ...checkpoint, detail: "60%" }], capturing: "open" })));
+    assert.equal(byId(dom, "checkpoints").querySelector("button"), remove);
+    assert.equal(byId(dom, "checkpoints").querySelector(".checkpoint-detail")?.textContent, "60%");
+    assert.equal(byId(dom, "hotkeys").children[1]?.querySelector("button"), change);
+    assert.equal(dom.document.activeElement, change);
+    assert.equal(change?.textContent, "取り消す");
+    renderSettings(state(settings()));
+    assert.equal(change.textContent, "変更");
+    assert.equal(byId(dom, "hotkeys").children[1]?.querySelectorAll(".key-cap").length, 3);
+  });
+});

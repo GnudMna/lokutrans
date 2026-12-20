@@ -28,14 +28,12 @@ impl Controller {
     /// * `text` - 訳す文字列
     pub(super) fn request_translate(&mut self, kind: PendingKind, text: String) {
         // 再取得待ちの `Refresh` を `Next` で上書きして消さない
-        if self.model_refreshing || matches!(self.follow_up, FollowUp::Refresh) {
-            self.set_status(
-                "モデルを再取得しています。完了を待ってください",
-                StatusTone::Busy,
-            );
-            return;
-        }
-        if let Some(message) = self.text_translate_blocker() {
+        let blocker = if self.model_refreshing || matches!(self.follow_up, FollowUp::Refresh) {
+            Some("モデルを再取得しています。完了を待ってください")
+        } else {
+            self.text_translate_blocker()
+        };
+        if let Some(message) = blocker {
             if self.shell.window_open {
                 self.set_status(message, StatusTone::Busy);
             } else {
@@ -368,6 +366,12 @@ impl Controller {
                     self.set_status(text, StatusTone::Busy);
                     if fetch_started && !self.shell.window_open {
                         self.show_window();
+                    }
+                }
+                EngineEvent::FetchFinished => {
+                    // 再取得は両方向の取得と読み込みが続くため、完了の通知まで表示を残す
+                    if !self.model_refreshing {
+                        self.fetch_percent = None;
                     }
                 }
                 EngineEvent::Ready => {

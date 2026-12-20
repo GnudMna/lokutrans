@@ -201,7 +201,7 @@ mod tests {
     use std::io::Cursor;
     use std::path::PathBuf;
 
-    use minisign::KeyPair;
+    use minisign::{KeyAlgorithm, KeyPair};
 
     use super::*;
     use crate::test_support::TempDir;
@@ -231,7 +231,7 @@ mod tests {
 
     /// テスト用の鍵ペアを生成する
     fn key_pair() -> KeyPair {
-        KeyPair::generate_unencrypted_keypair().expect("keypair")
+        KeyPair::generate_unencrypted_keypair(KeyAlgorithm::Ed25519).expect("keypair")
     }
 
     /// 正しい鍵と信頼コメントの署名を受け入れること

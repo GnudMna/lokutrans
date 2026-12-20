@@ -106,3 +106,30 @@ describe("操作", () => {
     assert.deepEqual(dom.sent, [{ cmd: "clear_history" }]);
   });
 });
+
+describe("描き直し", () => {
+  it("内容が同じ行は作り直さず、経過時間と送る位置だけを更新する", () => {
+    byId<HTMLInputElement>(dom, "history-filter").value = "";
+    const initial = view();
+    renderHistory(initial);
+    const list = byId(dom, "history-list");
+    const first = list.children[0];
+    const button = first?.querySelector<HTMLElement>(".history-body");
+    button?.focus();
+    const added = { direction: "英→日", age: "たった今", input: "new", output: "新", key: "k0" };
+    renderHistory(view({ entries: [added, ...initial.entries.map((entry) => ({ ...entry, age: "5分前" }))] }));
+    assert.equal(list.children[1], first);
+    assert.equal(dom.document.activeElement, button);
+    assert.equal(first?.querySelector(".history-age")?.textContent, "5分前");
+    dom.sent.length = 0;
+    button?.click();
+    assert.deepEqual(dom.sent, [{ cmd: "restore_history", index: 1, key: "k1" }]);
+  });
+
+  it("同じ内容の行が重なっても、件数どおりに描く", () => {
+    const entry = { direction: "英→日", age: "今", input: "a", output: "あ", key: "k" };
+    renderHistory(view({ entries: [entry, entry] }));
+    renderHistory(view({ entries: [entry, entry] }));
+    assert.equal(byId(dom, "history-list").children.length, 2);
+  });
+});

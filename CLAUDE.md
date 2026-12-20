@@ -1,6 +1,6 @@
 # CLAUDE.md
 
-Lokutrans は FuguMT / quickmt (CTranslate2) を使う完全ローカルの日英翻訳アプリ。Windows 専用のトレイ常駐 GUI で、Rust 1.100 / edition 2024。UI は WebView2 (wry + tao) で、画面は `crates/lokutrans/ui/` の Vite + TypeScript。
+Lokutrans は FuguMT / quickmt (CTranslate2) と Hy-MT3 (llama.cpp) を使う完全ローカルの翻訳アプリ (日英・英日。Hy-MT3 は 30 言語)。Windows 専用のトレイ常駐 GUI で、Rust 1.100 / edition 2024。UI は WebView2 (wry + tao) で、画面は `crates/lokutrans/ui/` の Vite + TypeScript。
 
 ビルド手順・ディレクトリ構成・アーキテクチャ・Git 運用・リリース手順は [docs/dev/](docs/dev/README.md)、利用者向けの説明は [docs/user/](docs/user/introduction.md) (概要は [README.md](README.md)) を参照する。ここには作業時に間違えやすい点だけを置く。
 
@@ -36,13 +36,13 @@ pnpm run knip                       # 未使用の export・ファイル・依�
 
 - 変更後は最低限 `cargo fmt` と `cargo clippy --all-targets -- -D warnings` と `cargo test --all-targets` を通す。仕上げはスキル `/check` (`check.ps1`)
 - Windows 以外ではコンパイルしない (`compile_error!`)
-- 本体の build.rs が `ui/dist` を埋め込むので、無ければ先に `crates/lokutrans/ui/` で `pnpm install --frozen-lockfile` と `pnpm run build` を実行する。画面だけを直したときも `pnpm run build` してから cargo を実行する (応答の終わりには Stop フック `.claude/hooks/rebuild-ui.ps1` も作り直し、失敗すればエラーを返す)。画面に依存しない処理 (Win32・スレッド・文言) は `webui/` ではなく `desktop/` に置く
+- 本体の build.rs が `ui/dist` を埋め込むので、無ければ先に `crates/lokutrans/ui/` で `pnpm install --frozen-lockfile` と `pnpm run build` を実行する。画面だけを直したときも `pnpm run build` してから cargo を実行する (応答の終わりには Stop フック `.claude/hooks/rebuild-ui.ps1` も作り直し、失敗すればエラーを返す)
 - Tauri は使わない (MPL-2.0 の依存を持ち `deny.toml` の方針に合わない)。npm 依存も同じ方針で、`crates/lokutrans/ui/scripts/check-licenses.mjs` で確かめる (ワークスペース全体が対象)
 - npm はリポジトリ直下が pnpm ワークスペースのルートで、画面 `crates/lokutrans/ui/` がメンバー。ロックファイル・`packageManager`・`.npmrc`・`.node-version` は直下にだけ置く。直下の `package.json` には検査用の依存 (markdownlint-cli2・knip) だけを置き、画面の依存は `crates/lokutrans/ui/package.json` に足す
 - PDF 翻訳を実アプリで動かすには `pdfium.dll` が exe の隣に要る。開発時は `./scripts/windows/fetch-pdfium.ps1` で `target/debug` / `target/release` に置く (単体テストは DLL 不要)
 - Hy-MT3 を実アプリで動かすには exe の隣の `llama\` に `llama-server.exe` と DLL が要る。開発時は `./scripts/windows/fetch-llama.ps1` で置く。同梱ファイルを変えたら `scripts/common/llama.ps1` の `$LlamaRuntimeFiles` と `wix/main.wxs` の Component `Llama` をそろえる
 - パス長エラーが出たら `$env:CARGO_TARGET_DIR = "C:\b\lt"` のような短いパスを使う
-- 用語集の退避・戻しを変えたら、FuguMT・quickmt・Hy-MT3 のモデルを取得済みの環境で `cargo test --test glossary_model -- --ignored --nocapture` も実行する (Hy-MT3 は環境変数 `LOKUTRANS_LLAMA` に `llama-server.exe` のパスが要る) (モデルが無ければ失敗する。無い場合はその旨を報告する)。リリース時は `release.ps1` が必ず実行する
+- 用語集の退避・戻しを変えたら、FuguMT・quickmt・Hy-MT3 のモデルを取得済みの環境で `cargo test --test glossary_model -- --ignored --nocapture` も実行する。Hy-MT3 は環境変数 `LOKUTRANS_LLAMA` に `llama-server.exe` のパスが要る。モデルが無ければ失敗するので、その旨を報告する。リリース時は `release.ps1` が必ず実行する
 - debug ビルド (`cargo run` / `cargo test`) のデータフォルダは製品版の `lokutrans` ではなく `lokutrans-dev`。設定・履歴・モデルは製品版と共有しないので、`glossary_model` が読むのも `%LOCALAPPDATA%\lokutrans-dev\models` (docs/dev/setup.md の「開発ビルドと製品版」)
 
 ## コーディング規約

@@ -318,6 +318,8 @@ pub enum EngineEvent {
     },
     /// Hugging Face からのモデル取得進捗
     FetchProgress(ModelFetchProgress),
+    /// 取得の依頼 1 件が終わった。成否は問わず、キャッシュ済みで取得しなかった場合も送る
+    FetchFinished,
     /// 常駐モデルの準備が終わった
     Ready,
     /// モデル取得をユーザーが取り消した。部分ファイルは残る

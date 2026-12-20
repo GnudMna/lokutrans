@@ -4,9 +4,12 @@
 //! 図・罫線・画像はそのまま残す。訳文の書体は使う文字だけに絞って埋め込む
 
 mod compose;
+mod content;
 mod document;
 mod extract;
 mod font;
+mod forms;
+mod orient;
 mod outline;
 mod typeset;
 
@@ -14,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use pdfium_render::prelude::PdfDocument;
+use pdfium_render::prelude::{PdfDocument, PdfPageObjectsCommon};
 
 use crate::config::FileLayout;
 use crate::detect::{DirectionMode, TranslationDirection};
@@ -24,9 +27,11 @@ use crate::output::{self, OutputDestination, OutputPaths, OutputSpec};
 use crate::persist;
 use crate::source::SourceFile;
 use crate::translator::TranslatorService;
-use compose::{Measures, compose_page};
-use extract::{Block, build_blocks, mark_repeated_margins};
-use font::{FontStack, Weight};
+use compose::{Measures, PageEdit, compose_page};
+use extract::{Block, build_page_blocks, mark_repeated_margins};
+use font::{FontStack, Metrics, Weight};
+use forms::{FormDocument, FormText};
+use orient::PageBox;
 
 pub use document::{PDFIUM_DLL, library_path};
 
@@ -138,9 +143,12 @@ pub struct PdfSummary {
 
 /// 読み取ったページ
 struct PageText {
-    width: f32,
-    height: f32,
+    area: PageBox,
     blocks: Vec<Block>,
+    /// ページ直下のオブジェクト数
+    page_objects: usize,
+    /// フォームの中の文字の場所
+    form_texts: Vec<FormText>,
 }
 
 // ======================================================================
@@ -165,7 +173,7 @@ struct PageText {
 /// * `Result<PdfSummary, Error>` - 保存したパスと件数
 ///
 /// # Errors
-/// `pdfium.dll` が無い、PDF を開けない、訳す文字が無い、フォントが無い、翻訳に失敗した、保存できない、または取り消した場合
+/// 訳し先がタイ語・ヒンディー語・アラビア語・ヘブライ語、`pdfium.dll` が無い、PDF を開けない、訳す文字が無い、フォントが無い、翻訳に失敗した、保存できない、または取り消した場合
 pub fn translate_pdf(
     input: &SourceFile,
     output: &OutputSpec,
@@ -175,16 +183,18 @@ pub fn translate_pdf(
     cancel: &Arc<AtomicBool>,
     mut on_progress: impl FnMut(PdfProgress),
 ) -> Result<PdfSummary, Error> {
+    reject_unsupported_target(mode)?;
     let pdfium = document::pdfium()?;
     let bytes = input.bytes();
-    let mut doc = document::load(pdfium, bytes)?;
+    let reader = document::load(pdfium, bytes)?;
     // 並べる原文は同じバイト列を借りて読み、メモリを二重に持たない
     let original = if output.layout.writes_side_by_side() {
         Some(document::load(pdfium, bytes)?)
     } else {
         None
     };
-    let pages = read_pages(&doc, cancel, &mut on_progress)?;
+    let (pages, forms) = read_pages(&reader, cancel, &mut on_progress)?;
+    drop(reader);
 
     let segments: Vec<String> = pages
         .iter()
@@ -225,13 +235,12 @@ pub fn translate_pdf(
         .flat_map(|page| page.blocks.iter())
         .filter(|block| !block.translates())
         .count();
-    let overflow_blocks = write_pages(
-        &mut doc,
-        &pages,
-        &page_translations,
-        cancel,
-        &mut on_progress,
-    )?;
+    let plan = plan_pages(&pages, &page_translations)?;
+    // フォームの中の文字は、訳文を書き込む前に消しておく
+    let stripped = hide_form_texts(&pages, &plan.edits, forms)?;
+    let mut doc = document::load(pdfium, stripped.as_deref().unwrap_or(bytes))?;
+    write_pages(&mut doc, &plan, cancel, &mut on_progress)?;
+    let overflow_blocks = plan.edits.iter().map(|edit| edit.overflow).sum();
     let translated_blocks = page_translations
         .iter()
         .flatten()
@@ -281,6 +290,20 @@ pub fn translate_pdf(
     })
 }
 
+/// 訳し先が PDF に正しく描けない言語なら、翻訳の前に断る
+///
+/// # Arguments
+/// * `mode` - 方向モード
+///
+/// # Errors
+/// 訳し先がタイ語・ヒンディー語・アラビア語・ヘブライ語の場合は `PdfError::UnsupportedScript`
+fn reject_unsupported_target(mode: DirectionMode) -> Result<(), PdfError> {
+    match mode.target_choice() {
+        Some(target) if target.is_unsupported_in_pdf() => Err(PdfError::UnsupportedScript(target)),
+        _ => Ok(()),
+    }
+}
+
 /// バイト列を原子的に書き出す
 ///
 /// 既存のファイルは置き換えずに失敗する
@@ -292,13 +315,18 @@ fn store(path: &Path, bytes: &[u8]) -> Result<(), PdfError> {
 }
 
 /// 全ページの文字を読み取り、段落ブロックへまとめる
+///
+/// # Returns
+/// * ページの文字と、フォームを書き換える文書 (フォームが無い、または扱えなければ `None`)
 fn read_pages(
     doc: &PdfDocument<'_>,
     cancel: &AtomicBool,
     on_progress: &mut impl FnMut(PdfProgress),
-) -> Result<Vec<PageText>, Error> {
+) -> Result<(Vec<PageText>, Option<FormDocument>), Error> {
     let count = usize::try_from(doc.pages().len()).unwrap_or(0);
     let mut pages = Vec::with_capacity(count);
+    // フォームがあるページに当たるまで読み込まない
+    let mut forms: Option<Option<FormDocument>> = None;
     for index in 0..count {
         if cancel.load(Ordering::Relaxed) {
             return Err(Error::Cancelled);
@@ -307,13 +335,25 @@ fn read_pages(
             .pages()
             .get(page_index(index)?)
             .map_err(|error| PdfError::Open(error.to_string()))?;
-        let width = page.width().value;
-        let height = page.height().value;
-        let runs = document::text_runs(&page)?;
+        let area = document::page_box(&page)?;
+        let usages = if document::has_forms(&page) {
+            forms
+                .get_or_insert_with(|| {
+                    document::save_bytes(doc)
+                        .ok()
+                        .and_then(|bytes| FormDocument::open(&bytes))
+                })
+                .as_ref()
+                .map_or_else(Vec::new, |forms| forms.scan(index))
+        } else {
+            Vec::new()
+        };
+        let read = document::text_runs(&page, &usages)?;
         pages.push(PageText {
-            width,
-            height,
-            blocks: build_blocks(&runs, height),
+            area,
+            blocks: build_page_blocks(&read.runs, area),
+            page_objects: read.page_objects,
+            form_texts: read.form_texts,
         });
         on_progress(PdfProgress::Reading {
             page: index + 1,
@@ -329,20 +369,21 @@ fn read_pages(
     for (page, page_blocks) in pages.iter_mut().zip(blocks) {
         page.blocks = page_blocks;
     }
-    Ok(pages)
+    Ok((pages, forms.flatten()))
 }
 
-/// 訳文の書体を埋め込み、各ページへ訳文を書き込む
-///
-/// # Returns
-/// * `Result<usize, Error>` - 縮小の下限でも収まらなかった段落の数
-fn write_pages(
-    doc: &mut PdfDocument<'_>,
+/// 全ページの書き換え内容と、訳文の書体
+struct Plan {
+    regular: Metrics,
+    bold: Metrics,
+    edits: Vec<PageEdit>,
+}
+
+/// 訳文の書体を選び、各ページの書き換え内容を決める
+fn plan_pages(
     pages: &[PageText],
     page_translations: &[Vec<Option<String>>],
-    cancel: &AtomicBool,
-    on_progress: &mut impl FnMut(PdfProgress),
-) -> Result<usize, Error> {
+) -> Result<Plan, Error> {
     let fonts = FontStack::system();
     let chars = || {
         page_translations
@@ -362,45 +403,115 @@ fn write_pages(
     };
     let regular = fonts.metrics(Weight::Regular, chars())?;
     let bold = fonts.metrics(Weight::Bold, chars())?;
-    let embedded = document::embed_fonts(doc, &regular.subsets()?, &bold.subsets()?)?;
     let measures = Measures {
         regular: &regular,
         bold: &bold,
     };
+    let edits = pages
+        .iter()
+        .zip(page_translations)
+        .map(|(page, translations)| compose_page(&page.blocks, translations, page.area, &measures))
+        .collect();
+    Ok(Plan {
+        regular,
+        bold,
+        edits,
+    })
+}
 
-    let page_count = pages.len();
-    let mut overflow_blocks = 0_usize;
-    for (index, (page, translations)) in pages.iter().zip(page_translations).enumerate() {
+/// フォームの中の訳す文字を消した文書を作る
+///
+/// # Returns
+/// * `Result<Option<Vec<u8>>, Error>` - 書き換えた PDF。消す文字が無ければ `None`
+fn hide_form_texts(
+    pages: &[PageText],
+    edits: &[PageEdit],
+    forms: Option<FormDocument>,
+) -> Result<Option<Vec<u8>>, Error> {
+    let Some(mut forms) = forms else {
+        return Ok(None);
+    };
+    let mut changed = false;
+    for (index, (page, edit)) in pages.iter().zip(edits).enumerate() {
+        let (_, targets) = split_removals(&edit.remove, page.page_objects, &page.form_texts);
+        if targets.is_empty() {
+            continue;
+        }
+        forms.hide(index, &targets).map_err(PdfError::Edit)?;
+        changed = true;
+    }
+    if !changed {
+        return Ok(None);
+    }
+    Ok(Some(forms.save().map_err(PdfError::Edit)?))
+}
+
+/// 消すオブジェクト番号を、ページ直下とフォームの中に分ける
+///
+/// # Arguments
+/// * `remove` - 消すオブジェクト番号 (`TextRun::object`)
+/// * `page_objects` - ページ直下のオブジェクト数
+/// * `form_texts` - フォームの中の文字の場所
+///
+/// # Returns
+/// * ページ直下の番号と、フォームの中の文字の場所
+fn split_removals(
+    remove: &[usize],
+    page_objects: usize,
+    form_texts: &[FormText],
+) -> (Vec<usize>, Vec<FormText>) {
+    let page = remove
+        .iter()
+        .copied()
+        .filter(|&object| object < page_objects)
+        .collect();
+    let forms = remove
+        .iter()
+        .filter_map(|object| object.checked_sub(page_objects))
+        .filter_map(|index| form_texts.get(index).cloned())
+        .collect();
+    (page, forms)
+}
+
+/// 訳文の書体を埋め込み、各ページへ訳文を書き込む
+fn write_pages(
+    doc: &mut PdfDocument<'_>,
+    plan: &Plan,
+    cancel: &AtomicBool,
+    on_progress: &mut impl FnMut(PdfProgress),
+) -> Result<(), Error> {
+    let embedded = document::embed_fonts(doc, &plan.regular.subsets()?, &plan.bold.subsets()?)?;
+    let measures = Measures {
+        regular: &plan.regular,
+        bold: &plan.bold,
+    };
+
+    let page_count = plan.edits.len();
+    for (index, edit) in plan.edits.iter().enumerate() {
         if cancel.load(Ordering::Relaxed) {
             return Err(Error::Cancelled);
         }
-        let edit = compose_page(
-            &page.blocks,
-            translations,
-            page.width,
-            page.height,
-            &measures,
-        );
         if !edit.placements.is_empty() || !edit.remove.is_empty() {
             let mut pdf_page = doc
                 .pages()
                 .get(page_index(index)?)
                 .map_err(|error| PdfError::Edit(error.to_string()))?;
+            // フォームの中の文字は消し終えている
+            let (remove, _) = split_removals(&edit.remove, pdf_page.objects().len(), &[]);
             document::rewrite_page(
                 &mut pdf_page,
-                &edit.remove,
+                &remove,
                 &edit.placements,
                 &embedded,
                 &measures,
             )?;
         }
-        overflow_blocks += edit.overflow;
         on_progress(PdfProgress::Writing {
             page: index + 1,
             pages: page_count,
         });
     }
-    Ok(overflow_blocks)
+    Ok(())
 }
 
 fn page_index(index: usize) -> Result<i32, PdfError> {
@@ -503,7 +614,55 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::detect::Language;
     use crate::test_support::TempDir;
+
+    /// ページ直下の数を境に、消す番号をページとフォームへ分けること
+    #[test]
+    fn split_removals_separates_form_texts() {
+        let form_text = |text| FormText {
+            path: vec![0],
+            text,
+        };
+        let form_texts = [form_text(0), form_text(1)];
+        let (page, forms) = split_removals(&[0, 2, 3, 4], 3, &form_texts);
+        assert_eq!(page, [0, 2]);
+        assert_eq!(forms, form_texts);
+    }
+
+    /// 訳し先が 4 言語のモードは翻訳の前に断ること
+    ///
+    /// 訳し先だけの指定と、原文を固定した組のどちらも対象にする
+    #[test]
+    fn unsupported_target_is_rejected() {
+        let into = DirectionMode::Into(Language::Th);
+        assert!(matches!(
+            reject_unsupported_target(into),
+            Err(PdfError::UnsupportedScript(Language::Th))
+        ));
+        let pair = DirectionMode::from_choices(Some(Language::En), Some(Language::Ar));
+        assert!(matches!(
+            reject_unsupported_target(pair),
+            Err(PdfError::UnsupportedScript(Language::Ar))
+        ));
+        // 原文を同じ言語に固定しても訳し先が 4 言語なら断る
+        let same = DirectionMode::from_choices(None, Some(Language::He));
+        assert!(reject_unsupported_target(same).is_err());
+    }
+
+    /// 自動・英日・日英・描ける言語への訳し先は断らないこと
+    #[test]
+    fn supported_target_is_accepted() {
+        for mode in [
+            DirectionMode::Auto,
+            DirectionMode::EnJa,
+            DirectionMode::JaEn,
+            DirectionMode::Into(Language::Fr),
+            DirectionMode::from_choices(Some(Language::En), Some(Language::Ko)),
+        ] {
+            assert!(reject_unsupported_target(mode).is_ok());
+        }
+    }
 
     /// 既定の保存先は方向に応じた言語コードを付けること
     #[test]

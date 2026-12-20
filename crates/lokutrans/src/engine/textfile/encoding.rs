@@ -140,7 +140,7 @@ pub fn encode(text: &str, bom: bool) -> Vec<u8> {
 /// EUC-JP として厳密に読め、かつかなを含むなら EUC-JP とみなす
 /// 本物の `Shift_JIS` でこうなるのは、漢字の多くが EUC-JP では不正な 0x81–0x9F で始まるため、
 /// 半角カナと 0xE0 以降で始まる漢字だけの文に限られる
-fn looks_like_euc_jp(bytes: &[u8]) -> bool {
+pub(crate) fn looks_like_euc_jp(bytes: &[u8]) -> bool {
     EUC_JP
         .decode_without_bom_handling_and_without_replacement(bytes)
         .is_some_and(|text| text.chars().any(|c| matches!(c, '\u{3041}'..='\u{30FA}')))

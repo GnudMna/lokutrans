@@ -25,12 +25,16 @@ impl Controller {
 
     /// 履歴を入力欄と出力欄へ戻し、テキストの画面を開く
     ///
-    /// 画面が見ていた記録と一覧の記録が違えば (操作のあいだに一覧が変わった) 戻さない
+    /// 画面が見ていた記録と一覧の記録が違えば (操作のあいだに一覧が変わった) 戻さない。
+    /// 訳している途中は、あとから届く結果が戻した訳文を上書きするため戻さない
     ///
     /// # Arguments
     /// * `index` - 一覧での位置 (新しい順)
     /// * `key` - 画面が見ていた記録の識別キー
     pub(super) fn restore_history(&mut self, index: usize, key: &str) {
+        if self.reject_while_translating() {
+            return;
+        }
         let Some(entry) = self
             .history
             .entries

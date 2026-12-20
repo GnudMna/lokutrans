@@ -102,8 +102,10 @@ pub(super) struct ViewState {
     pub footer_hint: String,
     /// 出力をコピーできた回数。増えたら画面が「コピー済み」をしばらく出す
     pub copy_count: u64,
-    /// ファイル翻訳の画面
-    pub file: FileView,
+    /// ファイルを訳している途中か。ナビゲーションの印は開いていない画面でも出す
+    pub file_running: bool,
+    /// ファイル翻訳の画面。開いているときだけ載せる (組み立てで保存先を調べるため)
+    pub file: Option<FileView>,
     /// 履歴の画面。開いているときだけ載せる
     pub history: Option<HistoryView>,
     /// 用語集の画面。開いているときだけ載せる

@@ -7,6 +7,9 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
+
+use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION};
 
 use crate::error::UpdateError;
 use crate::paths::{PORTABLE_DATA_DIR_NAME, portable_exe_name};
@@ -33,6 +36,15 @@ pub(super) const PORTABLE_CREATED_LIST_FILE_NAME: &str = ".update-created";
 ///
 /// 新版に無いファイルのうち、この一覧にあるものだけを削除する
 pub(super) const PORTABLE_MANIFEST_FILE_NAME: &str = ".update-manifest";
+/// ファイルが開かれていて移動・削除できなかったときの、やり直しまでの待ち時間 (合計 0.75 秒)
+///
+/// 本体の保存処理 (`persist`) と同じ間隔
+const FILE_RETRY_DELAYS: [Duration; 4] = [
+    Duration::from_millis(50),
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+];
 
 // ======================================================================
 // 差し替えと巻き戻し
@@ -336,7 +348,7 @@ impl<'a> PayloadSwap<'a> {
                 .push(AppliedChange::Created { dest: to.clone() });
         }
 
-        fs::rename(&staged, &to).map_err(|err| {
+        rename_with_retry(&staged, &to).map_err(|err| {
             log::warn!(
                 "ファイルの配置に失敗: {} -> {}: {err}",
                 staged.display(),
@@ -612,7 +624,44 @@ fn move_file(from: &Path, to: &Path) -> io::Result<()> {
     if let Some(parent) = to.parent() {
         fs::create_dir_all(parent)?;
     }
-    fs::rename(from, to)
+    rename_with_retry(from, to)
+}
+
+fn rename_with_retry(from: &Path, to: &Path) -> io::Result<()> {
+    retry_while_locked(|| fs::rename(from, to))
+}
+
+/// ほかのプロセスがファイルを開いているための失敗は、間を空けて数回やり直す
+///
+/// ウイルス対策や検索インデクサが一瞬開いているだけで、更新が失敗しないようにする
+/// 依存を持たせないため、本体の `persist::replace_file` と同じ処理をここにも置く
+///
+/// # Arguments
+/// * `operation` - 移動や削除
+///
+/// # Errors
+/// 共有違反・アクセス拒否以外で失敗した場合、またはやり直しても失敗する場合 (OS のエラーコードは保つ)
+fn retry_while_locked(mut operation: impl FnMut() -> io::Result<()>) -> io::Result<()> {
+    let mut delays = FILE_RETRY_DELAYS.iter();
+    loop {
+        match operation() {
+            Err(error) if is_transient_lock(&error) => {
+                let Some(&delay) = delays.next() else {
+                    return Err(error);
+                };
+                std::thread::sleep(delay);
+            }
+            result => return result,
+        }
+    }
+}
+
+/// 共有違反かアクセス拒否なら `true`
+fn is_transient_lock(error: &io::Error) -> bool {
+    error
+        .raw_os_error()
+        .and_then(|code| u32::try_from(code).ok())
+        .is_some_and(|code| code == ERROR_SHARING_VIOLATION.0 || code == ERROR_ACCESS_DENIED.0)
 }
 
 /// 一時ファイルへ書いて同期してから差し替える
@@ -633,7 +682,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
             file.write_all(bytes)?;
             file.sync_all()
         })
-        .and_then(|()| fs::rename(&tmp, path));
+        .and_then(|()| rename_with_retry(&tmp, path));
     if written.is_err() {
         crate::paths::remove_file_best_effort(&tmp);
     }
@@ -641,7 +690,7 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 fn remove_file_if_exists(path: &Path) -> io::Result<()> {
-    match fs::remove_file(path) {
+    match retry_while_locked(|| fs::remove_file(path)) {
         Err(err) if err.kind() != io::ErrorKind::NotFound => Err(err),
         _ => Ok(()),
     }

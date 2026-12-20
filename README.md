@@ -94,7 +94,7 @@
   <img src="https://img.shields.io/badge/frontend-Node.js_26%2B-417E38?style=flat-square&logo=nodedotjs&logoColor=white" alt="Frontend: Node.js 26+">
 </p>
 
-Rust 1.100、Visual Studio の C++ ビルドツール、CMake、Node.js (画面のビルド) が必要です。
+Rust 1.100、Visual Studio の C++ ビルドツール、CMake、Node.js 26 以降と pnpm (画面のビルド) が必要です。
 
 ```powershell
 cd crates/lokutrans/ui; pnpm install --frozen-lockfile; pnpm run build; cd ../../..

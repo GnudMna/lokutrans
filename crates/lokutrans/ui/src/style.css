@@ -6,7 +6,7 @@
   --font-scale: 1;
   --font-body: calc(14px * var(--font-scale));
   --font-caption: calc(12px * var(--font-scale));
-  --font-pane: calc(15px * var(--font-scale));
+  --font-pane: calc(13px * var(--font-scale));
   --font-title: calc(20px * var(--font-scale));
   --font-subtitle: calc(14px * var(--font-scale));
   --font-ui: "Segoe UI Variable Text", "Segoe UI", "Yu Gothic UI", "Meiryo UI", system-ui, sans-serif;
