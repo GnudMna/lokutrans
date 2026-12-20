@@ -16,6 +16,7 @@
 | `scripts/windows/fetch-pdfium.ps1` | 固定版の `pdfium.dll` を取得し、`{target}/debug` と `{target}/release` へ置く (開発時に PDF の翻訳を動かすため) |
 | `scripts/windows/fetch-llama.ps1` | 固定版の llama.cpp (`llama-server.exe` と DLL) を取得し、`{target}/debug/llama` と `{target}/release/llama` へ置く (開発時に Hy-MT3 で翻訳するため) |
 | `scripts/windows/release.ps1` | リリース手順の一括実行 (バージョン更新 / 品質チェック / MSI / ポータブル ZIP) |
+| `scripts/windows/sign-release.ps1` | 作成済みの MSI / ポータブル ZIP への署名のみ ([途中で失敗した場合](release.md#途中で失敗した場合)) |
 | `scripts/make-icon.py` | アプリアイコンと MSI 用ビットマップ (`assets/`) の再生成 (`uv run scripts/make-icon.py`) |
 
 `scripts/common/` は上記スクリプトから読む共通ヘルパーです (プロジェクトルート移動、実行中のコンソールの出力の UTF-8 化 (`console-encoding.ps1`。pwsh は既定でコンソールのコードページ (CP932) で外部コマンドの出力を読むため、cargo・pnpm の日本語や Git フックの出力が化けるのを防ぐ)、外部コマンドの終了コード検証、バージョン更新、WiX 検証、MSI の検証 (`verify-msi.ps1`)、品質チェックのレーンの並列実行 (`parallel.ps1`) と変更ファイルからの絞り込み (`changed-files.ps1`)、`cargo-deny` 呼び出し、`deny.toml` と `about.toml` の許可ライセンスの一致検証、`native-notices.txt` の版の検証、画面 (`crates/lokutrans/ui/`) のビルド (cargo を呼ぶスクリプトはどれも先に行う)、更新アセットへの minisign 署名と検証、Cargo target / host triple の解決、`THIRD_PARTY_NOTICES` の生成、利用者向けドキュメントの mdBook ビルドと WiX 断片の生成、PDFium と llama.cpp の取得と検証、OpenMP ランタイム (`vcomp140.dll`) の検出と署名確認、ダブルクリック時の待機など)。`scripts/templates/` は `THIRD_PARTY_NOTICES` の雛形と、cargo-about が扱わない素材の表示です。

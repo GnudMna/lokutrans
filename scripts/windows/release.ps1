@@ -14,6 +14,10 @@
 #   - release/v{version} ブランチ上で実行すること (ブランチ名と更新バージョンが一致必須)
 #   - Git タグは Gitea 上で付与する (本スクリプトでは作成しない)
 #
+# 途中で失敗した場合:
+#   - 原因を直し、同じブランチで同じ -Version を指定して再実行する (更新済みのファイルとコミットは引き継ぐ)
+#   - 署名だけが失敗した場合は sign-release.ps1 で署名のみやり直せる
+#
 # オプション:
 #   -Bump Patch|Minor|Major   現在のバージョンから SemVer インクリメント
 #   -Version x.y.z             明示的な新バージョン指定 (-Bump と排他)
@@ -95,7 +99,18 @@ Invoke-ScriptMain {
         throw 'エラー: -Version または -Bump を指定してください (例: -Bump Patch)'
     }
 
-    Assert-NewVersionIsGreater -CurrentVersion $currentVersion -NewVersion $newVersion
+    # -Bump は現在の版から数えるため、版を書き換えた後の再実行では次の版になってしまう
+    if ($Bump -and (git branch --show-current) -eq "release/v$currentVersion" -and
+        (Test-ChangelogReleaseSection -ProjectRoot $ProjectRoot -Version $currentVersion)) {
+        throw "エラー: $currentVersion のリリースは途中まで進んでいます。再開するには -Version $currentVersion を指定してください"
+    }
+
+    # CHANGELOG にリリース節があれば、同じ版の前回の実行が途中で失敗したとみなして再開する
+    $isResume = Test-ChangelogReleaseSection -ProjectRoot $ProjectRoot -Version $newVersion
+    $isVersionUpdated = $isResume -and $currentVersion -eq $newVersion
+    if (-not $isVersionUpdated) {
+        Assert-NewVersionIsGreater -CurrentVersion $currentVersion -NewVersion $newVersion
+    }
 
     $releaseBranch = "release/v$newVersion"
     $releaseFiles = Get-ReleaseVersionFilePaths -ProjectRoot $ProjectRoot
@@ -108,21 +123,45 @@ Invoke-ScriptMain {
     if ($DryRun) {
         Write-Host '  モード:           DryRun (ファイルは変更しません)'
     }
+    if ($isResume) {
+        Write-Host '  再開:             CHANGELOG.md は更新済みのため変更しません (-Date は反映されません)'
+    }
     Write-Host ''
 
     Assert-GitReleaseBranch -ProjectRoot $ProjectRoot -NewVersion $newVersion
 
     if (-not $DryRun -and -not $AllowDirty) {
-        Assert-GitWorkingTreeClean -ProjectRoot $ProjectRoot
+        # 再開時は、前回の実行が書き換えたファイルの未コミット変更を許可する
+        $allowedPaths = if ($isResume) {
+            @($releaseFiles | ForEach-Object { [System.IO.Path]::GetRelativePath($ProjectRoot, $_).Replace('\', '/') })
+        } else {
+            @()
+        }
+        Assert-GitWorkingTreeClean -ProjectRoot $ProjectRoot -AllowedPaths $allowedPaths
+    }
+    if ($isResume) {
+        Assert-ChangelogUnreleasedEmpty -ProjectRoot $ProjectRoot -Version $newVersion
+    }
+    # 完了済みの版を指定した誤実行は途中失敗と区別できず、成果物を上書きするため確認する
+    if ($isResume -and -not $DryRun) {
+        $answer = Read-Host "$newVersion のリリースを再開します。同じ版の成果物は上書きされます。続行しますか [y/N]"
+        if ($answer -ne 'y') {
+            throw 'エラー: リリースの再開を中止しました'
+        }
     }
 
     Write-Host 'バージョン関連ファイルを更新します...'
-    Set-WorkspaceCargoVersion -ProjectRoot $ProjectRoot -NewVersion $newVersion -DryRun:$DryRun
-    Update-ChangelogForRelease `
-        -ProjectRoot $ProjectRoot `
-        -NewVersion $newVersion `
-        -ReleaseDate $Date `
-        -DryRun:$DryRun
+    # CHANGELOG を先に更新する (Unreleased 節が空なら、何も書き換えずに失敗する)
+    if (-not $isResume) {
+        Update-ChangelogForRelease `
+            -ProjectRoot $ProjectRoot `
+            -NewVersion $newVersion `
+            -ReleaseDate $Date `
+            -DryRun:$DryRun
+    }
+    if (-not $isVersionUpdated) {
+        Set-WorkspaceCargoVersion -ProjectRoot $ProjectRoot -NewVersion $newVersion -DryRun:$DryRun
+    }
     Sync-WorkspaceCargoLock -ProjectRoot $ProjectRoot -DryRun:$DryRun
     Write-Host ''
 

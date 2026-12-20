@@ -199,7 +199,7 @@ scripts/
   windows/             開発者向けエントリポイント (build / check / release など)
   common/              windows/ のスクリプトが読む共通ヘルパー (一覧は [スクリプトと同梱文書](scripts.md))
   templates/           THIRD_PARTY_NOTICES の雛形と、cargo-about が扱わない素材の表示
-  tests/               スクリプトのテスト (`check-helpers.tests.ps1`: `-Quick` のレーン判定と並列実行。check.ps1 の supply レーンが実行する)
+  tests/               スクリプトのテスト (`check-helpers.tests.ps1`: `-Quick` のレーン判定・並列実行・リリースの再開。check.ps1 の supply レーンが実行する)
   git/hooks/           Git フック (pre-commit で cargo fmt --check、pre-push で check.ps1。install-hooks.ps1 で有効化)
   make-icon.py         アプリアイコンと MSI 用ビットマップの再生成
 docs/user/             利用者向けドキュメント (mdBook の原稿。MSI / ポータブル ZIP に HTML で同梱)

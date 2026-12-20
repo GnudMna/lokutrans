@@ -14,7 +14,7 @@
 
 | レーン | 内容 |
 | :--- | :--- |
-| `supply` | rustfmt 検証 (`cargo fmt --check`)、`check.ps1` のヘルパーのテスト (`scripts/tests/check-helpers.tests.ps1`)、`deny.toml` の `allow` と `about.toml` の `accepted` の一致検証 (`scripts/common/check-license-sync.ps1`)、`native-notices.txt` と `Cargo.lock` の版の一致検証 (`scripts/common/check-native-notices.ps1`。[版の検証](scripts.md#同梱する第三者素材とライセンス))、`cargo deny check` |
+| `supply` | rustfmt 検証 (`cargo fmt --check`)、スクリプトのヘルパーのテスト (`scripts/tests/check-helpers.tests.ps1`)、`deny.toml` の `allow` と `about.toml` の `accepted` の一致検証 (`scripts/common/check-license-sync.ps1`)、`native-notices.txt` と `Cargo.lock` の版の一致検証 (`scripts/common/check-native-notices.ps1`。[版の検証](scripts.md#同梱する第三者素材とライセンス))、`cargo deny check` |
 | `rust` | 画面の型 (`crates/lokutrans/ui/src/generated/`) の最新性、Clippy (`-D warnings`)、`cargo test --all-targets`、`cargo test --doc`、`cargo doc --no-deps` (警告をエラー)。target ディレクトリのロックを取り合うため 1 つのレーンにまとめています |
 | `node` | 画面の整形検証・ESLint・Stylelint・テスト (`pnpm run format:check`・`pnpm run lint`・`pnpm run lint:css`・`pnpm run test`)、リポジトリ全体の Markdown の書式 (`pnpm run lint:md`。markdownlint-cli2)、未使用の export・ファイル・依存 (`pnpm run knip`)、npm 依存の脆弱性 (`pnpm run audit:deps`。high 以上で失敗) |
 
