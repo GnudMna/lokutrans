@@ -15,6 +15,7 @@ fn run(text: &str, left: f32, bottom: f32, right: f32, size: f32, object: usize)
         bold: false,
         color: Rgb::BLACK,
         object,
+        orientation: Orientation::Deg0,
     }
 }
 

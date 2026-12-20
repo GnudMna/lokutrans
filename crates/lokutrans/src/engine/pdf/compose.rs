@@ -6,7 +6,8 @@
 
 use std::collections::BTreeSet;
 
-use super::extract::{Block, Rect, Rgb};
+use super::extract::{Block, KeepReason, Rect, Rgb};
+use super::orient::{Orientation, PageBox};
 use super::typeset::{Measure, fit, fit_within};
 
 // ======================================================================
@@ -45,6 +46,8 @@ pub(crate) struct Placement {
     pub x: f32,
     /// ベースライン (pt)
     pub y: f32,
+    /// 文字の向き
+    pub orientation: Orientation,
     /// 文字列
     pub text: String,
 }
@@ -88,17 +91,59 @@ enum Align {
 
 /// 1 ページ分の書き換え内容を決める
 ///
+/// 文字の向きごとに正立した座標系で組み、置く位置をページ座標へ戻す
+/// ほかの向きのブロックは避けるだけの障害物として扱う
+///
 /// # Arguments
 /// * `blocks` - ページの段落ブロック
 /// * `translations` - `blocks` と同じ順の訳。訳さないブロックは `None`
-/// * `page_width` - ページ幅 (pt)
-/// * `page_height` - ページ高さ (pt)
+/// * `page` - ページの表示範囲
 /// * `measures` - 書体ごとの文字幅
 ///
 /// # Returns
 /// * `PageEdit` - 消すオブジェクトと置く文字列
 #[must_use]
 pub(crate) fn compose_page<M: Measure>(
+    blocks: &[Block],
+    translations: &[Option<String>],
+    page: PageBox,
+    measures: &Measures<'_, M>,
+) -> PageEdit {
+    let mut edit = PageEdit::default();
+    for orientation in Orientation::ALL {
+        if !blocks.iter().any(|block| block.orientation == orientation) {
+            continue;
+        }
+        let frame = page.frame(orientation);
+        let (local, texts): (Vec<Block>, Vec<Option<String>>) = blocks
+            .iter()
+            .enumerate()
+            .map(|(index, block)| {
+                if block.orientation == orientation {
+                    return (block.clone(), translations.get(index).cloned().flatten());
+                }
+                let mut obstacle = block.clone();
+                obstacle.rect =
+                    frame.rect_from_page(page.frame(block.orientation).rect_to_page(block.rect));
+                obstacle.keep = Some(KeepReason::NoWords);
+                obstacle.objects.clear();
+                (obstacle, None)
+            })
+            .unzip();
+        let mut part = compose_upright(&local, &texts, frame.width, frame.height, measures);
+        for placement in &mut part.placements {
+            (placement.x, placement.y) = frame.point_to_page(placement.x, placement.y);
+            placement.orientation = orientation;
+        }
+        edit.remove.append(&mut part.remove);
+        edit.placements.append(&mut part.placements);
+        edit.overflow += part.overflow;
+    }
+    edit
+}
+
+/// 正立した座標系で書き換え内容を決める
+fn compose_upright<M: Measure>(
     blocks: &[Block],
     translations: &[Option<String>],
     page_width: f32,
@@ -176,6 +221,7 @@ fn place_block<M: Measure>(
             size: fitted.size,
             x: block.rect.left,
             y: first_baseline,
+            orientation: block.orientation,
             text: marker.clone(),
         });
     }
@@ -193,6 +239,7 @@ fn place_block<M: Measure>(
             size: fitted.size,
             x,
             y: baseline,
+            orientation: block.orientation,
             text: line,
         });
         baseline -= fitted.leading;
@@ -208,6 +255,7 @@ fn redraw_block(block: &Block, edit: &mut PageEdit) {
             size: line.size,
             x: line.rect.left,
             y: line.rect.bottom + line.size * DESCENT,
+            orientation: block.orientation,
             text: line.text.clone(),
         });
     }
@@ -288,8 +336,15 @@ fn bottom_limit(block: &Block, blocks: &[Block], right: f32, page_height: f32) -
 
 #[cfg(test)]
 mod tests {
-    use super::super::extract::{TextRun, build_blocks};
+    use super::super::extract::{TextRun, build_blocks, build_page_blocks};
     use super::*;
+
+    const PAGE: PageBox = PageBox(Rect {
+        left: 0.0,
+        bottom: 0.0,
+        right: 540.0,
+        top: 648.0,
+    });
 
     /// 半角 0.5、全角 1.0 の幅とみなす計測器
     struct Fixed;
@@ -313,6 +368,7 @@ mod tests {
             bold: false,
             color: Rgb::BLACK,
             object,
+            orientation: Orientation::Deg0,
         }
     }
 
@@ -321,7 +377,7 @@ mod tests {
             regular: &Fixed,
             bold: &Fixed,
         };
-        compose_page(blocks, translations, 540.0, 648.0, &measures)
+        compose_page(blocks, translations, PAGE, &measures)
     }
 
     /// 訳したブロックのオブジェクトを消し、ブロックの左上から訳文を置くこと
@@ -421,6 +477,21 @@ mod tests {
             .find(|placement| placement.text == "ICDISER")
             .expect("redrawn");
         assert_eq!(redrawn.color, red);
+    }
+
+    /// 回転した文字は同じ向きのまま、元の位置から訳文を置くこと
+    #[test]
+    fn compose_places_rotated_text_along_its_direction() {
+        // 左端で下から上へ読む行。正立した座標系では左上付近になる
+        let mut vertical = run("vertical note", 200.0, 500.0, 300.0, 0);
+        vertical.orientation = Orientation::Deg90;
+        let blocks = build_page_blocks(&[vertical], PAGE);
+        let edit = compose(&blocks, &[Some("縦の注記".to_owned())]);
+        let line = &edit.placements[0];
+        assert_eq!(line.orientation, Orientation::Deg90);
+        // 元の矩形はページ座標で x が 31 から 40、y が 200 から 300
+        assert!(line.x > 31.0 && line.x < 40.0, "{line:?}");
+        assert!((line.y - 200.0).abs() < 0.01, "{line:?}");
     }
 
     /// 訳が無いページは何も変えないこと

@@ -5,6 +5,7 @@
 
 use std::collections::BTreeSet;
 
+use super::orient::{Orientation, PageBox};
 use crate::engine::hyphen;
 
 // ======================================================================
@@ -134,6 +135,8 @@ pub(crate) struct TextRun {
     pub color: Rgb,
     /// ページ内のオブジェクト番号
     pub object: usize,
+    /// 文字の向き。矩形はこの向きが正立する座標系で持つ
+    pub orientation: Orientation,
 }
 
 /// 物理行
@@ -189,6 +192,8 @@ pub(crate) struct Block {
     pub in_margin_band: bool,
     /// 含むオブジェクト番号
     pub objects: BTreeSet<usize>,
+    /// 文字の向き。矩形と行はこの向きが正立する座標系で持つ
+    pub orientation: Orientation,
 }
 
 impl Block {
@@ -258,6 +263,33 @@ pub(crate) fn split_glyphs(glyphs: &[Glyph], size: f32) -> Vec<(String, Rect)> {
     pieces
         .into_iter()
         .filter(|(text, _)| !text.trim().is_empty())
+        .collect()
+}
+
+/// 向きごとに `build_blocks` でまとめた段落ブロックを返す
+///
+/// # Arguments
+/// * `runs` - コンテンツ順のテキスト片
+/// * `page` - ページの表示範囲
+///
+/// # Returns
+/// * `Vec<Block>` - 向きごとに、コンテンツ順の段落ブロック
+#[must_use]
+pub(crate) fn build_page_blocks(runs: &[TextRun], page: PageBox) -> Vec<Block> {
+    Orientation::ALL
+        .into_iter()
+        .flat_map(|orientation| {
+            let runs: Vec<TextRun> = runs
+                .iter()
+                .filter(|run| run.orientation == orientation)
+                .cloned()
+                .collect();
+            let mut blocks = build_blocks(&runs, page.frame(orientation).height);
+            for block in &mut blocks {
+                block.orientation = orientation;
+            }
+            blocks
+        })
         .collect()
 }
 
@@ -452,6 +484,7 @@ fn finish_block(lines: Vec<Line>, page_height: f32) -> Block {
         keep,
         in_margin_band,
         objects,
+        orientation: Orientation::default(),
     }
 }
 
@@ -472,30 +505,34 @@ fn keep_reason(body: &str) -> Option<KeepReason> {
 /// * `pages` - ページごとのブロック
 pub(crate) fn mark_repeated_margins(pages: &mut [Vec<Block>]) {
     // 先に全ページ分の候補の署名を集め、同じページ内の重複は数えない
-    let signatures: Vec<Vec<Option<(String, Rect)>>> = pages
+    let signatures: Vec<Vec<Option<(String, Orientation, Rect)>>> = pages
         .iter()
         .map(|blocks| {
             blocks
                 .iter()
                 .map(|block| {
                     (block.in_margin_band && block.keep.is_none())
-                        .then(|| (normalize_digits(&block.body), block.rect))
+                        .then(|| (normalize_digits(&block.body), block.orientation, block.rect))
                 })
                 .collect()
         })
         .collect();
     for (page, blocks) in pages.iter_mut().enumerate() {
         for (block, signature) in blocks.iter_mut().zip(&signatures[page]) {
-            let Some((text, rect)) = signature else {
+            let Some((text, orientation, rect)) = signature else {
                 continue;
             };
             let repeated = signatures.iter().enumerate().any(|(other, candidates)| {
                 other != page
-                    && candidates.iter().flatten().any(|(other_text, other_rect)| {
-                        other_text == text
-                            && (other_rect.left - rect.left).abs() <= REPEAT_TOLERANCE
-                            && (other_rect.top - rect.top).abs() <= REPEAT_TOLERANCE
-                    })
+                    && candidates
+                        .iter()
+                        .flatten()
+                        .any(|(other_text, turned, other_rect)| {
+                            other_text == text
+                                && turned == orientation
+                                && (other_rect.left - rect.left).abs() <= REPEAT_TOLERANCE
+                                && (other_rect.top - rect.top).abs() <= REPEAT_TOLERANCE
+                        })
             });
             if repeated {
                 block.keep = Some(KeepReason::Margin);

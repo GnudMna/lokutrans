@@ -8,14 +8,17 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 use pdfium_render::prelude::{
-    PdfBookmark, PdfColor, PdfDocument, PdfFontToken, PdfFontWeight, PdfPage,
+    PdfBookmark, PdfColor, PdfDocument, PdfFontToken, PdfFontWeight, PdfMatrix, PdfPage,
     PdfPageContentRegenerationStrategy, PdfPageObjectCommon, PdfPageObjectsCommon,
-    PdfPagePaperSize, PdfPoints, Pdfium, PdfiumError, PdfiumInternalError,
+    PdfPagePaperSize, PdfPageRenderRotation, PdfPageText, PdfPageTextObject,
+    PdfPageXObjectFormObject, PdfPoints, Pdfium, PdfiumError, PdfiumInternalError,
 };
 
 use super::compose::{Measures, Placement};
 use super::extract::{Glyph, Rect, Rgb, TextRun, split_glyphs};
 use super::font::Metrics;
+use super::forms::{FormText, FormUse, Matrix, concat};
+use super::orient::{Orientation, PageBox, height_scale};
 use super::outline::{self, OutlineItem};
 use super::typeset::Measure;
 use crate::error::PdfError;
@@ -117,71 +120,254 @@ pub(crate) fn load<'a>(pdfium: &'a Pdfium, bytes: &'a [u8]) -> Result<PdfDocumen
 // 読み取り
 // ======================================================================
 
+/// ページの表示範囲をページ座標で返す
+///
+/// `width` と `height` は `/Rotate` を反映した値のため、座標の計算には使わない
+///
+/// # Errors
+/// 範囲を取得できない場合
+pub(crate) fn page_box(page: &PdfPage<'_>) -> Result<PageBox, PdfError> {
+    let bounds = page
+        .boundaries()
+        .bounding()
+        .map_err(|error| PdfError::Open(error.to_string()))?
+        .bounds;
+    Ok(PageBox(Rect {
+        left: bounds.left().value,
+        bottom: bounds.bottom().value,
+        right: bounds.right().value,
+        top: bounds.top().value,
+    }))
+}
+
+/// ページを表示するときに正立する文字の向きを返す
+fn upright_orientation(page: &PdfPage<'_>) -> Orientation {
+    match page.rotation() {
+        Ok(PdfPageRenderRotation::Degrees90) => Orientation::Deg90,
+        Ok(PdfPageRenderRotation::Degrees180) => Orientation::Deg180,
+        Ok(PdfPageRenderRotation::Degrees270) => Orientation::Deg270,
+        Ok(PdfPageRenderRotation::None) | Err(_) => Orientation::Deg0,
+    }
+}
+
+/// ページから読み取った文字
+pub(crate) struct PageRuns {
+    /// コンテンツ順のテキスト片
+    pub runs: Vec<TextRun>,
+    /// ページ直下のオブジェクト数。`TextRun::object` がこれ以上ならフォームの中の文字
+    pub page_objects: usize,
+    /// フォームの中の文字の場所 (`TextRun::object - page_objects` で引く)
+    pub form_texts: Vec<FormText>,
+}
+
+/// ページにフォーム `XObject` があるか
+pub(crate) fn has_forms(page: &PdfPage<'_>) -> bool {
+    page.objects()
+        .iter()
+        .any(|object| object.as_x_object_form_object().is_some())
+}
+
 /// ページの見えるテキストオブジェクトを `TextRun` として取り出す
 ///
-/// フォーム `XObject` の中の文字と、描画されない文字 (OCR の透明テキストなど) は対象外
+/// 描画されない文字 (OCR の透明テキストなど)、斜めや裏返しの文字は対象外
+/// フォーム `XObject` の中の文字は、`forms` と子オブジェクトの数が一致するフォームだけを対象にする
+/// 矩形は文字の向きが正立する座標系で返す
 ///
 /// # Arguments
 /// * `page` - ページ
+/// * `forms` - ページから呼ぶフォーム (`FormDocument::scan`)
 ///
 /// # Returns
-/// * `Result<Vec<TextRun>, PdfError>` - コンテンツ順のテキスト片
+/// * `Result<PageRuns, PdfError>` - 読み取った文字
 ///
 /// # Errors
 /// テキストの取得に失敗した場合
-pub(crate) fn text_runs(page: &PdfPage<'_>) -> Result<Vec<TextRun>, PdfError> {
+pub(crate) fn text_runs(page: &PdfPage<'_>, forms: &[FormUse]) -> Result<PageRuns, PdfError> {
     let text_page = page
         .text()
         .map_err(|error| PdfError::Open(error.to_string()))?;
-    let mut runs = Vec::new();
+    let page_objects = page.objects().len();
+    let mut reader = Reader {
+        text_page: &text_page,
+        page_box: page_box(page)?,
+        out: PageRuns {
+            runs: Vec::new(),
+            page_objects,
+            form_texts: Vec::new(),
+        },
+    };
+    let form_count = page
+        .objects()
+        .iter()
+        .filter(|object| object.as_x_object_form_object().is_some())
+        .count();
+    let mut next_form = 0;
     for (object_index, object) in page.objects().iter().enumerate() {
-        let Some(text_object) = object.as_text_object() else {
-            continue;
-        };
-        if !text_object.is_visible() {
-            continue;
+        if let Some(form) = object.as_x_object_form_object() {
+            if form_count == forms.len() {
+                reader.read_form(form, &forms[next_form], IDENTITY, &mut vec![next_form])?;
+            }
+            next_form += 1;
+        } else if let Some(text_object) = object.as_text_object() {
+            reader.read_text(text_object, IDENTITY, None, object_index);
         }
-        let size = text_object.scaled_font_size().value;
+    }
+    Ok(reader.out)
+}
+
+fn to_matrix(matrix: PdfMatrix) -> Matrix {
+    [
+        matrix.a(),
+        matrix.b(),
+        matrix.c(),
+        matrix.d(),
+        matrix.e(),
+        matrix.f(),
+    ]
+}
+
+/// 単位行列
+const IDENTITY: Matrix = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+/// 読み取りの途中の状態
+struct Reader<'a, 'b> {
+    text_page: &'b PdfPageText<'a>,
+    page_box: PageBox,
+    out: PageRuns,
+}
+
+impl Reader<'_, '_> {
+    /// フォームの中の文字を読み取る
+    ///
+    /// # Arguments
+    /// * `form` - フォーム
+    /// * `usage` - 内容を解析した結果
+    /// * `parent` - フォームを置く座標系からページ座標への行列
+    /// * `path` - ページからこのフォームまでの呼び出しの番号
+    fn read_form(
+        &mut self,
+        form: &PdfPageXObjectFormObject<'_>,
+        usage: &FormUse,
+        parent: Matrix,
+        path: &mut Vec<usize>,
+    ) -> Result<(), PdfError> {
+        let open_error = |error: PdfiumError| PdfError::Open(error.to_string());
+        let children = (0..form.len())
+            .map(|index| form.get(index))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(open_error)?;
+        let texts = children
+            .iter()
+            .filter(|child| child.as_text_object().is_some())
+            .count();
+        let forms = children
+            .iter()
+            .filter(|child| child.as_x_object_form_object().is_some())
+            .count();
+        if !usage.matches(texts, forms) {
+            log::warn!("フォームの内容を対応付けられないため訳しません");
+            return Ok(());
+        }
+        let matrix = form.matrix().map_err(open_error)?;
+        let matrix = concat(to_matrix(matrix), parent);
+        let (mut next_text, mut next_form) = (0, 0);
+        for child in &children {
+            if let Some(inner) = child.as_x_object_form_object() {
+                path.push(next_form);
+                self.read_form(inner, &usage.forms[next_form], matrix, path)?;
+                path.pop();
+                next_form += 1;
+            } else if let Some(text_object) = child.as_text_object() {
+                let id = self.out.page_objects + self.out.form_texts.len();
+                self.out.form_texts.push(FormText {
+                    path: path.clone(),
+                    text: next_text,
+                });
+                self.read_text(text_object, matrix, Some(usage.clip), id);
+                next_text += 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// テキストオブジェクト 1 つを読み取る
+    ///
+    /// # Arguments
+    /// * `text_object` - テキストオブジェクト
+    /// * `parent` - オブジェクトの座標系からページ座標への行列
+    /// * `clip` - 見える範囲 (ページ座標)。外にある文字は読まない
+    /// * `id` - `TextRun::object` に入れる番号
+    fn read_text(
+        &mut self,
+        text_object: &PdfPageTextObject<'_>,
+        parent: Matrix,
+        clip: Option<Rect>,
+        id: usize,
+    ) {
+        if !text_object.is_visible() {
+            return;
+        }
+        let Ok(matrix) = text_object.matrix() else {
+            return;
+        };
+        let placed = concat(to_matrix(matrix), parent);
+        let axes = [placed[0], placed[1], placed[2], placed[3]];
+        let Some(orientation) = Orientation::from_matrix(axes) else {
+            return;
+        };
+        let frame = self.page_box.frame(orientation);
+        // `scaled_font_size` は行列の `d` だけを見るため、回転した文字で 0 以下になる
+        let size = text_object.unscaled_font_size().value * height_scale(axes);
         let font = text_object.font();
         let bold = font.weight().is_ok_and(weight_is_bold)
             || font.is_bold_reenforced()
             || font.name().contains("Bold");
-        let glyphs: Vec<Glyph> = text_page
-            .chars_for_object(text_object)
-            .map_or_default(|chars| {
-                chars
-                    .iter()
-                    .filter_map(|ch| {
-                        let bounds = ch.loose_bounds().ok()?;
-                        Some(Glyph {
-                            ch: ch.unicode_char()?,
-                            rect: Rect {
+        let glyphs: Vec<Glyph> =
+            self.text_page
+                .chars_for_object(text_object)
+                .map_or_default(|chars| {
+                    chars
+                        .iter()
+                        .filter_map(|ch| {
+                            let bounds = ch.loose_bounds().ok()?;
+                            let rect = Rect {
                                 left: bounds.left().value,
                                 bottom: bounds.bottom().value,
                                 right: bounds.right().value,
                                 top: bounds.top().value,
-                            },
+                            };
+                            let x = f32::midpoint(rect.left, rect.right);
+                            let y = f32::midpoint(rect.bottom, rect.top);
+                            let hidden = clip.is_some_and(|clip| {
+                                x < clip.left || x > clip.right || y < clip.bottom || y > clip.top
+                            });
+                            if hidden {
+                                return None;
+                            }
+                            Some(Glyph {
+                                ch: ch.unicode_char()?,
+                                rect: frame.rect_from_page(rect),
+                            })
                         })
-                    })
-                    .collect()
-            });
+                        .collect()
+                });
         let color = text_object.fill_color().map_or(Rgb::BLACK, |color| Rgb {
             r: color.red(),
             g: color.green(),
             b: color.blue(),
         });
         for (text, rect) in split_glyphs(&glyphs, size) {
-            runs.push(TextRun {
+            self.out.runs.push(TextRun {
                 text,
                 rect,
                 size,
                 bold,
                 color,
-                object: object_index,
+                object: id,
+                orientation,
             });
         }
     }
-    Ok(runs)
 }
 
 fn weight_is_bold(weight: PdfFontWeight) -> bool {
@@ -259,7 +445,10 @@ pub(crate) fn rewrite_page(
     measures: &Measures<'_, Metrics>,
 ) -> Result<(), PdfError> {
     page.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
-    pin_colors(page);
+    // 足すだけのページは元の内容を作り直さないので、色の固定は要らない
+    if !remove.is_empty() {
+        pin_colors(page);
+    }
 
     let mut remove = remove.to_vec();
     remove.sort_unstable();
@@ -277,18 +466,23 @@ pub(crate) fn rewrite_page(
             (&fonts.regular, measures.regular)
         };
         // グリフを持つ書体ごとに文字列を分け、前の部分の幅だけずらして並べる
-        let mut x = placement.x;
+        let (cos, sin) = placement.orientation.direction();
+        let (mut x, mut y) = (placement.x, placement.y);
         for (face, text) in metrics.runs(&placement.text) {
             let font = font_for_run(tokens, face)?;
             let mut object = page
                 .objects_mut()
                 .create_text_object(
-                    PdfPoints::new(x),
-                    PdfPoints::new(placement.y),
+                    PdfPoints::ZERO,
+                    PdfPoints::ZERO,
                     text,
                     font,
                     PdfPoints::new(placement.size),
                 )
+                .map_err(|error| PdfError::Edit(error.to_string()))?;
+            // 原点に作った文字列を向きに合わせて回し、置く位置へ移す
+            object
+                .transform(cos, sin, -sin, cos, x, y)
                 .map_err(|error| PdfError::Edit(error.to_string()))?;
             object
                 .set_fill_color(PdfColor::new(
@@ -298,7 +492,9 @@ pub(crate) fn rewrite_page(
                     255,
                 ))
                 .map_err(|error| PdfError::Edit(error.to_string()))?;
-            x += metrics.width(text, placement.size);
+            let advance = metrics.width(text, placement.size);
+            x += advance * cos;
+            y += advance * sin;
         }
     }
 
@@ -514,14 +710,17 @@ fn side_by_side_chunk(
 /// ページの外へはみ出す半分は並べたときに切れるため、線の太さは 2 倍で引く
 fn draw_divider(page: &mut PdfPage<'_>) -> Result<(), PdfError> {
     let edit_error = |error: PdfiumError| PdfError::Edit(error.to_string());
-    let height = page.height();
+    let orientation = upright_orientation(page);
+    let frame = page_box(page)?.frame(orientation);
+    let (start_x, start_y) = frame.point_to_page(0.0, 0.0);
+    let (end_x, end_y) = frame.point_to_page(0.0, frame.height);
     page.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
     page.objects_mut()
         .create_path_object_line(
-            PdfPoints::ZERO,
-            PdfPoints::ZERO,
-            PdfPoints::ZERO,
-            height,
+            PdfPoints::new(start_x),
+            PdfPoints::new(start_y),
+            PdfPoints::new(end_x),
+            PdfPoints::new(end_y),
             PdfColor::new(DIVIDER_GRAY, DIVIDER_GRAY, DIVIDER_GRAY, 255),
             PdfPoints::new(DIVIDER_WIDTH * 2.0),
         )
