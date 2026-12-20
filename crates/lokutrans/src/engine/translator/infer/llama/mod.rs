@@ -365,12 +365,14 @@ impl LlamaServer {
         self.child.get_mut().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// 子プロセスを止める
+    /// 子プロセスを止め、終了を待つ
     ///
     /// 止めたあとは `is_running` が `false` になり、次の翻訳の前に起動し直される
+    /// `kill` は終了を待たないため、待たずに戻ると次の依頼が終了途中のプロセスを稼働中とみなす
     fn stop(&self) {
         let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
         let _ = child.kill();
+        let _ = child.wait();
     }
 
     /// 1 件を訳す
@@ -898,6 +900,33 @@ mod tests {
         };
         assert!(run(false));
         assert!(!run(true));
+    }
+
+    /// サーバーを止めた直後は稼働中と判定しないこと
+    ///
+    /// `llama-server` の代わりに、しばらく終わらない `ping.exe` を起動する
+    #[test]
+    fn stop_waits_until_process_exits() {
+        let root = std::env::var_os("SystemRoot").expect("SystemRoot");
+        let ping = Path::new(&root).join("System32").join("PING.EXE");
+        let child = Command::new(ping)
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .expect("spawn");
+        let mut server = LlamaServer {
+            child: Mutex::new(child),
+            _job: KillOnCloseJob::new().expect("job"),
+            stderr: StderrTail::spawn(None),
+            base_url: String::new(),
+            authorization: String::new(),
+            agent: loopback_agent(),
+        };
+        assert!(server.is_running());
+
+        server.stop();
+        assert!(!server.is_running());
     }
 
     /// 取り消し印が立っていれば依頼を送らないこと
