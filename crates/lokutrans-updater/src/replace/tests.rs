@@ -1,5 +1,7 @@
 //! `replace` のテスト
 
+use std::os::windows::fs::OpenOptionsExt;
+
 use super::payload::{
     PORTABLE_BACKUP_DIR_NAME, PORTABLE_CREATED_LIST_FILE_NAME, PORTABLE_DISCARDED_BACKUP_DIR_NAME,
     PORTABLE_MANIFEST_FILE_NAME, parse_manifest_entry,
@@ -734,4 +736,58 @@ fn validate_portable_rejects_install_without_exe() {
 
     let err = validate_portable(&source, &install).expect_err("no exe");
     assert_eq!(err, UpdateError::InstallDirInvalid);
+}
+
+/// 共有を許さずに開き、移動も削除もできない状態にする
+fn open_exclusive(path: &Path) -> fs::File {
+    fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(path)
+        .expect("open exclusive")
+}
+
+/// 差し替え先のファイルが一瞬開かれているだけなら、閉じられたあとで差し替えること
+#[test]
+fn copy_portable_payload_retries_while_file_is_briefly_locked() {
+    let root = TempDir::new("replace-retry");
+    let source = root.path().join("source");
+    let dest = root.path().join("dest");
+    fs::create_dir_all(&source).expect("source");
+    fs::create_dir_all(&dest).expect("dest");
+    fs::write(source.join("lokutrans.exe"), b"new").expect("source exe");
+    fs::write(dest.join("lokutrans.exe"), b"old").expect("dest exe");
+    let lock = open_exclusive(&dest.join("lokutrans.exe"));
+    let release = std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(120));
+        drop(lock);
+    });
+
+    copy_portable_payload(&source, &dest).expect("copy after release");
+    release.join().expect("join");
+
+    assert_eq!(fs::read(dest.join("lokutrans.exe")).expect("read"), b"new");
+}
+
+/// 差し替え先のファイルが開かれたままなら、更新前の状態を残して失敗すること
+#[test]
+fn copy_portable_payload_gives_up_while_file_stays_locked() {
+    let root = TempDir::new("replace-locked");
+    let source = root.path().join("source");
+    let dest = root.path().join("dest");
+    fs::create_dir_all(&source).expect("source");
+    fs::create_dir_all(&dest).expect("dest");
+    fs::write(source.join("lokutrans.exe"), b"new").expect("source exe");
+    fs::write(dest.join("lokutrans.exe"), b"old").expect("dest exe");
+    let lock = open_exclusive(&dest.join("lokutrans.exe"));
+
+    let result = copy_portable_payload(&source, &dest);
+    drop(lock);
+
+    assert!(
+        matches!(result, Err(UpdateError::FileCopy { .. })),
+        "{result:?}"
+    );
+    assert_eq!(fs::read(dest.join("lokutrans.exe")).expect("read"), b"old");
+    assert!(!dest.join(PORTABLE_BACKUP_DIR_NAME).exists());
 }
