@@ -5,7 +5,7 @@
 use std::io;
 use std::path::PathBuf;
 
-use crate::detect::TranslationDirection;
+use crate::detect::{Language, TranslationDirection};
 
 // ======================================================================
 // クレート共通エラー
@@ -228,6 +228,11 @@ pub enum PdfError {
     /// 訳せる文字が 1 つも無い
     #[error("翻訳できる文字が見つかりません。スキャンした画像だけの PDF は翻訳できません")]
     NoText,
+    /// 訳し先の言語は PDF の訳文として正しく描けない
+    #[error(
+        "{0} への PDF 翻訳は未対応です (文字の並べ替え・字形の合成ができず、正しく表示できません)。テキストなど別の形式で翻訳してください"
+    )]
+    UnsupportedScript(Language),
     /// 訳文に使う日本語フォントがシステムに無い
     #[error("訳文に使うフォント (BIZ UDPゴシック・游ゴシック・メイリオなど) が見つかりません")]
     FontMissing,

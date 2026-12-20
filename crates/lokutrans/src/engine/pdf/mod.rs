@@ -165,7 +165,7 @@ struct PageText {
 /// * `Result<PdfSummary, Error>` - 保存したパスと件数
 ///
 /// # Errors
-/// `pdfium.dll` が無い、PDF を開けない、訳す文字が無い、フォントが無い、翻訳に失敗した、保存できない、または取り消した場合
+/// 訳し先がタイ語・ヒンディー語・アラビア語・ヘブライ語、`pdfium.dll` が無い、PDF を開けない、訳す文字が無い、フォントが無い、翻訳に失敗した、保存できない、または取り消した場合
 pub fn translate_pdf(
     input: &SourceFile,
     output: &OutputSpec,
@@ -175,6 +175,7 @@ pub fn translate_pdf(
     cancel: &Arc<AtomicBool>,
     mut on_progress: impl FnMut(PdfProgress),
 ) -> Result<PdfSummary, Error> {
+    reject_unsupported_target(mode)?;
     let pdfium = document::pdfium()?;
     let bytes = input.bytes();
     let mut doc = document::load(pdfium, bytes)?;
@@ -279,6 +280,20 @@ pub fn translate_pdf(
         overflow_blocks,
         truncated_sentences: translated.truncated_sentences,
     })
+}
+
+/// 訳し先が PDF に正しく描けない言語なら、翻訳の前に断る
+///
+/// # Arguments
+/// * `mode` - 方向モード
+///
+/// # Errors
+/// 訳し先がタイ語・ヒンディー語・アラビア語・ヘブライ語の場合は `PdfError::UnsupportedScript`
+fn reject_unsupported_target(mode: DirectionMode) -> Result<(), PdfError> {
+    match mode.target_choice() {
+        Some(target) if target.is_unsupported_in_pdf() => Err(PdfError::UnsupportedScript(target)),
+        _ => Ok(()),
+    }
 }
 
 /// バイト列を原子的に書き出す
@@ -503,7 +518,42 @@ mod tests {
     use std::fs;
 
     use super::*;
+    use crate::detect::Language;
     use crate::test_support::TempDir;
+
+    /// 訳し先が 4 言語のモードは翻訳の前に断ること
+    ///
+    /// 訳し先だけの指定と、原文を固定した組のどちらも対象にする
+    #[test]
+    fn unsupported_target_is_rejected() {
+        let into = DirectionMode::Into(Language::Th);
+        assert!(matches!(
+            reject_unsupported_target(into),
+            Err(PdfError::UnsupportedScript(Language::Th))
+        ));
+        let pair = DirectionMode::from_choices(Some(Language::En), Some(Language::Ar));
+        assert!(matches!(
+            reject_unsupported_target(pair),
+            Err(PdfError::UnsupportedScript(Language::Ar))
+        ));
+        // 原文を同じ言語に固定しても訳し先が 4 言語なら断る
+        let same = DirectionMode::from_choices(None, Some(Language::He));
+        assert!(reject_unsupported_target(same).is_err());
+    }
+
+    /// 自動・英日・日英・描ける言語への訳し先は断らないこと
+    #[test]
+    fn supported_target_is_accepted() {
+        for mode in [
+            DirectionMode::Auto,
+            DirectionMode::EnJa,
+            DirectionMode::JaEn,
+            DirectionMode::Into(Language::Fr),
+            DirectionMode::from_choices(Some(Language::En), Some(Language::Ko)),
+        ] {
+            assert!(reject_unsupported_target(mode).is_ok());
+        }
+    }
 
     /// 既定の保存先は方向に応じた言語コードを付けること
     #[test]

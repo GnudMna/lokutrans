@@ -256,6 +256,20 @@ impl Language {
         matches!(self, Self::Ja | Self::ZhHans | Self::ZhHant | Self::Th)
     }
 
+    /// PDF の訳文として正しく描けない言語か
+    ///
+    /// タイ語・ヒンディー語は候補フォントにグリフが無く、アラビア語・ヘブライ語は右から左への並べ替えと字形の連結を行わない
+    ///
+    /// # Arguments
+    /// * `self` - 言語
+    ///
+    /// # Returns
+    /// * `bool` - PDF の訳し先にできなければ `true`
+    #[must_use]
+    pub const fn is_unsupported_in_pdf(self) -> bool {
+        matches!(self, Self::Ar | Self::He | Self::Hi | Self::Th)
+    }
+
     /// FuguMT・quickmt でも訳せる言語 (英語か日本語) か
     ///
     /// # Arguments
@@ -379,6 +393,21 @@ mod tests {
             assert_ne!(language.chinese_name(), "");
         }
         assert_eq!(Language::from_code("xx"), None);
+    }
+
+    /// PDF の訳し先にできない言語がタイ語・ヒンディー語・アラビア語・ヘブライ語だけであること
+    #[test]
+    fn only_four_scripts_are_unsupported_in_pdf() {
+        let mut blocked: Vec<Language> = Language::ALL
+            .iter()
+            .copied()
+            .filter(|language| language.is_unsupported_in_pdf())
+            .collect();
+        blocked.sort_by_key(|language| language.code());
+        assert_eq!(
+            blocked,
+            [Language::Ar, Language::He, Language::Hi, Language::Th]
+        );
     }
 
     /// 組のコードを、`-` を含む言語コードでも 2 つに分けること
