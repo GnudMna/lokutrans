@@ -146,6 +146,7 @@ fn direction_for_source(mode: DirectionMode, source: Language) -> TranslationDir
 ///
 /// 自動のときは文ごとに判定する。自信が低い文と、語数の少ないラテン文字の文は
 /// 判定の根拠が弱いので `fallback` (文書全体の方向) に従わせる
+/// 多言語では、漢字だけの文が従うのは `fallback` の原文が日本語か中国語のときだけで、ほかは中国語として訳す
 /// 手動モードでは入力を見ず、固定した方向を返す。`multilingual` の意味は `resolve_direction_in` と同じ
 ///
 /// # Arguments
@@ -174,7 +175,12 @@ pub fn resolve_sentence_direction_in(
             && sentence
                 .chars()
                 .all(|ch| !ch.is_alphabetic() || ch.is_ascii());
-        return if guess.confidence.is_low() || too_short_for_latin {
+        // 漢字だけの文は英語やフランス語の文ではないので、漢字を使わない言語の方向には従わせない
+        let whole = fallback.source_language();
+        let foreign_to_whole =
+            guess.language.is_chinese() && whole != Language::Ja && !whole.is_chinese();
+        let is_weak = guess.confidence.is_low() && !foreign_to_whole;
+        return if is_weak || too_short_for_latin {
             fallback
         } else {
             direction_for_source(mode, guess.language)

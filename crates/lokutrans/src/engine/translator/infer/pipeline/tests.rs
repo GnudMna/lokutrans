@@ -944,6 +944,19 @@ fn multilingual_backend_translates_each_line_by_guessed_language() {
     assert!(output.text.contains("ja:Heute"));
 }
 
+/// 多言語のバックエンドでも、日本語の文書中の漢字だけの行を日英で訳すこと
+#[test]
+fn multilingual_backend_translates_kanji_only_lines_with_document() {
+    let mut backend = MockBackend::new(MockFail::None);
+    backend.granularity = Granularity::Paragraph;
+    backend.multilingual = true;
+    let text = "目次\n第一章 総則\nこの規則は、社員の就業について定める。\n会社概要";
+    let output = infer(text, DirectionMode::Auto, &mut backend).expect("ok");
+    assert_eq!(output.direction, TranslationDirection::JaEn);
+    assert!(!output.is_mixed());
+    assert_eq!(backend.loaded, vec![TranslationDirection::JaEn]);
+}
+
 /// 多言語のバックエンドでも、英語と日本語は今までどおり英日・日英になること
 #[test]
 fn multilingual_backend_keeps_en_ja_directions() {
