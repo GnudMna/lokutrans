@@ -220,6 +220,14 @@ fn join_lines_handles_hyphen_and_cjk() {
     );
 }
 
+/// タイ語などと BMP の外の漢字は、空白を入れずにつなぐこと
+#[test]
+fn join_lines_omits_space_in_unspaced_scripts() {
+    assert_eq!(join_lines(&["ภาษา", "ไทย"]), "ภาษาไทย");
+    assert_eq!(join_lines(&["ພາສາ", "ລາວ"]), "ພາສາລາວ");
+    assert_eq!(join_lines(&["名字は𠮷", "𠮷です"]), "名字は𠮷𠮷です");
+}
+
 /// 記号と番号を本文から分け、数字で始まる本文は分けないこと
 #[test]
 fn split_marker_recognizes_bullets_and_numbers() {

@@ -181,6 +181,13 @@ fn is_initial_period(text: &str, idx: usize, after_end: usize) -> bool {
         && !next_word_starts_sentence(text, after_end)
 }
 
+/// 文の途中を示す小文字か
+///
+/// 全角の英字は和文の文頭に置くことがあり、ジョージア文字は大文字を使い分けないので除く
+pub(crate) fn starts_lowercase(ch: char) -> bool {
+    ch.is_lowercase() && !matches!(ch, '\u{10d0}'..='\u{10ff}' | '\u{ff41}'..='\u{ff5a}')
+}
+
 /// 半角・全角の数字か
 pub(crate) fn is_digit(ch: char) -> bool {
     ch.is_ascii_digit() || ('０'..='９').contains(&ch)
@@ -259,7 +266,7 @@ fn is_sentence_end(text: &str, idx: usize, ch: char) -> bool {
         if is_abbreviation_period(text, idx, after) || is_initial_period(text, idx, after) {
             return false;
         }
-        if next_non_ws(text, after).is_some_and(|next| next.is_ascii_lowercase()) {
+        if next_non_ws(text, after).is_some_and(starts_lowercase) {
             return false;
         }
     }
@@ -418,6 +425,18 @@ pub fn join_directed_translations(directions: &[TranslationDirection], parts: &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ピリオドの次が ASCII 以外の小文字でも、文を区切らないこと
+    #[test]
+    fn does_not_split_before_non_ascii_lowercase() {
+        for text in ["Des pommes, etc. étaient là.", "Это т. е. пример."] {
+            assert_eq!(split_sentences(text).len(), 1, "{text}");
+        }
+        // 全角の英字や、大文字の別を持たないジョージア文字の前では区切る
+        for text in ["Done. ａ案にする。", "ეს არის. ეს არის."] {
+            assert_eq!(split_sentences(text).len(), 2, "{text}");
+        }
+    }
 
     /// 日本語の句点で文を分割すること
     #[test]

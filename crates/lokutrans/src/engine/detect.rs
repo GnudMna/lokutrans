@@ -13,7 +13,7 @@ mod script;
 pub use direction::{DirectionMode, TranslationDirection};
 pub use languages::{Language, LanguagePair};
 pub use multilingual::guess_source_language;
-pub use script::{analyze_language, is_hangul, is_japanese_char, is_kana};
+pub use script::{analyze_language, is_hangul, is_japanese_char, is_kana, is_kanji};
 
 // ======================================================================
 // 定数

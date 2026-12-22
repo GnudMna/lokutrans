@@ -35,6 +35,7 @@ use forms::{FormDocument, FormText};
 use orient::PageBox;
 
 pub use document::{PDFIUM_DLL, library_path};
+pub(crate) use extract::{is_japanese_or_chinese, is_unspaced, joins_without_space};
 
 // ======================================================================
 // 定数

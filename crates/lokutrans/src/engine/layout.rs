@@ -3,9 +3,12 @@
 //! 入力を行ごとに分け、行頭の字下げと箇条書き記号を残して本文だけを文に分割する
 //! 訳文は同じ行構成へ戻すので、空行や行頭記号が翻訳で失われない
 
-use crate::detect::TranslationDirection;
+use crate::detect::{TranslationDirection, is_hangul};
 use crate::engine::hyphen;
-use crate::sentence::{is_closer, is_digit, is_ender, join_directed_translations, split_sentences};
+use crate::engine::pdf::{is_japanese_or_chinese, is_unspaced, joins_without_space};
+use crate::sentence::{
+    is_closer, is_digit, is_ender, join_directed_translations, split_sentences, starts_lowercase,
+};
 
 // ======================================================================
 // 定数
@@ -69,7 +72,7 @@ impl TextLayout {
     /// 文が行をまたいで折り返されているときは 1 行にまとめる
     /// 折り返しとみなすのは次のいずれか
     /// * 行末が読点・カンマ
-    /// * 文末記号で終わらない行に、英小文字始まりの行が続く
+    /// * 文末記号で終わらない行に、小文字始まりの行が続く
     /// * 文末記号で終わらず、段落の最長行に近い幅まで満ちた行に次の行が続く (PDF のコピーなど)
     ///
     /// 行末の単語区切りのハイフン (`trans-` / `lation`) は取り除いてつなぐ
@@ -361,7 +364,7 @@ fn continues_on_next_line(current: &str, next: &str, current_is_full: bool) -> b
     if ends_sentence(current) || last == ':' || last == '：' {
         return false;
     }
-    current_is_full || next.starts_with(|ch: char| ch.is_ascii_lowercase())
+    current_is_full || next.starts_with(starts_lowercase)
 }
 
 /// 本文が文末記号 (後ろの閉じ括弧や引用符は除く) で終わっているか
@@ -375,18 +378,25 @@ fn ends_sentence(content: &str) -> bool {
 
 /// 表示幅を半角 1・全角 2 として数えた桁数
 ///
-/// 半角カナも半角として数える。字下げと前後の空白は含めない
+/// 半角カナや、ラテン文字・キリル文字なども半角として数える。字下げと前後の空白は含めない
 fn display_width(line: &str) -> usize {
     line.trim()
         .chars()
-        .map(|ch| {
-            if ch.is_ascii() || ('\u{ff61}'..='\u{ff9f}').contains(&ch) {
-                1
-            } else {
-                2
-            }
-        })
+        .map(|ch| if is_half_width(ch) { 1 } else { 2 })
         .sum()
+}
+
+/// 表示幅が半角の文字か
+fn is_half_width(ch: char) -> bool {
+    // U+1100 より前はラテン・ギリシャ・キリル・アラビア・タイ文字などで、全角の文字は無い
+    ch < '\u{1100}'
+        // 引用符とダッシュ
+        || matches!(ch, '\u{2010}'..='\u{201f}' | '\u{ff61}'..='\u{ff9f}')
+        // U+1100 以降にあるラテン文字の拡張 (ベトナム語など)。U+2E80〜U+A4CF は東アジアの全角の文字
+        || (ch.is_alphabetic()
+            && !matches!(ch, '\u{2e80}'..='\u{a4cf}')
+            && !is_japanese_or_chinese(ch)
+            && !is_hangul(ch))
 }
 
 /// 各行が属する段落 (空行で区切られた連続行) の最大行幅を返す
@@ -429,34 +439,44 @@ fn line_fill(line: &str, block_max: usize) -> bool {
 
 /// 折り返された次の行を本文へつなぐ
 ///
-/// 行末が単語区切りのハイフンなら、次の行が小文字始まりで複合語でないときはハイフンを取り除き、
+/// 行末が単語区切りのハイフンなら、次の行がラテン文字の小文字始まりで複合語でないときはハイフンを取り除き、
 /// それ以外はハイフンを残して空白なしでつなぐ
-/// 英字どうしの境目は空白でつなぎ、日本語が絡む境目は詰める
+/// それ以外の境目は空白でつなぎ、語を空白で区切らない文字 (日本語・中国語・タイ語など) が
+/// 絡む境目は詰める
 fn append_wrapped(content: &mut String, next: &str) {
     if let Some(hyphen) = content.chars().next_back()
         && LINE_END_HYPHENS.contains(&hyphen)
         && content[..content.len() - hyphen.len_utf8()]
             .chars()
             .next_back()
-            .is_some_and(|ch| ch.is_ascii_alphabetic())
-        && next.starts_with(|ch: char| ch.is_ascii_alphabetic())
+            .is_some_and(is_spaced_letter)
+        && next.starts_with(is_spaced_letter)
     {
         let before = &content[..content.len() - hyphen.len_utf8()];
         let drop_hyphen = hyphen == '\u{ad}'
-            || (next.starts_with(|ch: char| ch.is_ascii_lowercase())
-                && hyphen::should_remove(before, next));
+            || (next.starts_with(is_latin_lowercase) && hyphen::should_remove(before, next));
         if drop_hyphen {
             content.truncate(content.len() - hyphen.len_utf8());
         }
         content.push_str(next);
         return;
     }
-    let ascii_boundary = content.chars().next_back().is_some_and(|ch| ch.is_ascii())
-        && next.chars().next().is_some_and(|ch| ch.is_ascii());
-    if ascii_boundary {
+    if !joins_without_space(content, next) {
         content.push(' ');
     }
     content.push_str(next);
+}
+
+/// ラテン文字の小文字か
+///
+/// キリル文字などは、行末のハイフンが複合語の一部 (`по-русски`) のことがあるので対象にしない
+fn is_latin_lowercase(ch: char) -> bool {
+    ch.is_lowercase() && matches!(ch, '\0'..='\u{024f}' | '\u{1e00}'..='\u{1eff}')
+}
+
+/// 語を空白で区切る言語の文字か (行末のハイフンで分けられる)
+fn is_spaced_letter(ch: char) -> bool {
+    ch.is_alphabetic() && !is_unspaced(ch)
 }
 
 // ======================================================================
@@ -689,6 +709,148 @@ mod tests {
         let mut content = "range 1 -".to_owned();
         append_wrapped(&mut content, "3 items");
         assert_eq!(content, "range 1 - 3 items");
+    }
+
+    /// ASCII 以外の文字や引用符が境目でも、単語を空白で区切ってつなぐこと
+    #[test]
+    fn keeps_word_space_at_non_ascii_boundaries() {
+        for (current, next, expected) in [
+            (
+                "the word \u{201c}good\u{201d}",
+                "and more",
+                "the word \u{201c}good\u{201d} and more",
+            ),
+            ("say", "\u{201c}hello\u{201d}", "say \u{201c}hello\u{201d}"),
+            ("a café", "near here", "a café near here"),
+            ("Это длинное", "предложение", "Это длинное предложение"),
+            ("이것은 긴", "문장입니다", "이것은 긴 문장입니다"),
+        ] {
+            let mut content = current.to_owned();
+            append_wrapped(&mut content, next);
+            assert_eq!(content, expected);
+        }
+    }
+
+    /// 日本語・中国語の文字が片側にでもあれば詰めてつなぐこと
+    #[test]
+    fn joins_without_space_next_to_japanese_or_chinese() {
+        for (current, next, expected) in [
+            ("これは", "API です", "これはAPI です"),
+            ("Windows", "の設定", "Windowsの設定"),
+            ("这是一个", "句子", "这是一个句子"),
+            (
+                "名字は𠮷",
+                "\u{201c}田\u{201d}",
+                "名字は𠮷\u{201c}田\u{201d}",
+            ),
+        ] {
+            let mut content = current.to_owned();
+            append_wrapped(&mut content, next);
+            assert_eq!(content, expected);
+        }
+    }
+
+    /// ASCII 以外の文字を含む単語も、行末のハイフンで空白を入れないこと
+    #[test]
+    fn joins_hyphenated_non_ascii_words_without_space() {
+        for (current, next, expected) in [
+            ("Caf\u{e9}-", "table", "Caf\u{e9}table"),
+            ("по-", "русски", "по-русски"),
+            ("пере\u{ad}", "вод", "перевод"),
+        ] {
+            let mut content = current.to_owned();
+            append_wrapped(&mut content, next);
+            assert_eq!(content, expected);
+        }
+    }
+
+    /// ASCII 以外の小文字で始まる行も、前の行の続きとみなすこと
+    #[test]
+    fn joins_lines_starting_with_non_ascii_lowercase() {
+        for text in ["Il est parti cet\nété.", "Это очень\nдлинное предложение."]
+        {
+            assert_eq!(TextLayout::parse(text).sentences().len(), 1, "{text}");
+        }
+    }
+
+    /// ロシア語などの文字は半角として数え、短い行を折り返しとみなさないこと
+    #[test]
+    fn counts_alphabetic_scripts_as_half_width() {
+        assert_eq!(display_width("Привет ‘мир’"), 12);
+        assert_eq!(display_width("Tiếng Việt"), 10);
+        assert_eq!(display_width("日本語ｱｲ한"), 10);
+        let text = "Список покупок на неделю\nМолоко и свежий хлеб";
+        assert_eq!(TextLayout::parse(text).sentences().len(), 2);
+    }
+
+    /// タイ語など語を空白で区切らない文字は詰めてつなぐこと
+    #[test]
+    fn joins_without_space_in_southeast_asian_scripts() {
+        for (current, next) in [
+            ("ภาษา", "ไทย"),
+            ("ພາສາ", "ລາວ"),
+            ("ភាសា", "ខ្មែរ"),
+            ("မြန်မာ", "ဘာသာ"),
+        ] {
+            let mut content = current.to_owned();
+            append_wrapped(&mut content, next);
+            assert_eq!(content, format!("{current}{next}"));
+        }
+    }
+
+    /// アクセント付きの小文字で次の行が始まるときも、分割のハイフンを取り除くこと
+    #[test]
+    fn removes_hyphen_before_accented_lowercase() {
+        let mut content = "Zurück-".to_owned();
+        append_wrapped(&mut content, "übersetzung");
+        assert_eq!(content, "Zurückübersetzung");
+    }
+
+    /// ハイフンでつなぐフランス語の語は、分割とみなさないこと
+    #[test]
+    fn keeps_hyphen_of_french_compounds() {
+        for (current, next, expected) in [
+            ("peut-", "être vrai", "peut-être vrai"),
+            ("vis-", "à-vis", "vis-à-vis"),
+            ("c'est-", "à-dire", "c'est-à-dire"),
+        ] {
+            let mut content = current.to_owned();
+            append_wrapped(&mut content, next);
+            assert_eq!(content, expected);
+        }
+    }
+
+    /// 境目が `…` や引用符でも、その内側の文字で空白の有無を決めること
+    #[test]
+    fn looks_past_shared_punctuation_at_boundaries() {
+        for (current, next, expected) in [
+            ("他说……", "\u{201c}好\u{201d}", "他说……\u{201c}好\u{201d}"),
+            (
+                "それは——",
+                "\u{2018}例\u{2019}",
+                "それは——\u{2018}例\u{2019}",
+            ),
+            (
+                "wait…",
+                "\u{201c}what\u{201d}",
+                "wait… \u{201c}what\u{201d}",
+            ),
+        ] {
+            let mut content = current.to_owned();
+            append_wrapped(&mut content, next);
+            assert_eq!(content, expected);
+        }
+    }
+
+    /// 注音字母・アイヌ語の小書きカナ・ハングル互換字母は全角として扱うこと
+    #[test]
+    fn treats_east_asian_letters_as_wide() {
+        assert_eq!(display_width("ㄅㇰㅋ"), 6);
+        for (current, next) in [("ㄅㄆ", "ㄇㄈ"), ("アイヌイタㇰ", "ㇱ")] {
+            let mut content = current.to_owned();
+            append_wrapped(&mut content, next);
+            assert_eq!(content, format!("{current}{next}"));
+        }
     }
 
     /// 見出しや箇条書きの次の行は前の行へ混ぜないこと

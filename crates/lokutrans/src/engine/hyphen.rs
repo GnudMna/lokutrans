@@ -13,9 +13,11 @@ const COMPOUND_HEADS: [&str; 18] = [
     "open", "cross", "least", "most", "state", "double",
 ];
 /// 後半にあれば複合語とみなす語 (`state-of-the-art` の `art` / `rule-based` の `based`)
-const COMPOUND_TAILS: [&str; 22] = [
+const COMPOUND_TAILS: [&str; 24] = [
     "known", "based", "free", "like", "wide", "level", "time", "term", "scale", "art", "date",
     "line", "off", "out", "of", "to", "the", "in", "on", "by", "fold", "shot",
+    // フランス語 (`peut-être` / `vis-à-vis`)
+    "être", "à",
 ];
 /// 前半が複合語の頭でも、続く語がこれなら語尾の分割とみなす
 const WORD_ENDINGS: [&str; 10] = [
@@ -62,10 +64,14 @@ pub(crate) fn should_remove(before: &str, next: &str) -> bool {
 // プライベート関数
 // ======================================================================
 
-/// 先頭の連続する英字を返す
+/// 先頭の連続するラテン文字 (アクセント付きを含む) を返す
+///
+/// 空白なしで続く日本語や韓国語などは、語に含めない
 fn leading_letters(text: &str) -> &str {
     let end = text
-        .find(|ch: char| !ch.is_ascii_alphabetic())
+        .find(|ch: char| {
+            !(ch.is_alphabetic() && matches!(ch, '\0'..='\u{024f}' | '\u{1e00}'..='\u{1eff}'))
+        })
         .unwrap_or(text.len());
     &text[..end]
 }
@@ -104,6 +110,15 @@ mod tests {
     #[test]
     fn removes_hyphen_before_word_ending() {
         assert!(should_remove("it was high", "ly unlikely"));
+    }
+
+    /// 複合語の後半に日本語や韓国語が続いても、ハイフンを残すこと
+    #[test]
+    fn keeps_hyphen_of_compound_followed_by_other_scripts() {
+        assert!(!should_remove("これは rule", "basedの手法です"));
+        assert!(!should_remove("AI", "basedの機能"));
+        assert!(!should_remove("rule", "based입니다"));
+        assert!(!should_remove("rule", "basedметод"));
     }
 
     /// 前半が英字で終わらないときは取り除かないこと

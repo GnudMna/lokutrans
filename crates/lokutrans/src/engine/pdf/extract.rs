@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 
 use super::orient::{Orientation, PageBox};
 use super::rtl::{self, Direction};
+use crate::detect::is_kanji;
 use crate::engine::hyphen;
 
 // ======================================================================
@@ -926,7 +927,7 @@ fn is_all_upper(word: &str) -> bool {
 
 /// 物理行をつないで 1 段落の文字列にする
 ///
-/// 行末の単語区切りのハイフンは取り除き (複合語のハイフンは残す)、日本語どうしは空白を入れずにつなぐ
+/// 行末の単語区切りのハイフンは取り除き (複合語のハイフンは残す)、日本語・中国語・タイ語など、語を空白で区切らない文字が絡む境目は空白を入れずにつなぐ
 ///
 /// # Arguments
 /// * `lines` - 上から順の物理行
@@ -954,9 +955,7 @@ pub(crate) fn join_lines(lines: &[&str]) -> String {
             joined.push_str(line);
             continue;
         }
-        let prev_cjk = joined.chars().last().is_some_and(is_cjk);
-        let next_cjk = line.chars().next().is_some_and(is_cjk);
-        if !(prev_cjk || next_cjk) {
+        if !joins_without_space(&joined, line) {
             joined.push(' ');
         }
         joined.push_str(line);
@@ -1077,6 +1076,57 @@ pub(crate) fn is_cjk(ch: char) -> bool {
             | '\u{F900}'..='\u{FAFF}'
             | '\u{FF00}'..='\u{FFEF}'
     )
+}
+
+/// 2 つの行を空白を入れずにつなぐか
+///
+/// 境目の内側にある文字が、どちらか一方でも [`is_unspaced`] なら詰める
+/// `…` や引用符は言語を問わず使うので、飛ばしてその内側を見る
+///
+/// # Arguments
+/// * `before` - 前の行まで
+/// * `next` - 次の行
+///
+/// # Returns
+/// * `bool` - 空白を入れないなら `true`
+#[must_use]
+pub(crate) fn joins_without_space(before: &str, next: &str) -> bool {
+    let is_telling = |ch: &char| !matches!(ch, '\u{2010}'..='\u{2027}');
+    before
+        .chars()
+        .rev()
+        .find(is_telling)
+        .is_some_and(is_unspaced)
+        || next.chars().find(is_telling).is_some_and(is_unspaced)
+}
+
+/// 日本語・中国語の文字か
+///
+/// [`is_cjk`] に、BMP の外の漢字 (`𠮷` など)・注音字母・アイヌ語の小書きカナを加える
+///
+/// # Arguments
+/// * `ch` - 文字
+///
+/// # Returns
+/// * `bool` - 日本語・中国語の文字なら `true`
+#[must_use]
+pub(crate) fn is_japanese_or_chinese(ch: char) -> bool {
+    is_cjk(ch)
+        || is_kanji(ch)
+        || matches!(ch, '\u{3100}'..='\u{312f}' | '\u{31a0}'..='\u{31bf}' | '\u{31f0}'..='\u{31ff}')
+}
+
+/// 語を空白で区切らずに書く文字 (日本語・中国語・タイ語・ラオ語・ミャンマー語・クメール語) か
+///
+/// # Arguments
+/// * `ch` - 文字
+///
+/// # Returns
+/// * `bool` - 空白で区切らない文字なら `true`
+#[must_use]
+pub(crate) fn is_unspaced(ch: char) -> bool {
+    is_japanese_or_chinese(ch)
+        || matches!(ch, '\u{0e00}'..='\u{0eff}' | '\u{1000}'..='\u{109f}' | '\u{1780}'..='\u{17ff}')
 }
 
 /// 連続する空白を 1 つにまとめ、前後の空白を除く
