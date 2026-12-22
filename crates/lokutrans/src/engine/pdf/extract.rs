@@ -6,6 +6,7 @@
 use std::collections::BTreeSet;
 
 use super::orient::{Orientation, PageBox};
+use super::rtl::{self, Direction};
 use crate::engine::hyphen;
 
 // ======================================================================
@@ -22,6 +23,10 @@ const SPACED_MARKERS: [char; 6] = ['-', '–', '—', '*', '‡', '†'];
 const NUMBER_DELIMITERS: [char; 2] = ['.', ')'];
 /// 番号として認める最大桁数 (各段)
 const MAX_NUMBER_DIGITS: usize = 3;
+/// ASCII の句読点のほかに、単語の前後から除く記号 (引用符・ダッシュ・スペイン語の文頭記号など)
+const WORD_EDGES: [char; 14] = [
+    '“', '”', '„', '‘', '’', '‚', '«', '»', '–', '—', '…', '¿', '¡', '·',
+];
 /// 同じ行とみなすベースラインのずれ (フォントサイズ比)
 const SAME_LINE_RATIO: f32 = 0.5;
 /// 列の切れ目とみなす横方向の空き (フォントサイズ比)
@@ -30,6 +35,8 @@ const COLUMN_GAP_RATIO: f32 = 1.2;
 const MARKER_GAP_MAX: f32 = 40.0;
 /// 単語の区切りとみなす横方向の空き (フォントサイズ比)
 const WORD_GAP_RATIO: f32 = 0.2;
+/// 読む向きを決める手掛かりにする、前後の行までの距離の上限 (フォントサイズ比)
+const NEARBY_LINE_RATIO: f32 = 3.0;
 /// 同じ段落とみなす行送りの上限 (フォントサイズ比)
 const LEADING_RATIO_MAX: f32 = 1.7;
 /// 同じ段落とみなすフォントサイズの差 (pt)
@@ -137,6 +144,8 @@ pub(crate) struct TextRun {
     pub object: usize,
     /// 文字の向き。矩形はこの向きが正立する座標系で持つ
     pub orientation: Orientation,
+    /// 文字ごとの位置 (空白を含む)。右から左の行を読む順へ並べ直すのに使う
+    pub glyphs: Vec<Glyph>,
 }
 
 /// 物理行
@@ -153,9 +162,26 @@ pub(crate) struct Line {
     /// 先頭の片の塗り色
     pub color: Rgb,
     /// 本文の開始位置。行頭記号だけの片が先頭にあるときはその次の片の左端
+    ///
+    /// 右から左の行では、右端から本文までの幅を左端から測り直した位置
     pub body_left: f32,
+    /// 右から左へ読む行か
+    pub rtl: bool,
     /// 含むオブジェクト番号
     pub objects: Vec<usize>,
+}
+
+impl Line {
+    /// 行の始まる側の端を返す
+    ///
+    /// 右から左の段落では右端の符号を反転し、どちらの向きでも字下げが正の差になるようにする
+    fn start(&self, rtl: bool) -> f32 {
+        if rtl {
+            -self.rect.right
+        } else {
+            self.rect.left
+        }
+    }
 }
 
 /// 訳さずに残す理由
@@ -210,6 +236,46 @@ impl Block {
     }
 }
 
+/// 読む向きを決める前の 1 行分の片
+struct Draft<'a> {
+    /// コンテンツ順の片
+    runs: Vec<&'a TextRun>,
+    /// 外接矩形
+    rect: Rect,
+    /// 最大のフォントサイズ
+    size: f32,
+    /// 左から右の語数と、右から左の語数
+    words: (usize, usize),
+    /// 読む向き。この行だけでは決まらなければ `None`
+    direction: Option<Direction>,
+}
+
+impl<'a> Draft<'a> {
+    fn new(runs: Vec<&'a TextRun>, direction: Option<Direction>) -> Self {
+        Self {
+            rect: union_rect(&runs),
+            size: runs.iter().map(|run| run.size).fold(1.0, f32::max),
+            words: runs
+                .iter()
+                .map(|run| rtl::count_words(&run.text))
+                .fold((0, 0), |sum, words| (sum.0 + words.0, sum.1 + words.1)),
+            direction,
+            runs,
+        }
+    }
+}
+
+/// テキストオブジェクトを列の切れ目で分けた片
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct Piece {
+    /// 文字列
+    pub text: String,
+    /// 空白を除いた文字の外接矩形
+    pub rect: Rect,
+    /// 含む文字 (空白を含む)
+    pub glyphs: Vec<Glyph>,
+}
+
 /// テキストオブジェクト内の 1 文字
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) struct Glyph {
@@ -233,13 +299,14 @@ pub(crate) struct Glyph {
 /// * `size` - 実効フォントサイズ (pt)
 ///
 /// # Returns
-/// * `Vec<(String, Rect)>` - 片ごとの文字列と外接矩形 (空白だけの片は含めない)
+/// * `Vec<Piece>` - 片 (空白だけの片は含めない)
 #[must_use]
-pub(crate) fn split_glyphs(glyphs: &[Glyph], size: f32) -> Vec<(String, Rect)> {
+pub(crate) fn split_glyphs(glyphs: &[Glyph], size: f32) -> Vec<Piece> {
     let mut pieces = Vec::new();
     let mut text = String::new();
     let mut rect: Option<Rect> = None;
-    for glyph in glyphs {
+    let mut start = 0;
+    for (index, glyph) in glyphs.iter().enumerate() {
         if glyph.ch.is_whitespace() {
             text.push(' ');
             continue;
@@ -250,7 +317,12 @@ pub(crate) fn split_glyphs(glyphs: &[Glyph], size: f32) -> Vec<(String, Rect)> {
             // 行頭記号は本文と別の片にし、本文の開始位置 (折り返し行の字下げ) を取れるようにする
             let after_marker = pieces.is_empty() && text.ends_with(' ') && is_marker_only(&text);
             if gap > size.max(1.0) * COLUMN_GAP_RATIO || new_line || after_marker {
-                pieces.push((std::mem::take(&mut text), current));
+                pieces.push(Piece {
+                    text: std::mem::take(&mut text),
+                    rect: current,
+                    glyphs: glyphs[start..index].to_vec(),
+                });
+                start = index;
                 rect = None;
             }
         }
@@ -258,11 +330,15 @@ pub(crate) fn split_glyphs(glyphs: &[Glyph], size: f32) -> Vec<(String, Rect)> {
         rect = Some(rect.map_or(glyph.rect, |current| current.union(glyph.rect)));
     }
     if let Some(current) = rect {
-        pieces.push((text, current));
+        pieces.push(Piece {
+            text,
+            rect: current,
+            glyphs: glyphs[start..].to_vec(),
+        });
     }
     pieces
         .into_iter()
-        .filter(|(text, _)| !text.trim().is_empty())
+        .filter(|piece| !piece.text.trim().is_empty())
         .collect()
 }
 
@@ -313,7 +389,7 @@ pub(crate) fn build_blocks(runs: &[TextRun], page_height: f32) -> Vec<Block> {
 /// テキスト片を物理行へまとめる
 ///
 /// ベースラインが変わる、列の切れ目ほど離れる、左へ大きく戻るときに改行とみなす
-/// 行頭記号だけの片は、少し離れていても次の片と同じ行にする
+/// 右から左へ読む行は、コンテンツ順ではなく位置から読む順を決める
 ///
 /// # Arguments
 /// * `runs` - コンテンツ順のテキスト片
@@ -322,31 +398,196 @@ pub(crate) fn build_blocks(runs: &[TextRun], page_height: f32) -> Vec<Block> {
 /// * `Vec<Line>` - 物理行
 #[must_use]
 pub(crate) fn build_lines(runs: &[TextRun]) -> Vec<Line> {
-    let mut lines: Vec<Line> = Vec::new();
-    let mut current: Vec<&TextRun> = Vec::new();
-    for run in runs {
-        if run.text.trim().is_empty() {
+    let runs: Vec<&TextRun> = runs
+        .iter()
+        .filter(|run| !run.text.trim().is_empty())
+        .collect();
+    let mut drafts = Vec::new();
+    for row in runs.chunk_by(|prev, run| same_baseline(prev, run)) {
+        if !row.iter().any(|run| rtl::contains_rtl(&run.text)) {
+            let lines = split_ltr_lines(row).into_iter();
+            drafts.extend(lines.map(|runs| Draft::new(runs, Some(Direction::Ltr))));
             continue;
         }
+        for column in split_columns(row) {
+            let size = median(column.iter().map(|run| run.size));
+            let glyphs = column.iter().flat_map(|run| run.glyphs.iter().copied());
+            let direction = rtl::line_direction(glyphs, size);
+            drafts.push(Draft::new(column, direction));
+        }
+    }
+    let mut lines = Vec::new();
+    for (index, draft) in drafts.iter().enumerate() {
+        match draft
+            .direction
+            .unwrap_or_else(|| surrounding_direction(&drafts, index))
+        {
+            Direction::Rtl => lines.push(finish_rtl_line(&draft.runs)),
+            Direction::Ltr => {
+                let split = split_ltr_lines(&draft.runs);
+                lines.extend(split.iter().map(|runs| finish_ltr_line(runs)));
+            }
+        }
+    }
+    lines
+}
+
+/// 並びだけでは決まらない行の向きを、周りの行から決める
+///
+/// 前後の近い行の向きがそろえば、それに合わせる
+/// 食い違うか近くに無ければページ全体で語数の多い向きとし、同数なら左から右とする
+fn surrounding_direction(drafts: &[Draft<'_>], index: usize) -> Direction {
+    let prev = nearby_direction(&drafts[index], drafts[..index].iter().rev());
+    let next = nearby_direction(&drafts[index], drafts[index + 1..].iter());
+    match (prev, next) {
+        (Some(prev), Some(next)) if prev == next => prev,
+        (Some(direction), None) | (None, Some(direction)) => direction,
+        _ => {
+            let ltr: usize = drafts.iter().map(|draft| draft.words.0).sum();
+            let rtl: usize = drafts.iter().map(|draft| draft.words.1).sum();
+            if rtl > ltr {
+                Direction::Rtl
+            } else {
+                Direction::Ltr
+            }
+        }
+    }
+}
+
+/// 同じ列の近い行をたどり、最初に見つかった向きを返す
+///
+/// 向きの決まらない行が続くあいだは、その先までたどる。語の無い行は手掛かりにしない
+fn nearby_direction<'a>(
+    draft: &Draft<'_>,
+    others: impl Iterator<Item = &'a Draft<'a>>,
+) -> Option<Direction> {
+    let mut bottom = draft.rect.bottom;
+    for other in others.filter(|other| other.rect.horizontal_overlap(draft.rect) > 0.0) {
+        if (other.rect.bottom - bottom).abs() > draft.size.max(other.size) * NEARBY_LINE_RATIO {
+            return None;
+        }
+        if other.words != (0, 0) && other.direction.is_some() {
+            return other.direction;
+        }
+        bottom = other.rect.bottom;
+    }
+    None
+}
+
+/// 隣り合う 2 つの片で大きいほうのフォントサイズを返す
+fn pair_size(prev: &TextRun, run: &TextRun) -> f32 {
+    prev.size.max(run.size).max(1.0)
+}
+
+/// ベースラインがそろっているか
+fn same_baseline(prev: &TextRun, run: &TextRun) -> bool {
+    (prev.rect.bottom - run.rect.bottom).abs() < pair_size(prev, run) * SAME_LINE_RATIO
+}
+
+/// ベースラインがそろう片を、コンテンツ順に左から右の行へ分ける
+///
+/// 行頭記号だけの片は、少し離れていても次の片と同じ行にする
+fn split_ltr_lines<'a>(row: &[&'a TextRun]) -> Vec<Vec<&'a TextRun>> {
+    let mut lines = Vec::new();
+    let mut current: Vec<&TextRun> = Vec::new();
+    for &run in row {
         if let Some(prev) = current.last() {
-            let size = prev.size.max(run.size).max(1.0);
-            let same_line = (prev.rect.bottom - run.rect.bottom).abs() < size * SAME_LINE_RATIO;
+            let size = pair_size(prev, run);
             let gap = run.rect.left - prev.rect.right;
             let marker_only = current.len() == 1 && is_marker_only(&prev.text);
             let column_break =
                 gap > size * COLUMN_GAP_RATIO && !(marker_only && gap < MARKER_GAP_MAX);
             let went_back = gap < -size * 3.0;
-            if !same_line || column_break || went_back {
-                lines.push(finish_line(&current));
-                current.clear();
+            if column_break || went_back {
+                lines.push(std::mem::take(&mut current));
             }
         }
         current.push(run);
     }
     if !current.is_empty() {
-        lines.push(finish_line(&current));
+        lines.push(current);
     }
     lines
+}
+
+/// ベースラインがそろう片を、位置をもとに列へ分ける
+///
+/// 行頭記号だけの片は、少し離れていても隣の片と同じ列にする
+///
+/// # Arguments
+/// * `row` - コンテンツ順の片
+///
+/// # Returns
+/// * `Vec<Vec<&TextRun>>` - 列ごとの片。列も列の中の片もコンテンツ順
+fn split_columns<'a>(row: &[&'a TextRun]) -> Vec<Vec<&'a TextRun>> {
+    let mut order: Vec<usize> = (0..row.len()).collect();
+    order.sort_by(|&a, &b| row[a].rect.left.total_cmp(&row[b].rect.left));
+    let mut columns: Vec<Vec<usize>> = Vec::new();
+    let mut prev: Option<usize> = None;
+    let mut right = f32::MIN;
+    for index in order {
+        let run = row[index];
+        let joins = prev.is_some_and(|prev| {
+            let gap = run.rect.left - right;
+            let beside_marker = is_marker_only(&row[prev].text) || is_marker_only(&run.text);
+            gap <= pair_size(row[prev], run) * COLUMN_GAP_RATIO
+                || (beside_marker && gap < MARKER_GAP_MAX)
+        });
+        match columns.last_mut() {
+            Some(column) if joins => column.push(index),
+            _ => columns.push(vec![index]),
+        }
+        right = right.max(run.rect.right);
+        prev = Some(index);
+    }
+    for column in &mut columns {
+        column.sort_unstable();
+    }
+    columns.sort_unstable();
+    columns
+        .into_iter()
+        .map(|column| column.into_iter().map(|index| row[index]).collect())
+        .collect()
+}
+
+/// 左から右へ読む 1 行分の片から `Line` を作る
+///
+/// 右から左の語句が混ざる行は、語句の中の順を位置から決め直す
+fn finish_ltr_line(runs: &[&TextRun]) -> Line {
+    let mut line = finish_line(runs);
+    if rtl::contains_rtl(&line.text) {
+        let glyphs = runs.iter().flat_map(|run| run.glyphs.iter().copied());
+        line.text = collapse_spaces(&rtl::reading_order(glyphs, line.size, Direction::Ltr));
+    }
+    line
+}
+
+/// 右から左へ読む 1 行分の片から `Line` を作る
+fn finish_rtl_line(runs: &[&TextRun]) -> Line {
+    let mut runs = runs.to_vec();
+    runs.sort_by(|a, b| b.rect.right.total_cmp(&a.rect.right));
+    let mut line = finish_line(&runs);
+    let glyphs = runs.iter().flat_map(|run| run.glyphs.iter().copied());
+    line.text = collapse_spaces(&rtl::reading_order(glyphs, line.size, Direction::Rtl));
+    line.body_left = line.rect.left;
+    if runs.len() > 1 && is_marker_only(&runs[0].text) {
+        line.body_left += line.rect.right - runs[1].rect.right;
+    }
+    line.rtl = true;
+    line
+}
+
+/// 片をすべて囲む矩形を返す
+fn union_rect(runs: &[&TextRun]) -> Rect {
+    runs.iter()
+        .map(|run| run.rect)
+        .reduce(Rect::union)
+        .unwrap_or(Rect {
+            left: 0.0,
+            bottom: 0.0,
+            right: 0.0,
+            top: 0.0,
+        })
 }
 
 /// 1 行分の片から `Line` を作る
@@ -356,7 +597,7 @@ fn finish_line(runs: &[&TextRun]) -> Line {
     for run in runs {
         if let Some(prev) = prev {
             let gap = run.rect.left - prev.rect.right;
-            let size = prev.size.max(run.size).max(1.0);
+            let size = pair_size(prev, run);
             let joined_by_space =
                 text.ends_with(char::is_whitespace) || run.text.starts_with(char::is_whitespace);
             let both_cjk = text.trim_end().chars().last().is_some_and(is_cjk)
@@ -368,16 +609,7 @@ fn finish_line(runs: &[&TextRun]) -> Line {
         text.push_str(&run.text);
         prev = Some(run);
     }
-    let rect = runs
-        .iter()
-        .map(|run| run.rect)
-        .reduce(Rect::union)
-        .unwrap_or(Rect {
-            left: 0.0,
-            bottom: 0.0,
-            right: 0.0,
-            top: 0.0,
-        });
+    let rect = union_rect(runs);
     let body_left = if runs.len() > 1 && is_marker_only(&runs[0].text) {
         runs[1].rect.left
     } else {
@@ -390,13 +622,14 @@ fn finish_line(runs: &[&TextRun]) -> Line {
         bold: runs.first().is_some_and(|run| run.bold),
         color: runs.first().map_or(Rgb::BLACK, |run| run.color),
         body_left,
+        rtl: false,
         objects: runs.iter().map(|run| run.object).collect(),
     }
 }
 
 /// 物理行を段落の行グループへ分ける
 ///
-/// 行送りが文字サイズに見合い、サイズと太さが同じで、左端がそろうときに同じ段落とする
+/// 行送りが文字サイズに見合い、サイズと太さが同じで、行の始まる側の端がそろうときに同じ段落とする
 /// 行頭記号で始まる行は新しい段落にする
 fn group_lines(lines: Vec<Line>) -> Vec<Vec<Line>> {
     let mut groups: Vec<Vec<Line>> = Vec::new();
@@ -426,15 +659,20 @@ fn continues_block(group: &[Line], line: &Line) -> bool {
         return false;
     }
     let first_is_marked = split_marker(&first.text).is_some();
-    let hanging = first_is_marked && (line.rect.left - first.body_left).abs() < ALIGN_TOLERANCE;
-    let aligned = (line.rect.left - first.rect.left).abs() < ALIGN_TOLERANCE;
+    let start = line.start(first.rtl);
+    let first_start = first.start(first.rtl);
+    let first_body = first_start + (first.body_left - first.rect.left);
+    let hanging = first_is_marked && (start - first_body).abs() < ALIGN_TOLERANCE;
+    // 右から左の段落でも、左寄せで組まれていれば左端でそろう
+    let aligned = (start - first_start).abs() < ALIGN_TOLERANCE
+        || (line.rect.left - first.rect.left).abs() < ALIGN_TOLERANCE;
     let follows_second =
-        group.len() > 1 && (line.rect.left - group[1].rect.left).abs() < ALIGN_TOLERANCE;
+        group.len() > 1 && (start - group[1].start(first.rtl)).abs() < ALIGN_TOLERANCE;
     // 1 行目だけ字下げした段落
     let indented_first = group.len() == 1
         && !first_is_marked
-        && line.rect.left < first.rect.left
-        && first.rect.left - line.rect.left < first.size * 4.0;
+        && start < first_start
+        && first_start - start < first.size * 4.0;
     hanging || aligned || follows_second || indented_first
 }
 
@@ -458,17 +696,27 @@ fn finish_block(lines: Vec<Line>, page_height: f32) -> Block {
         Some((marker, body)) => (Some(marker.to_owned()), body.to_owned()),
         None => (None, joined.clone()),
     };
-    let body_left = if marker.is_some() {
-        if lines.len() > 1 && lines[1].rect.left > lines[0].rect.left + 1.0 {
-            lines[1].rect.left
-        } else if lines[0].body_left > lines[0].rect.left + 1.0 {
-            lines[0].body_left
+    let body_left = marker.as_deref().map_or(rect.left, |marker| {
+        let first = &lines[0];
+        let hanging = lines
+            .get(1)
+            .map_or(0.0, |line| line.start(first.rtl) - first.start(first.rtl));
+        let after_marker = first.body_left - first.rect.left;
+        let indent = if hanging > 1.0 {
+            hanging
+        } else if after_marker > 1.0 {
+            after_marker
         } else {
-            lines[0].rect.left + estimate_marker_width(marker.as_deref().unwrap_or(""), size)
-        }
-    } else {
-        rect.left
-    };
+            estimate_marker_width(marker, size)
+        };
+        // 訳文は左から右へ書くので、右から左の段落でも記号を左端に置く
+        let left = if first.rtl {
+            rect.left
+        } else {
+            first.rect.left
+        };
+        left + indent
+    });
     let band = page_height * MARGIN_BAND_RATIO;
     let in_margin_band = rect.top < band || rect.bottom > page_height - band;
     let keep = keep_reason(&body);
@@ -561,8 +809,9 @@ fn normalize_digits(text: &str) -> String {
 
 /// 訳す語があるか
 ///
-/// 日本語の文字が 2 文字以上あるか、英単語が 2 語以上あるか、全部が大文字ではない英単語が 1 語でもあれば訳す
-/// 数字や `_` を含む語 (レジスタ名・数値など) と、途中に大文字を含む語は英単語とみなさない
+/// 大文字・小文字の別が無い文字 (和文・ハングル・アラビア文字・タイ文字など) が 2 文字以上あれば訳す
+/// 大文字・小文字のある文字 (ラテン文字・ギリシャ文字・キリル文字) は、単語が 2 語以上あるか、全部が大文字ではない単語が 1 語でもあれば訳す
+/// 数字や `_` を含む語 (レジスタ名・数値など) と、途中に大文字を含む語は単語とみなさない
 ///
 /// # Arguments
 /// * `text` - 本文
@@ -571,46 +820,108 @@ fn normalize_digits(text: &str) -> String {
 /// * `bool` - 訳す語があれば `true`
 #[must_use]
 pub(crate) fn has_words(text: &str) -> bool {
-    let cjk = text.chars().filter(|&ch| is_cjk(ch)).count();
-    if cjk >= 2 {
+    let uncased = text
+        .chars()
+        .filter(|&ch| is_cjk(ch) || is_uncased_letter(ch))
+        .count();
+    if uncased >= 2 {
         return true;
     }
     let words: Vec<&str> = text
         .split(|ch: char| ch.is_whitespace() || ch == '/')
-        .map(|token| token.trim_matches(|ch: char| ch.is_ascii_punctuation() && ch != '_'))
-        .filter(|token| is_english_word(token))
+        .map(|token| token.trim_matches(is_word_edge))
+        .filter(|token| is_cased_word(token))
         .collect();
     words.len() >= 2 || words.iter().any(|word| !is_all_upper(word))
 }
 
-/// 2 文字以上の英単語か
+/// 大文字・小文字の別が無い文字体系の文字か
 ///
-/// ハイフンで区切った各部分が英字だけで、2 文字目以降が小文字か、全部が大文字なら英単語とみなす
+/// 上付きの `ª` や数式用の英字は、Unicode では小文字か大文字に当たるので含まない
+fn is_uncased_letter(ch: char) -> bool {
+    ch.is_alphabetic() && !ch.is_lowercase() && !ch.is_uppercase()
+}
+
+/// 単語の前後から除く句読点か
+///
+/// `_` は識別子の一部なので除かない
+fn is_word_edge(ch: char) -> bool {
+    (ch.is_ascii_punctuation() && ch != '_') || WORD_EDGES.contains(&ch)
+}
+
+/// 大文字・小文字のある文字体系
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CasedScript {
+    /// ラテン文字 (ベトナム語などの記号付きの文字と合字を含む)
+    Latin,
+    /// ギリシャ文字
+    Greek,
+    /// キリル文字
+    Cyrillic,
+}
+
+impl CasedScript {
+    /// 文字が属する文字体系を返す
+    ///
+    /// 単位や数式だけに使う文字 (`µ`・`ª`・数式用の英字など) は `None` とする
+    fn of(ch: char) -> Option<Self> {
+        if !ch.is_alphabetic() {
+            return None;
+        }
+        match ch {
+            'A'..='Z'
+            | 'a'..='z'
+            | '\u{00C0}'..='\u{024F}'
+            | '\u{1E00}'..='\u{1EFF}'
+            | '\u{FB00}'..='\u{FB06}' => Some(Self::Latin),
+            '\u{0370}'..='\u{03FF}' | '\u{1F00}'..='\u{1FFF}' => Some(Self::Greek),
+            '\u{0400}'..='\u{052F}' => Some(Self::Cyrillic),
+            _ => None,
+        }
+    }
+}
+
+/// 2 文字以上の、大文字・小文字のある文字体系の単語か
+///
+/// ハイフンで区切った各部分が 1 つの文字体系だけで、2 文字目以降が小文字か、全部が大文字なら単語とみなす
+/// 文字体系が混ざる `Δx`・`μm` などは、数式や単位とみなして除く
 ///
 /// # Arguments
 /// * `token` - 前後の句読点を除いた 1 語
 ///
 /// # Returns
-/// * `bool` - 英単語なら `true`
-fn is_english_word(token: &str) -> bool {
-    token.len() >= 2
-        && token.split('-').all(|part| {
-            let mut chars = part.chars();
-            chars.next().is_some_and(|ch| ch.is_ascii_alphabetic())
-                && (chars.clone().all(|ch| ch.is_ascii_lowercase())
-                    || chars.all(|ch| ch.is_ascii_uppercase()))
-        })
+/// * `bool` - 単語なら `true`
+fn is_cased_word(token: &str) -> bool {
+    // 分解形 (NFD) の結合文字は、直前の文字の一部として数えない
+    let letters = || token.chars().filter(|&ch| !is_combining_mark(ch));
+    if letters().count() < 2 {
+        return false;
+    }
+    let Some(script) = letters().next().and_then(CasedScript::of) else {
+        return false;
+    };
+    token.split('-').all(|part| {
+        let mut chars = part.chars().filter(|&ch| !is_combining_mark(ch));
+        chars.clone().next().is_some()
+            && chars.clone().all(|ch| CasedScript::of(ch) == Some(script))
+            && (chars.clone().skip(1).all(char::is_lowercase) || chars.all(char::is_uppercase))
+    })
 }
 
-/// 英字が全部大文字か
+/// 直前の文字に付くダイアクリティカルマークか
+fn is_combining_mark(ch: char) -> bool {
+    matches!(ch, '\u{0300}'..='\u{036F}')
+}
+
+/// 小文字を含まない単語か
 ///
 /// # Arguments
-/// * `word` - 英単語
+/// * `word` - 単語
 ///
 /// # Returns
 /// * `bool` - 小文字を含まなければ `true`
 fn is_all_upper(word: &str) -> bool {
-    !word.chars().any(|ch| ch.is_ascii_lowercase())
+    !word.chars().any(char::is_lowercase)
 }
 
 /// 物理行をつないで 1 段落の文字列にする

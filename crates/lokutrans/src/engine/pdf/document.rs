@@ -346,15 +346,16 @@ impl Reader<'_, '_> {
             g: color.green(),
             b: color.blue(),
         });
-        for (text, rect) in split_glyphs(&glyphs, size) {
+        for piece in split_glyphs(&glyphs, size) {
             self.out.runs.push(TextRun {
-                text,
-                rect,
+                text: piece.text,
+                rect: piece.rect,
                 size,
                 bold,
                 color,
                 object: id,
                 orientation,
+                glyphs: piece.glyphs,
             });
         }
     }

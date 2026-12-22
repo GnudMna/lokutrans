@@ -11,6 +11,7 @@ mod font;
 mod forms;
 mod orient;
 mod outline;
+mod rtl;
 mod typeset;
 
 use std::path::{Path, PathBuf};
