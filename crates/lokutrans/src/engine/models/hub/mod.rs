@@ -357,8 +357,7 @@ fn download_hub_file_inner(
         }
     }
 
-    let (mut file, mut hasher) =
-        open_dest_for_download(dest, resume_from).map_err(DownloadError::Transient)?;
+    let (mut file, mut hasher) = open_dest_for_download(dest, resume_from, job.cancel)?;
     let remaining = job.pinned.size.saturating_sub(resume_from);
     let mut last_emit = Instant::now();
     on_progress(HubFileProgress {

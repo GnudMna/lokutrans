@@ -100,7 +100,8 @@ fn fake_fetch(replies: Vec<Result<PathBuf, Error>>) -> (FetchClient, JoinHandle<
         }
         seen
     });
-    (FetchClient { tx }, handle)
+    let fetch_cancel = Arc::new(AtomicBool::new(false));
+    (FetchClient { tx, fetch_cancel }, handle)
 }
 
 /// 偽の取得スレッドにつないだワーカーを作る

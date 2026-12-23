@@ -191,6 +191,8 @@ impl Controller {
             FilePoll::Idle => {}
             FilePoll::Progress(label) => self.set_status(label, StatusTone::Busy),
             FilePoll::Finished { message, tone } => {
+                // 結果より前に送られた通知を先に反映し、後から結果の表示を上書きさせない
+                self.handle_engine_events();
                 if self.workspace == WorkspaceMode::Settings {
                     self.refresh_checkpoints();
                 }
