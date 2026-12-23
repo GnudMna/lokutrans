@@ -970,3 +970,102 @@ fn multilingual_backend_keeps_en_ja_directions() {
     .expect("ok");
     assert_eq!(output.direction, TranslationDirection::EnJa);
 }
+
+/// 多言語のバックエンドと行単位の推論を持つモックを作る
+fn multilingual_mock() -> MockBackend {
+    let mut backend = MockBackend::new(MockFail::None);
+    backend.granularity = Granularity::Paragraph;
+    backend.multilingual = true;
+    backend
+}
+
+/// 訳し先を固定したときは、訳し先の言語で書かれた行を原文のまま残すこと
+#[test]
+fn fixed_target_keeps_lines_already_in_target() {
+    let french = "Il fait beau aujourd'hui, allons nous promener dans le parc.";
+    let text = format!(
+        "The weather is nice today, so let's go for a walk.\n{french}\nWe will meet again tomorrow morning at the station."
+    );
+    let mut backend = multilingual_mock();
+    let output = infer(&text, DirectionMode::Into(Language::Fr), &mut backend).expect("ok");
+
+    let en_fr = TranslationDirection::between(Language::En, Language::Fr).expect("en-fr");
+    assert_eq!(output.direction, en_fr);
+    assert!(!output.is_mixed());
+    assert_eq!(backend.loaded, vec![en_fr]);
+    assert_eq!(output.text.lines().nth(1), Some(french));
+    assert!(
+        backend
+            .seen_batches
+            .iter()
+            .all(|(_, batch)| batch.iter().all(|line| line != french))
+    );
+}
+
+/// 文書の大半が訳し先の言語でも、ほかの言語の行だけを訳し先へ訳すこと
+#[test]
+fn fixed_target_translates_only_foreign_lines_in_target_document() {
+    let text = "Il fait beau aujourd'hui, allons nous promener dans le parc.
+Il fait très froid ce matin, mais le soleil brille sur la ville.
+The weather is nice today, so let's go for a walk.";
+    let mut backend = multilingual_mock();
+    let output = infer(text, DirectionMode::Into(Language::Fr), &mut backend).expect("ok");
+
+    let en_fr = TranslationDirection::between(Language::En, Language::Fr).expect("en-fr");
+    assert_eq!(output.direction, en_fr);
+    assert_eq!(backend.loaded, vec![en_fr]);
+    // 英文は推定の自信が低くても訳す
+    assert_eq!(backend.seen_batches.len(), 1);
+    assert!(output.text.contains("fr:The weather"));
+}
+
+/// 訳し先が中国語でも、日本語の文書中の漢字だけの行は残さず訳すこと
+#[test]
+fn fixed_target_translates_kanji_only_lines_of_japanese_document() {
+    let mut backend = multilingual_mock();
+    let text = "目次\nこの規則は、社員の就業について定める。";
+    infer(text, DirectionMode::Into(Language::ZhHans), &mut backend).expect("ok");
+    let ja_zh = TranslationDirection::between(Language::Ja, Language::ZhHans).expect("ja-zh");
+    assert_eq!(backend.loaded, vec![ja_zh]);
+    assert_eq!(backend.seen_batches.len(), 2);
+}
+
+/// 全文が訳し先の言語なら、自動の訳し先へ訳すこと
+#[test]
+fn fixed_target_falls_back_when_whole_text_is_in_target() {
+    let mut backend = multilingual_mock();
+    let output = infer(
+        "Il fait beau aujourd'hui, allons nous promener dans le parc.",
+        DirectionMode::Into(Language::Fr),
+        &mut backend,
+    )
+    .expect("ok");
+
+    let fr_ja = TranslationDirection::between(Language::Fr, Language::Ja).expect("fr-ja");
+    assert_eq!(output.direction, fr_ja);
+    assert_eq!(backend.loaded, vec![fr_ja]);
+}
+
+/// 段落の翻訳でも訳し先の言語の段落を残し、進捗は訳す文だけで数えること
+#[test]
+fn segments_path_keeps_segments_already_in_target() {
+    let french = "Il fait beau aujourd'hui, allons nous promener dans le parc.".to_owned();
+    let segments = vec![
+        french.clone(),
+        "The weather is nice today, so let's go for a walk.".to_owned(),
+    ];
+    let mut backend = multilingual_mock();
+    let output = run_segments_path(
+        &segments,
+        DirectionMode::Into(Language::Fr),
+        &Glossary::default(),
+        &AtomicBool::new(false),
+        None,
+        &mut backend,
+    )
+    .expect("ok");
+
+    assert_eq!(output.texts[0], french);
+    assert_ne!(output.texts[1], segments[1]);
+    assert_eq!(backend.progress, vec![(1, 1, 1)]);
+}

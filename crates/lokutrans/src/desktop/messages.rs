@@ -5,8 +5,9 @@ use std::fmt::Write as _;
 use lokutrans::models::{self, ModelFamily};
 use lokutrans::resume::CheckpointInfo;
 use lokutrans::{
-    DEFAULT_BEAM_SIZE, DirectionMode, MAX_BEAM_SIZE, MIN_BEAM_SIZE, TranslationDirection,
-    TranslationOutput, count_long_sentences, resolve_direction_in, resolve_language_in,
+    DEFAULT_BEAM_SIZE, DirectionMode, MAX_BEAM_SIZE, MIN_BEAM_SIZE, TextLayout,
+    TranslationDirection, TranslationOutput, count_long_sentences, resolve_direction_in,
+    resolve_language_in, resolve_lines_into,
 };
 
 use super::status::StatusTone;
@@ -39,12 +40,22 @@ pub(crate) fn auto_detection_hint(
         return None;
     }
     let guess = resolve_language_in(mode, trimmed, multilingual);
-    let mut hint = format!(
-        "判定: {} → {}",
-        guess.language.label(),
-        resolve_direction_in(mode, trimmed, multilingual).label()
-    );
-    if guess.confidence.is_low() {
+    let whole = resolve_direction_in(mode, trimmed, multilingual);
+    let (language, direction) = match mode {
+        // 訳し先の言語の行は残すので、実際に訳す行の方向を出す
+        DirectionMode::Into(target) if multilingual => {
+            let layout = TextLayout::parse_lines(trimmed);
+            let (primary, lines) = resolve_lines_into(target, &layout.sentences(), whole);
+            if lines.iter().any(Option::is_some) && primary != whole {
+                (primary.source_language(), primary)
+            } else {
+                (guess.language, whole)
+            }
+        }
+        _ => (guess.language, whole),
+    };
+    let mut hint = format!("判定: {} → {}", language.label(), direction.label());
+    if guess.confidence.is_low() && language == guess.language {
         hint.push_str(" · 不確か");
     }
     Some(hint)
@@ -439,5 +450,15 @@ mod tests {
     fn history_empty_label_depends_on_recording() {
         assert_eq!(history_empty_label(true), "まだ履歴はありません");
         assert_eq!(history_empty_label(false), "履歴の記録はオフです");
+    }
+
+    /// 訳し先の言語が多い文章では、残さず訳す行の方向をヒントに出すこと
+    #[test]
+    fn detection_hint_follows_translated_lines() {
+        let input = "Il fait beau aujourd'hui, allons nous promener dans le parc.
+Il fait très froid ce matin, mais le soleil brille sur la ville.
+The weather is nice today, so let's go for a walk.";
+        let hint = auto_detection_hint(DirectionMode::Into(Language::Fr), input, true);
+        assert_eq!(hint.as_deref(), Some("判定: 英語 → 英語→フランス語"));
     }
 }

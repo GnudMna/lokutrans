@@ -223,7 +223,8 @@ pub fn translate_pdf(
                 .iter()
                 .map(|block| {
                     if block.translates() {
-                        texts.next()
+                        // 原文のまま残ったブロックは、書き直さずに元の見た目を保つ
+                        texts.next().filter(|text| *text != block.body)
                     } else {
                         None
                     }

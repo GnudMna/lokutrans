@@ -170,17 +170,12 @@ pub fn resolve_sentence_direction_in(
     }
     if multilingual {
         let guess = guess_source_language(sentence);
-        let too_short_for_latin = !guess.language.joins_without_space()
-            && count_latin_words(sentence) < MIN_STANDALONE_ENGLISH_WORDS
-            && sentence
-                .chars()
-                .all(|ch| !ch.is_alphabetic() || ch.is_ascii());
         // 漢字だけの文は英語やフランス語の文ではないので、漢字を使わない言語の方向には従わせない
         let whole = fallback.source_language();
         let foreign_to_whole =
             guess.language.is_chinese() && whole != Language::Ja && !whole.is_chinese();
         let is_weak = guess.confidence.is_low() && !foreign_to_whole;
-        return if is_weak || too_short_for_latin {
+        return if is_weak || is_too_short_for_latin(sentence, guess.language) {
             fallback
         } else {
             direction_for_source(mode, guess.language)
@@ -194,6 +189,74 @@ pub fn resolve_sentence_direction_in(
     } else {
         guess.direction()
     }
+}
+
+/// 訳し先を固定した多言語の翻訳で、主な方向と行ごとの方向を決める
+///
+/// 訳し先の言語で書かれた行は訳さない (`None`)。主な方向は、訳す行に `whole` があれば `whole`、無ければ先頭の訳す行の方向
+/// 全行が訳し先の言語なら何も訳さないことになるので、その場合の扱いは呼び出し側で決める
+///
+/// # Arguments
+/// * `target` - 固定した訳し先
+/// * `lines` - 翻訳の単位の並び
+/// * `whole` - 文書全体の方向
+///
+/// # Returns
+/// * `(TranslationDirection, Vec<Option<TranslationDirection>>)` - 主な方向と、行ごとの方向
+#[must_use]
+pub fn resolve_lines_into(
+    target: Language,
+    lines: &[&str],
+    whole: TranslationDirection,
+) -> (TranslationDirection, Vec<Option<TranslationDirection>>) {
+    let directions: Vec<Option<TranslationDirection>> = lines
+        .iter()
+        .map(|line| direction_into(target, line, whole))
+        .collect();
+    let mut translated = directions.iter().flatten().copied();
+    let first = translated.next().unwrap_or(whole);
+    let primary = if first == whole || translated.any(|direction| direction == whole) {
+        whole
+    } else {
+        first
+    };
+    (primary, directions)
+}
+
+/// 訳し先を固定したときに 1 行を訳す方向を決める。訳さずに残す行は `None`
+///
+/// 自信が低くても推定した言語で決める (普通の英文も自信が低くなりやすく、文書全体の言語とみなすと訳し残す)
+/// 語数の少ないラテン文字の文と、日本語・中国語の文書中の漢字だけの文は、文書全体の言語で書かれたとみなす
+fn direction_into(
+    target: Language,
+    line: &str,
+    fallback: TranslationDirection,
+) -> Option<TranslationDirection> {
+    let guess = guess_source_language(line);
+    let whole = fallback.source_language();
+    let is_low = guess.confidence.is_low();
+    let follows_whole = is_too_short_for_latin(line, guess.language)
+        || (is_low && guess.language.is_chinese() && (whole == Language::Ja || whole.is_chinese()));
+    let written = if follows_whole { whole } else { guess.language };
+    if written == target {
+        return None;
+    }
+    // 推定の根拠が弱いときは、文書全体が訳し先以外の言語ならその方向に従う
+    let inherits = follows_whole || (is_low && !written.is_chinese() && whole != target);
+    if inherits {
+        Some(fallback)
+    } else {
+        TranslationDirection::between(written, target)
+    }
+}
+
+/// 語数が少なく、言語を判定する根拠にならないラテン文字の文か
+fn is_too_short_for_latin(sentence: &str, guessed: Language) -> bool {
+    !guessed.joins_without_space()
+        && count_latin_words(sentence) < MIN_STANDALONE_ENGLISH_WORDS
+        && sentence
+            .chars()
+            .all(|ch| !ch.is_alphabetic() || ch.is_ascii())
 }
 
 /// 英字を含む語の数を数える

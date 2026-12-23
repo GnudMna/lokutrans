@@ -2,7 +2,7 @@
 //!
 //! モデル読み込みと 1 バッチの推論は `InferenceBackend` に任せ、経路だけを持つ
 //! 改行・空行・行頭記号は `TextLayout` で保ち、取り消しはバッチの合間で見る (推論の途中で止められる裏側は推論中も見る)
-//! 自動判定は文ごとに行い、方向ごとにまとめて訳す
+//! 自動判定は文ごとに行い、方向ごとにまとめて訳す。訳し先の言語で書かれた文は訳さずに残す
 //! 長い文は `SegmentPlan` で節に分けて訳し、文ごとにまとめ直す
 
 use std::sync::atomic::AtomicBool;
@@ -12,7 +12,8 @@ use super::super::{
     SegmentsOutput, TRANSLATE_SPLIT_TOKENS, TranslationOutput, is_cancel_requested,
 };
 use crate::detect::{
-    DirectionMode, TranslationDirection, resolve_direction_in, resolve_sentence_direction_in,
+    DirectionMode, TranslationDirection, resolve_direction_in, resolve_lines_into,
+    resolve_sentence_direction_in,
 };
 use crate::error::{Error, TranslateError};
 use crate::glossary::{Glossary, GlossaryRestore};
@@ -250,6 +251,7 @@ pub(super) trait InferenceBackend {
 ///
 /// 自動判定は文ごとに行い、方向ごとにまとめて訳す
 /// 判定の根拠が弱い文は文書全体の方向に従う。用語集も文ごとの方向で退避・復元する
+/// 訳し先だけを固定したときは、ほかに訳す文があれば、訳し先の言語で書かれた文を原文のまま残す
 /// 方向が混在するときは、モデルの入れ替えを減らすため文書全体の方向を最後に訳す
 /// モデル読み込みと 1 バッチの推論は `backend` に任せる
 ///
@@ -291,7 +293,7 @@ pub(super) fn run_inference_path(
     let primary = plan.primary;
 
     let order = plan.order();
-    let mut parts = vec![String::new(); sentences.len()];
+    let mut parts = plan.initial_parts(&sentences);
     let mut truncated_sentences = 0_usize;
     for &direction in &order {
         let indices = plan.indices(direction);
@@ -375,7 +377,8 @@ pub(super) fn run_segments_path(
     );
     let primary = plan.primary;
 
-    let mut parts = vec![String::new(); sentences.len()];
+    let mut parts = plan.initial_parts(&sentences);
+    let total = plan.translated_count();
     let mut truncated_sentences = 0_usize;
     let mut offset = 0_usize;
     for direction in plan.order() {
@@ -390,7 +393,7 @@ pub(super) fn run_segments_path(
         let mut shifted = ProgressOffset {
             inner: &mut *backend,
             offset,
-            total: sentences.len(),
+            total,
         };
         let (translated, truncated) =
             translate_group(direction, &group, glossary, cancel, resume, &mut shifted)?;
@@ -419,8 +422,10 @@ pub(super) fn run_segments_path(
 struct DirectionPlan {
     /// 主な方向。どの文も文書全体の方向と違うときは、先頭の文の方向
     primary: TranslationDirection,
-    /// 文ごとの方向 (文の並びと同じ順)
+    /// 文ごとの方向 (文の並びと同じ順)。残す文は主な方向
     directions: Vec<TranslationDirection>,
+    /// 訳さずに原文を残す文か (文の並びと同じ順)
+    kept: Vec<bool>,
 }
 
 impl DirectionPlan {
@@ -436,6 +441,23 @@ impl DirectionPlan {
     /// * `DirectionPlan` - 主な方向と文ごとの方向
     fn new(mode: DirectionMode, whole_text: &str, sentences: &[&str], multilingual: bool) -> Self {
         let whole = resolve_direction_in(mode, whole_text, multilingual);
+        // 全文が訳し先の言語なら、残すと何も訳さないので自動の訳し先で訳す
+        if let DirectionMode::Into(target) = mode
+            && multilingual
+            && let (primary, into) = resolve_lines_into(target, sentences, whole)
+            && into.iter().any(Option::is_some)
+        {
+            // 残す文は訳し先の言語なので、行の結合では主な方向と同じ扱いにする
+            let (directions, kept) = into
+                .into_iter()
+                .map(|own| (own.unwrap_or(primary), own.is_none()))
+                .unzip();
+            return Self {
+                primary,
+                directions,
+                kept,
+            };
+        }
         let directions: Vec<TranslationDirection> = sentences
             .iter()
             .map(|sentence| resolve_sentence_direction_in(mode, sentence, whole, multilingual))
@@ -447,8 +469,29 @@ impl DirectionPlan {
         };
         Self {
             primary,
+            kept: vec![false; directions.len()],
             directions,
         }
+    }
+
+    /// 訳の並びの初期値を返す。残す文は原文、訳す文は空
+    fn initial_parts(&self, sentences: &[&str]) -> Vec<String> {
+        sentences
+            .iter()
+            .zip(&self.kept)
+            .map(|(sentence, &keep)| {
+                if keep {
+                    (*sentence).to_owned()
+                } else {
+                    String::new()
+                }
+            })
+            .collect()
+    }
+
+    /// 訳す文の数を返す
+    fn translated_count(&self) -> usize {
+        self.kept.iter().filter(|&&keep| !keep).count()
     }
 
     /// 方向ごとに訳す順序を返す
@@ -456,8 +499,8 @@ impl DirectionPlan {
     /// 文に現れる方向を現れた順に並べ、モデルの入れ替えを減らすため主な方向を最後にする
     fn order(&self) -> Vec<TranslationDirection> {
         let mut order: Vec<TranslationDirection> = Vec::new();
-        for direction in &self.directions {
-            if *direction != self.primary && !order.contains(direction) {
+        for (direction, &keep) in self.directions.iter().zip(&self.kept) {
+            if !keep && *direction != self.primary && !order.contains(direction) {
                 order.push(*direction);
             }
         }
@@ -469,8 +512,9 @@ impl DirectionPlan {
     fn indices(&self, direction: TranslationDirection) -> Vec<usize> {
         self.directions
             .iter()
+            .zip(&self.kept)
             .enumerate()
-            .filter_map(|(index, own)| (*own == direction).then_some(index))
+            .filter_map(|(index, (own, &keep))| (!keep && *own == direction).then_some(index))
             .collect()
     }
 }
