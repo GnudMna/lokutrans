@@ -146,6 +146,76 @@ fn leftover_ignores_case_and_keeps_boundary() {
     );
 }
 
+/// ASCII 以外の文字で書く語も単語の途中を置き換えないこと
+///
+/// 分解形のアクセントやデーヴァナーガリーの結合文字も語の一部とする
+#[test]
+fn non_ascii_word_uses_word_boundary() {
+    for (term, text) in [
+        ("кот", "который скот кот2"),
+        ("cole", "école"),
+        ("cole", "e\u{301}cole"),
+        ("cafe", "cafe\u{301}"),
+        ("ελ", "Ελλάδα"),
+        ("क", "क्या"),
+        ("한국", "대한국"),
+        ("كتاب", "الكتاب"),
+    ] {
+        let book = glossary(&[(term, "x", GlossaryScope::EnJa)]);
+        let (_, restore) = book.protect(text, TranslationDirection::EnJa);
+        assert_eq!(restore.count(), 0, "{term} / {text}");
+    }
+}
+
+/// 単語として現れる語句と、空白で区切らない言語の語句は当てること
+///
+/// 韓国語の助詞や、後ろに続く日本語は別の語とみなす
+#[test]
+fn term_matches_at_word_boundary_in_any_script() {
+    for (term, text) in [
+        ("кот", "Это кот."),
+        ("école", "l'école"),
+        ("한국", "한국에서"),
+        ("API", "APIを使う"),
+        ("API", "API를"),
+        ("ไทย", "ภาษาไทย"),
+        ("東京", "東京都"),
+    ] {
+        let book = glossary(&[(term, "x", GlossaryScope::EnJa)]);
+        let (_, restore) = book.protect(text, TranslationDirection::EnJa);
+        assert_eq!(restore.count(), 1, "{term} / {text}");
+    }
+}
+
+/// ASCII 以外の文字も大文字小文字を区別せずに照合し、戻せること
+///
+/// 大文字と小文字でバイト長が違う文字も扱う
+#[test]
+fn non_ascii_term_ignores_case() {
+    for (term, text) in [
+        ("Кот", "кот КОТ"),
+        ("école", "École ÉCOLE"),
+        ("οδός", "ΟΔΌΣ οδόσ"),
+        ("ß", "ẞ ß"),
+        ("k", "\u{212a} K"),
+    ] {
+        let book = glossary(&[(term, "x", GlossaryScope::EnJa)]);
+        let (protected, restore) = book.protect(text, TranslationDirection::EnJa);
+        assert_eq!(restore.count(), 2, "{term} / {text}");
+        assert_eq!(protected, format!("{} {}", ph(0), ph(1)));
+        // 残った元語句の戻しも同じ照合にする
+        assert_eq!(restore.apply(text), "x x", "{term} / {text}");
+    }
+}
+
+/// 大文字小文字だけ違う語句は ASCII 以外でも上書きすること
+#[test]
+fn add_overwrites_non_ascii_case_variant() {
+    let mut book = Glossary::default();
+    assert_eq!(book.add("Кот", "a", GlossaryScope::EnJa), Ok(true));
+    assert_eq!(book.add("кот", "b", GlossaryScope::EnJa), Ok(false));
+}
+
 /// 日本語は部分一致すること
 #[test]
 fn japanese_term_matches_substring() {

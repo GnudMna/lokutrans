@@ -1,15 +1,17 @@
 //! 固有名詞などの用語集
 //!
 //! 翻訳前に元の語句をプレースホルダへ退避し、翻訳後に指定した訳へ戻す
-//! 長い語句を先に当て、ラテン語は単語境界、日本語は部分一致で探す
+//! 長い語句を先に当て、語を空白で区切る言語は単語境界、日本語・中国語・タイ語などは部分一致で探す
 //! プレースホルダは架空の固有名詞 (`Zxqa` など) にする。モデルが訳さずに写しやすい
 //! 用語ごとに元の言語と訳の言語を持ち、その組 (両方向なら逆の組も) で訳すときだけ使う
 
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use unicode_general_category::{GeneralCategory, get_general_category};
 
-use crate::detect::{Language, TranslationDirection};
+use crate::detect::{Language, TranslationDirection, is_hangul};
+use crate::engine::pdf::is_unspaced;
 use crate::error::Error;
 use crate::paths;
 
@@ -396,7 +398,7 @@ impl Glossary {
         if let Some(existing) = self
             .entries
             .iter_mut()
-            .find(|item| item.key() == key && item.source.eq_ignore_ascii_case(&entry.source))
+            .find(|item| item.key() == key && same_term(&item.source, &entry.source))
         {
             *existing = entry;
             return Ok(false);
@@ -723,35 +725,34 @@ fn protect_text(
     ranked.sort_by_cached_key(|(find, _, is_both)| {
         (
             std::cmp::Reverse(find.chars().count()),
-            find.to_ascii_lowercase(),
+            folded(find),
             *is_both,
         )
     });
     // 同じ語句 (大文字小文字違いを含む) は先頭の 1 件だけ残す
-    ranked.dedup_by(|a, b| a.0.eq_ignore_ascii_case(b.0));
+    ranked.dedup_by(|a, b| same_term(a.0, b.0));
     let pairs: Vec<(&str, &str)> = ranked
         .into_iter()
         .map(|(find, replace, _)| (find, replace))
         .collect();
 
-    // ASCII の小文字化はバイト位置を変えないので、位置は原文にそのまま使える
-    let lower = text.to_ascii_lowercase();
     let mut used = vec![false; text.len()];
     let mut spans = Vec::new();
     for (find, replace) in pairs {
-        let needle = find.to_ascii_lowercase();
-        let mut search = 0;
-        while let Some(rel) = lower[search..].find(&needle) {
-            let start = search + rel;
-            let end = start + needle.len();
-            if !range_free(&used, start, end) || !at_word_boundary(text, start, end) {
+        let needle = folded(find);
+        let mut start = 0;
+        while start < text.len() {
+            let end = match_len(&text[start..], &needle)
+                .map(|len| start + len)
+                .filter(|&end| range_free(&used, start, end) && at_word_boundary(text, start, end));
+            if let Some(end) = end {
+                mark_used(&mut used, start, end);
+                spans.push((start, end, replace));
+                start = end;
+            } else {
                 // 1 バイトずつ進めると多バイト文字の途中を指して panic するため 1 文字進める
-                search = start + char_len_at(text, start);
-                continue;
+                start += char_len_at(text, start);
             }
-            mark_used(&mut used, start, end);
-            spans.push((start, end, replace));
-            search = end;
         }
     }
     spans.sort_by_key(|(start, _, _)| *start);
@@ -790,8 +791,22 @@ fn mark_used(used: &mut [bool], start: usize, end: usize) {
     }
 }
 
+/// 前の文字に付く結合文字 (アクセント記号・母音記号など) か
+fn is_mark(ch: char) -> bool {
+    matches!(
+        get_general_category(ch),
+        GeneralCategory::NonspacingMark
+            | GeneralCategory::SpacingMark
+            | GeneralCategory::EnclosingMark
+    )
+}
+
+/// 空白で区切る語を作る文字か
+///
+/// 日本語・中国語・タイ語などは語を空白で区切らないので含めない
+/// ハングルは助詞が語の後ろに付くので別に扱う (`at_word_boundary`)
 fn is_word_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric() || ch == '_'
+    ch == '_' || (ch.is_alphanumeric() && !is_unspaced(ch) && !is_hangul(ch))
 }
 
 /// `pos` にある文字のバイト長
@@ -799,7 +814,41 @@ fn char_len_at(text: &str, pos: usize) -> usize {
     text[pos..].chars().next().map_or(1, char::len_utf8)
 }
 
-/// 語句を ASCII の大文字小文字を区別せず、単語境界を守って訳へ置き換える
+/// 大文字小文字を揃えた文字を返す
+///
+/// 小文字が複数の文字になるもの (`İ`) はそのまま返す。ギリシャ語の語末形 `ς` は `σ` に揃える
+fn fold(ch: char) -> char {
+    let mut lower = ch.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some('ς'), None) => 'σ',
+        (Some(single), None) => single,
+        _ => ch,
+    }
+}
+
+fn folded(term: &str) -> String {
+    term.chars().map(fold).collect()
+}
+
+/// 大文字小文字だけが違う同じ語句か
+fn same_term(left: &str, right: &str) -> bool {
+    left.chars().map(fold).eq(right.chars().map(fold))
+}
+
+/// `text` の先頭が `needle` (`folded` 済み) に一致すれば、一致した `text` 側のバイト長を返す
+///
+/// 大文字と小文字でバイト長が違う文字があるため、`needle` の長さは使えない
+fn match_len(text: &str, needle: &str) -> Option<usize> {
+    let mut chars = text.chars();
+    for expected in needle.chars() {
+        if fold(chars.next()?) != expected {
+            return None;
+        }
+    }
+    Some(text.len() - chars.as_str().len())
+}
+
+/// 語句を大文字小文字を区別せず、単語境界を守って訳へ置き換える
 ///
 /// 一度の走査で置き換えるので、置き換えた訳が別の語句に当たることはない
 /// 同じ位置に複数が当たるときは `terms` の先頭側を使う
@@ -811,22 +860,18 @@ fn char_len_at(text: &str, pos: usize) -> usize {
 /// # Returns
 /// * `String` - 置き換え後の文
 fn replace_terms(text: &str, terms: &[(&str, &str)]) -> String {
-    let lower = text.to_ascii_lowercase();
-    let needles: Vec<String> = terms
-        .iter()
-        .map(|(find, _)| find.to_ascii_lowercase())
-        .collect();
+    let needles: Vec<String> = terms.iter().map(|(find, _)| folded(find)).collect();
     let mut out = String::with_capacity(text.len());
     let mut pos = 0;
     while pos < text.len() {
-        let hit = needles.iter().enumerate().find(|(_, needle)| {
-            !needle.is_empty()
-                && lower[pos..].starts_with(needle.as_str())
-                && at_word_boundary(text, pos, pos + needle.len())
+        let hit = needles.iter().enumerate().find_map(|(index, needle)| {
+            match_len(&text[pos..], needle)
+                .filter(|&len| len > 0 && at_word_boundary(text, pos, pos + len))
+                .map(|len| (index, len))
         });
-        if let Some((index, needle)) = hit {
+        if let Some((index, len)) = hit {
             out.push_str(terms[index].1);
-            pos += needle.len();
+            pos += len;
         } else {
             let next = pos + char_len_at(text, pos);
             out.push_str(&text[pos..next]);
@@ -838,14 +883,24 @@ fn replace_terms(text: &str, terms: &[(&str, &str)]) -> String {
 
 /// `start..end` の語句が前後の単語の一部になっていないか
 ///
-/// 語句の端が英数字か `_` のときだけ、その側の隣を調べる
+/// 語句の端が単語を作る文字 (英数字・キリル文字など) か `_` のときだけ、その側の隣を調べる
+/// ハングルは助詞を許すため前側だけを調べる
 /// 日本語や記号で終わる語句は隣が何であっても当てる
+/// 結合文字は直前の文字の一部とみなす
 fn at_word_boundary(text: &str, start: usize, end: usize) -> bool {
     let term = &text[start..end];
-    let head_free = !term.chars().next().is_some_and(is_word_char)
-        || !text[..start].chars().next_back().is_some_and(is_word_char);
-    let tail_free = !term.chars().next_back().is_some_and(is_word_char)
-        || !text[end..].chars().next().is_some_and(is_word_char);
+    let previous = text[..start].chars().rev().find(|&ch| !is_mark(ch));
+    let head_free = match term.chars().next() {
+        Some(first) if is_hangul(first) => !previous.is_some_and(is_hangul),
+        Some(first) if is_word_char(first) => !previous.is_some_and(is_word_char),
+        _ => true,
+    };
+    let last = term.chars().rev().find(|&ch| !is_mark(ch));
+    let tail_free = !last.is_some_and(is_word_char)
+        || !text[end..]
+            .chars()
+            .next()
+            .is_some_and(|ch| is_word_char(ch) || is_mark(ch));
     head_free && tail_free
 }
 

@@ -2007,6 +2007,7 @@ dependencies = [
  "toml",
  "tray-icon",
  "ts-rs",
+ "unicode-general-category",
  "ureq",
  "whatlang",
  "windows",

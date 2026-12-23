@@ -56,6 +56,7 @@ tao.workspace = true
 tauri-winrt-notification.workspace = true
 thiserror.workspace = true
 toml.workspace = true
+unicode-general-category.workspace = true
 tray-icon.workspace = true
 ureq.workspace = true
 whatlang.workspace = true

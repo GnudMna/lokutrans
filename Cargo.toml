@@ -55,6 +55,8 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 ts-rs = "12.0.1"
+# 用語集の単語境界で結合文字を見分ける (既に allsorts が使う)
+unicode-general-category = "1.1.0"
 # ウィンドウとイベントループ。トレイ・ホットキーは tray-icon / global-hotkey を使う
 tao = { version = "0.38.0", default-features = false, features = ["rwh_06"] }
 tauri-winrt-notification = "0.8.1"
