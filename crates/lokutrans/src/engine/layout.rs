@@ -7,7 +7,8 @@ use crate::detect::{TranslationDirection, is_hangul};
 use crate::engine::hyphen;
 use crate::engine::pdf::{is_japanese_or_chinese, is_unspaced, joins_without_space};
 use crate::sentence::{
-    is_closer, is_digit, is_ender, join_directed_translations, split_sentences, starts_lowercase,
+    continues_after_quote, is_closer, is_digit, is_ender, join_directed_translations,
+    split_sentences, starts_lowercase,
 };
 
 // ======================================================================
@@ -78,6 +79,7 @@ impl TextLayout {
     /// * 行末が読点・カンマ
     /// * 文末記号で終わらない行に、小文字始まりの行が続く
     /// * 文末記号で終わらず、段落の最長行に近い幅まで満ちた行に次の行が続く (PDF のコピーなど)
+    /// * 同じ幅まで満ちた行が閉じ記号で終わり、字下げのない次の行が `と` などで始まる
     ///
     /// 行末の単語区切りのハイフン (`trans-` / `lation`) は取り除いてつなぐ
     /// 行末に空白が 2 つ以上あり次の行が続くときは、結合せず、行末の空白 2 つを訳文に残す
@@ -380,6 +382,7 @@ fn has_translatable_text(content: &str) -> bool {
 /// # Returns
 /// * `bool` - 続いていれば `true`
 fn continues_on_next_line(current: &str, next: &str, current_is_full: bool) -> bool {
+    let indented = next.starts_with(char::is_whitespace);
     let next = next.trim_start();
     if !has_translatable_text(next) || list_marker_len(next).is_some() {
         return false;
@@ -390,7 +393,10 @@ fn continues_on_next_line(current: &str, next: &str, current_is_full: bool) -> b
     if CONTINUATION_ENDERS.contains(&last) {
         return true;
     }
-    if ends_sentence(current) || last == ':' || last == '：' {
+    // `「…。」` のあとに `と` などが続く行は、文末記号があっても文の途中
+    // 字下げされた行は新しい段落とみなす
+    let quoted = !indented && is_closer(last) && continues_after_quote(next);
+    if (ends_sentence(current) && !quoted) || last == ':' || last == '：' {
         return false;
     }
     current_is_full || next.starts_with(starts_lowercase)
@@ -515,6 +521,22 @@ fn is_spaced_letter(ch: char) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 閉じ括弧で折り返し、次の行が引用を受ける語なら 1 文につなぐこと
+    #[test]
+    fn joins_quotative_wrapped_after_closer() {
+        let first = "会議が終わったあとで部長は「今日はもう帰ってよい。」";
+        let layout = TextLayout::parse(&format!("{first}\nと静かに言った。"));
+        assert_eq!(layout.sentences(), vec![format!("{first}と静かに言った。")]);
+        // 折り返し幅に満たない行、引用を受けない語で始まる行、字下げされた行はつながない
+        for text in [
+            "「はい。」\nところで、次の件です。".to_owned(),
+            format!("{first}\n続けて資料を配った。"),
+            format!("{first}\n　ところが、次の日は違った。"),
+        ] {
+            assert_eq!(TextLayout::parse(&text).sentences().len(), 2, "{text}");
+        }
+    }
 
     /// タグ付きの訳を返す (行構成の戻し方だけを見る)
     fn fake_translate(layout: &TextLayout) -> Vec<String> {

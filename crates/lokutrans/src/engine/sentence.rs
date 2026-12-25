@@ -2,6 +2,7 @@
 //!
 //! 句点・ピリオドで文を分け、翻訳後は方向に応じた区切りで結合する
 //! 英語は略語・URL・省略記号・小数点では切らない
+//! 日本語は閉じ括弧の直後に引用を受ける語が続けば切らない
 
 use crate::detect::TranslationDirection;
 
@@ -11,6 +12,11 @@ const JA_ENDERS: [char; 4] = ['。', '．', '！', '？'];
 const EN_ENDERS: [char; 3] = ['.', '!', '?'];
 /// 文末のあとに文へ含める閉じ記号
 const CLOSERS: [char; 10] = ['"', '\'', '”', '’', '」', '』', ')', ']', '）', '】'];
+
+/// 閉じ記号の直後にあれば、引用を受けて文が続くとみなす語
+///
+/// `は` `が` `で` などは、`はい` `でも` のような文頭の語と紛れるので含めない
+const QUOTATIVES: [&str; 6] = ["と", "って", "など", "なんて", "の", "を"];
 
 /// 略語判定でトークン先頭から落とす開き括弧・引用符
 ///
@@ -293,11 +299,17 @@ fn absorb_closers(text: &str, mut pos: usize) -> usize {
     pos
 }
 
+/// 閉じ記号の後ろが、引用を受ける語で始まるか
+pub(crate) fn continues_after_quote(rest: &str) -> bool {
+    QUOTATIVES.iter().any(|word| rest.starts_with(word))
+}
+
 /// 句点・ピリオドなどで文に分割する
 ///
 /// 空の入力は空の配列を返す
 /// 文末記号が無い場合は全体を 1 文とする
 /// 略語・URL・省略記号・小数点のピリオドでは切らない
+/// 閉じ記号の直後に `と` などが続く引用でも切らない
 ///
 /// # Arguments
 /// * `text` - 分割する入力
@@ -322,7 +334,11 @@ pub fn split_sentences(text: &str) -> Vec<&str> {
             continue;
         }
 
-        let next = absorb_closers(text, idx + ch.len_utf8());
+        let after = idx + ch.len_utf8();
+        let next = absorb_closers(text, after);
+        if next > after && continues_after_quote(&text[next..]) {
+            continue;
+        }
         let piece = text[start..next].trim();
         if !piece.is_empty() {
             result.push(piece);
@@ -667,6 +683,29 @@ mod tests {
             split_sentences("「猫です。」次の文です。"),
             vec!["「猫です。」", "次の文です。"]
         );
+    }
+
+    /// 閉じ括弧の直後に引用を受ける語が続くときは分割しないこと
+    #[test]
+    fn does_not_split_before_quotative_after_closer() {
+        for text in [
+            "「そうです。」と彼は言った。",
+            "「行くの？」って聞かれた。",
+            "『走れ！』という声がした。",
+            "“無理です。”と断った。",
+            "（予定です。）とのことです。",
+            "「帰れ。」などと言われた。",
+            "「まさか。」なんて思わなかった。",
+            "「ありがとう。」の一言が嬉しい。",
+            "「やめて。」を繰り返した。",
+        ] {
+            assert_eq!(split_sentences(text), vec![text], "{text}");
+        }
+        // 閉じ括弧がないか、間に空白があれば分割する
+        for text in ["そうです。と彼は言った。", "「そうです。」 と彼は言った。"]
+        {
+            assert_eq!(split_sentences(text).len(), 2, "{text}");
+        }
     }
 
     /// 空文字は空の配列になること
