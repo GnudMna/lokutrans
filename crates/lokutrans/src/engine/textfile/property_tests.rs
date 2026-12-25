@@ -16,11 +16,12 @@ use super::{TextFormat, encoding, inline};
 /// 1 つの性質あたりの試行数
 const CASES: u32 = 256;
 /// Markdown・字幕・URL の記法に当たりやすい断片
-const FRAGMENTS: [&str; 48] = [
+const FRAGMENTS: [&str; 49] = [
     "# ",
     "## ",
     "```",
     "~~~",
+    "- ```",
     "`",
     "``",
     "[",

@@ -23,6 +23,8 @@ const MAX_BLOCK_INDENT: usize = 3;
 const CODE_INDENT: usize = 4;
 /// フェンスの最小の長さ
 const MIN_FENCE: usize = 3;
+/// 箇条書きの記号のあとに許す空白の上限 (これを超えると項目の中の字下げコードブロック)
+const MAX_MARKER_PADDING: usize = 4;
 /// HTML ブロックとして訳さずに残すタグ
 const BLOCK_TAGS: &[&str] = &[
     "address",
@@ -113,6 +115,26 @@ enum Block {
     Text(Vec<Part>),
     /// 字幕のキューの本文。空行を含められないため、対訳でも空行を挟まない
     Cue(Vec<Part>),
+}
+
+/// コードフェンスを囲むまとまり
+#[derive(Debug, Clone, Copy)]
+enum Container {
+    /// 引用 (`>`)
+    Quote,
+    /// 箇条書きの項目。値は本文を始める字下げの幅
+    Item(usize),
+}
+
+/// コードフェンスの開始行
+#[derive(Debug, Clone)]
+struct Fence {
+    /// 記号 (バッククォートかチルダ)
+    byte: u8,
+    /// 記号の並びの長さ
+    length: usize,
+    /// 開始行で記号の前にある引用と箇条書き (外側から順)
+    containers: Vec<Container>,
 }
 
 /// 出力の書き方
@@ -383,7 +405,7 @@ impl Scanner<'_> {
     /// 段落の途中で別のまとまりが始まる行か
     fn starts_other_block(&self, index: usize) -> bool {
         let line = self.lines[index];
-        fence_open(line).is_some()
+        fence_open(line, self.in_list).is_some()
             || html_block_start(line)
             || is_atx_heading(line)
             || self.is_table_start(index)
@@ -407,11 +429,8 @@ impl Scanner<'_> {
         {
             return Some(end);
         }
-        if let Some((byte, length)) = fence_open(line) {
-            let close = self.lines[index + 1..]
-                .iter()
-                .position(|candidate| is_fence_close(candidate, byte, length));
-            return Some(close.map_or(self.lines.len(), |offset| index + 1 + offset + 1));
+        if let Some(fence) = fence_open(line, self.in_list) {
+            return Some(self.fence_end(index, &fence));
         }
         if html_block_start(line) {
             return Some(self.html_block_end(index));
@@ -424,6 +443,21 @@ impl Scanner<'_> {
             return Some(index + 1);
         }
         None
+    }
+
+    /// コードブロックの終わりの位置を返す
+    ///
+    /// 閉じフェンスの行まで。引用や箇条書きの記号と同じ行で始まるときは、その外へ出る行の手前でも終える
+    fn fence_end(&self, index: usize, fence: &Fence) -> usize {
+        for (end, line) in self.lines.iter().enumerate().skip(index + 1) {
+            let Some(content) = strip_containers(line, &fence.containers) else {
+                return end;
+            };
+            if is_fence_close(content, fence) {
+                return end + 1;
+            }
+        }
+        self.lines.len()
     }
 
     /// 先頭のフロントマターの終わりの位置を返す
@@ -602,9 +636,86 @@ fn is_atx_heading(line: &str) -> bool {
             .is_none_or(char::is_whitespace)
 }
 
-/// コードフェンスの開始行なら (記号, 長さ) を返す
-fn fence_open(line: &str) -> Option<(u8, usize)> {
+/// 行頭の引用の記号 (`>` と直後の空白 1 つ) を除いた残りを返す。引用の行でなければ `None`
+fn strip_quote_marker(line: &str) -> Option<&str> {
     let trimmed = line.trim_start();
+    if indent_width(line) > MAX_BLOCK_INDENT {
+        return None;
+    }
+    let rest = trimmed.strip_prefix('>')?;
+    Some(rest.strip_prefix([' ', '\t']).unwrap_or(rest))
+}
+
+/// 行頭の箇条書きの記号を除いた残りと、本文を始める字下げの幅を返す
+///
+/// 箇条書きでないか、記号のあとの空白が `MAX_MARKER_PADDING` を超える場合は `None`
+fn strip_list_marker(line: &str) -> Option<(&str, usize)> {
+    let trimmed = line.trim_start();
+    if !is_list_item(trimmed) {
+        return None;
+    }
+    let after = &trimmed.trim_start_matches(|ch: char| ch.is_ascii_digit())[1..];
+    let content = after.trim_start();
+    if after.len() - content.len() > MAX_MARKER_PADDING {
+        return None;
+    }
+    let width = indent_width(line) + trimmed.len() - content.len();
+    Some((content, width))
+}
+
+/// 開始行と同じまとまりの中の行なら、引用の記号と字下げを除いた残りを返す
+///
+/// まとまりの外へ出る行は `None`。空行は箇条書きを終えないが、引用は終える
+fn strip_containers<'a>(line: &'a str, containers: &[Container]) -> Option<&'a str> {
+    containers
+        .iter()
+        .try_fold(line, |rest, container| match *container {
+            Container::Quote => strip_quote_marker(rest),
+            Container::Item(width) => {
+                if rest.trim().is_empty() {
+                    Some("")
+                } else {
+                    (indent_width(rest) >= width).then(|| strip_indent(rest, width))
+                }
+            }
+        })
+}
+
+/// 先頭の空白を `width` の幅だけ除く
+fn strip_indent(line: &str, width: usize) -> &str {
+    let mut removed = 0;
+    line.trim_start_matches(|ch: char| {
+        let strip = removed < width && ch.is_whitespace();
+        if strip {
+            removed += if ch == '\t' { CODE_INDENT } else { 1 };
+        }
+        strip
+    })
+}
+
+/// コードフェンスの開始行なら、その内容を返す
+///
+/// `in_list` が真なら、項目の続きとして深く字下げした引用も認める
+fn fence_open(line: &str, in_list: bool) -> Option<Fence> {
+    let mut rest = line;
+    let mut containers = Vec::new();
+    let indent = indent_width(line);
+    if in_list && indent > MAX_BLOCK_INDENT && line.trim_start().starts_with('>') {
+        containers.push(Container::Item(indent));
+        rest = line.trim_start();
+    }
+    loop {
+        if let Some(content) = strip_quote_marker(rest) {
+            containers.push(Container::Quote);
+            rest = content;
+        } else if let Some((content, width)) = strip_list_marker(rest) {
+            containers.push(Container::Item(width));
+            rest = content;
+        } else {
+            break;
+        }
+    }
+    let trimmed = rest.trim_start();
     let byte = *trimmed.as_bytes().first()?;
     if byte != b'`' && byte != b'~' {
         return None;
@@ -617,13 +728,17 @@ fn fence_open(line: &str) -> Option<(u8, usize)> {
     if byte == b'`' && trimmed[length..].contains('`') {
         return None;
     }
-    Some((byte, length))
+    Some(Fence {
+        byte,
+        length,
+        containers,
+    })
 }
 
 /// コードフェンスの終了行か (開始と同じ記号で、同じ長さ以上、ほかに文字が無い)
-fn is_fence_close(line: &str, byte: u8, length: usize) -> bool {
+fn is_fence_close(line: &str, fence: &Fence) -> bool {
     let trimmed = line.trim();
-    trimmed.len() >= length && trimmed.bytes().all(|b| b == byte)
+    trimmed.len() >= fence.length && trimmed.bytes().all(|b| b == fence.byte)
 }
 
 /// 訳さずに残す HTML ブロックの開始行か

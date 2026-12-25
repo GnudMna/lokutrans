@@ -72,6 +72,80 @@ fn markdown_keeps_fenced_code() {
     assert_eq!(markdown("``` not a `fence`").segments().len(), 1);
 }
 
+/// 箇条書きの記号と同じ行から始まるコードブロックは、閉じフェンスまで訳さずに残すこと
+#[test]
+fn markdown_keeps_fenced_code_opened_on_list_marker_line() {
+    for marker in ["- ", "* ", "+ ", "1. ", "12) ", "- - "] {
+        let pad = " ".repeat(marker.len());
+        let code = format!("{marker}```sh\n{pad}echo hello\n\n{pad}ls\n{pad}```");
+        let document = markdown(&format!("Intro.\n{code}\n\nAfter."));
+        assert_eq!(document.segments(), ["Intro.", "After."], "{marker}");
+        assert!(tagged(&document, RenderStyle::Translated).contains(&code));
+    }
+}
+
+/// 箇条書きの中のコードブロックは、閉じていなくても項目の終わりで終えること
+#[test]
+fn markdown_ends_unclosed_fence_with_its_list_item() {
+    let document = markdown("- ```sh\n  echo hello\n- Next item.\n\nAfter.");
+    assert_eq!(document.segments(), ["- Next item.", "After."]);
+}
+
+/// 記号のあとの空白が 5 つ以上の行は、フェンスの開始とみなさないこと
+///
+/// 項目の中の字下げコードになるため
+#[test]
+fn markdown_ignores_fence_indented_after_list_marker() {
+    let document = markdown("-     ```\n\nAfter.");
+    assert_eq!(document.segments(), ["After."]);
+}
+
+/// 引用の中のコードブロックは、閉じフェンスまで訳さずに残すこと
+#[test]
+fn markdown_keeps_fenced_code_in_quotes() {
+    for code in [
+        "> ```sh\n> echo hello\n>\n> ls\n> ```",
+        ">```\n>echo hello\n>```",
+        "> > ~~~\n> > echo hello\n> > ~~~",
+        "> - ```sh\n>   echo hello\n>   ```",
+        "- > ```sh\n  > echo hello\n  > ```",
+    ] {
+        let document = markdown(&format!("> Intro.\n{code}\n> After."));
+        assert_eq!(document.segments(), ["> Intro.", "> After."], "{code}");
+        assert!(tagged(&document, RenderStyle::Translated).contains(code));
+    }
+}
+
+/// 引用の中のコードブロックは、閉じていなくても引用の終わりで終えること
+#[test]
+fn markdown_ends_unclosed_fence_with_its_quote() {
+    let document = markdown("> ```\n> echo hello\n\nAfter.");
+    assert_eq!(document.segments(), ["After."]);
+    let document = markdown("> ```\n> echo hello\nAfter.");
+    assert_eq!(document.segments(), ["After."]);
+}
+
+/// 箇条書きの続きの行に深く字下げした引用でも、コードブロックを訳さずに残すこと
+#[test]
+fn markdown_keeps_fenced_code_in_quotes_indented_under_lists() {
+    let code = "    > ```sh\n    > echo hello\n    > ```";
+    for head in ["10. Item.\n", "10. Item.\n\n", "- Item.\n  - Nested.\n"] {
+        let document = markdown(&format!("{head}{code}\n\nAfter."));
+        assert!(
+            document.segments().iter().all(|s| !s.contains("echo")),
+            "{head}"
+        );
+        assert_eq!(
+            document.segments().last().map(String::as_str),
+            Some("After.")
+        );
+        assert!(tagged(&document, RenderStyle::Translated).contains(code));
+    }
+    // 箇条書きの外では字下げコードのままで、後ろの行を巻き込まない
+    let document = markdown("Para.\n\n    > ```\n    code\n\nAfter.");
+    assert_eq!(document.segments(), ["Para.", "After."]);
+}
+
 /// フロントマターは先頭にあるときだけ訳さずに残すこと
 #[test]
 fn markdown_keeps_front_matter_only_at_start() {
