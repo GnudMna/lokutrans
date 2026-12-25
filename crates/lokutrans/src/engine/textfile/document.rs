@@ -25,6 +25,10 @@ const CODE_INDENT: usize = 4;
 const MIN_FENCE: usize = 3;
 /// 箇条書きの記号のあとに許す空白の上限 (これを超えると項目の中の字下げコードブロック)
 const MAX_MARKER_PADDING: usize = 4;
+/// 中に空行があっても終了タグの行まで続く HTML ブロックのタグ
+const VERBATIM_TAGS: &[&str] = &["pre", "script", "style", "textarea"];
+/// `BLOCK_TAGS` のうち、CommonMark では段落を中断しないタグ (引用の中ではブロックにしない)
+const NON_INTERRUPTING_TAGS: &[&str] = &["br", "img", "picture", "source"];
 /// HTML ブロックとして訳さずに残すタグ
 const BLOCK_TAGS: &[&str] = &[
     "address",
@@ -117,7 +121,7 @@ enum Block {
     Cue(Vec<Part>),
 }
 
-/// コードフェンスを囲むまとまり
+/// 引用や箇条書きのまとまり
 #[derive(Debug, Clone, Copy)]
 enum Container {
     /// 引用 (`>`)
@@ -406,7 +410,8 @@ impl Scanner<'_> {
     fn starts_other_block(&self, index: usize) -> bool {
         let line = self.lines[index];
         fence_open(line, self.in_list).is_some()
-            || html_block_start(line)
+            || self.html_block_containers(index).is_some()
+            || self.quoted_code_containers(index).is_some()
             || is_atx_heading(line)
             || self.is_table_start(index)
     }
@@ -432,11 +437,14 @@ impl Scanner<'_> {
         if let Some(fence) = fence_open(line, self.in_list) {
             return Some(self.fence_end(index, &fence));
         }
-        if html_block_start(line) {
-            return Some(self.html_block_end(index));
+        if let Some(containers) = self.html_block_containers(index) {
+            return Some(self.html_block_end(index, &containers));
         }
         if self.is_indented_code_start(index) {
             return Some(self.indented_code_end(index));
+        }
+        if let Some(containers) = self.quoted_code_containers(index) {
+            return Some(self.quoted_code_end(index, &containers));
         }
         if let Some(label) = reference_definition_label(line) {
             self.labels.insert(label);
@@ -475,24 +483,44 @@ impl Scanner<'_> {
             .map(|offset| offset + 2)
     }
 
+    /// HTML ブロックの開始行なら、それを囲む引用 (と外側の箇条書き) を返す
+    fn html_block_containers(&self, index: usize) -> Option<Vec<Container>> {
+        let (containers, content) = quote_containers(self.lines[index], self.in_list);
+        html_block_start(content, !containers.is_empty()).then_some(containers)
+    }
+
     /// HTML ブロックの終わりの位置を返す
     ///
-    /// コメントは `-->` を含む行まで、それ以外は次の空行の手前まで
-    fn html_block_end(&self, index: usize) -> usize {
-        let line = self.lines[index].trim_start();
-        if let Some(rest) = line.strip_prefix("<!--") {
-            if rest.contains("-->") {
-                return index + 1;
+    /// コメントは `-->` を含む行まで、`VERBATIM_TAGS` は終了タグを含む行まで、
+    /// それ以外は次の空行の手前まで。引用の中では、引用の外へ出る行の手前でも終える
+    fn html_block_end(&self, index: usize, containers: &[Container]) -> usize {
+        let mut comment = false;
+        let mut verbatim = false;
+        for (end, line) in self.lines.iter().enumerate().skip(index) {
+            let Some(mut content) = strip_containers(line, containers) else {
+                return end;
+            };
+            if end == index {
+                let first = content.trim_start();
+                verbatim = is_verbatim_start(first);
+                if let Some(rest) = first.strip_prefix("<!--") {
+                    comment = true;
+                    content = rest;
+                }
             }
-            return self.lines[index + 1..]
-                .iter()
-                .position(|candidate| candidate.contains("-->"))
-                .map_or(self.lines.len(), |offset| index + 1 + offset + 1);
+            if comment {
+                if content.contains("-->") {
+                    return end + 1;
+                }
+            } else if verbatim {
+                if has_verbatim_end(content) {
+                    return end + 1;
+                }
+            } else if content.trim().is_empty() {
+                return end;
+            }
         }
-        self.lines[index..]
-            .iter()
-            .position(|candidate| candidate.trim().is_empty())
-            .map_or(self.lines.len(), |offset| index + offset)
+        self.lines.len()
     }
 
     /// 字下げコードブロックの始まりか
@@ -514,6 +542,59 @@ impl Scanner<'_> {
         }
         while end > index + 1 && self.lines[end - 1].trim().is_empty() {
             end -= 1;
+        }
+        end
+    }
+
+    /// 引用の中の字下げコードブロックの始まりなら、それを囲む引用 (と外側の箇条書き) を返す
+    ///
+    /// 直前が引用の中の空行か浅い行 (または先頭) で、引用の中の箇条書きの続きではないときだけ
+    fn quoted_code_containers(&self, index: usize) -> Option<Vec<Container>> {
+        let (containers, content) = quote_containers(self.lines[index], self.in_list);
+        if containers.is_empty() || !is_code_indented(content) {
+            return None;
+        }
+        if index > 0 {
+            let mut previous = self.lines[index - 1];
+            // 箇条書きの下の引用は、直前の行の字下げの深さを問わない
+            if matches!(containers.first(), Some(Container::Item(_))) {
+                previous = previous.trim_start();
+            }
+            let (previous_depth, previous) = split_quotes(previous);
+            let depth = containers
+                .iter()
+                .filter(|container| matches!(container, Container::Quote))
+                .count();
+            if previous_depth >= depth && !previous.trim().is_empty() {
+                return None;
+            }
+        }
+        // 同じ引用の中をさかのぼり、字下げの無い行より先に箇条書きがあれば項目の続き
+        let in_list = self.lines[..index]
+            .iter()
+            .rev()
+            .map_while(|line| strip_containers(line, &containers))
+            .filter(|content| !content.trim().is_empty())
+            .find_map(|content| {
+                if is_list_item(content.trim_start()) {
+                    Some(true)
+                } else {
+                    (!content.starts_with(char::is_whitespace)).then_some(false)
+                }
+            })
+            .unwrap_or(false);
+        (!in_list).then_some(containers)
+    }
+
+    /// 引用の中の字下げコードブロックの終わりの位置を返す (末尾の空行は含めない)
+    fn quoted_code_end(&self, index: usize, containers: &[Container]) -> usize {
+        let mut end = index + 1;
+        for (next, line) in self.lines.iter().enumerate().skip(index + 1) {
+            match strip_containers(line, containers) {
+                Some(content) if content.trim().is_empty() => {}
+                Some(content) if is_code_indented(content) => end = next + 1,
+                _ => break,
+            }
         }
         end
     }
@@ -646,6 +727,34 @@ fn strip_quote_marker(line: &str) -> Option<&str> {
     Some(rest.strip_prefix([' ', '\t']).unwrap_or(rest))
 }
 
+/// 行頭の引用の記号をすべて除き、引用の深さと残りを返す
+fn split_quotes(line: &str) -> (usize, &str) {
+    let mut depth = 0;
+    let mut rest = line;
+    while let Some(content) = strip_quote_marker(rest) {
+        depth += 1;
+        rest = content;
+    }
+    (depth, rest)
+}
+
+/// 行を囲む引用 (外側から順) と、記号を除いた残りを返す
+///
+/// `in_list` が真なら、項目の続きとして深く字下げした引用も認め、字下げを項目として加える。
+/// 引用でない行は、空の並びと行そのものを返す
+fn quote_containers(line: &str, in_list: bool) -> (Vec<Container>, &str) {
+    let mut containers = Vec::new();
+    let mut rest = line;
+    let indent = indent_width(line);
+    if in_list && indent > MAX_BLOCK_INDENT && line.trim_start().starts_with('>') {
+        containers.push(Container::Item(indent));
+        rest = line.trim_start();
+    }
+    let (depth, content) = split_quotes(rest);
+    containers.extend(std::iter::repeat_n(Container::Quote, depth));
+    (containers, content)
+}
+
 /// 行頭の箇条書きの記号を除いた残りと、本文を始める字下げの幅を返す
 ///
 /// 箇条書きでないか、記号のあとの空白が `MAX_MARKER_PADDING` を超える場合は `None`
@@ -697,13 +806,7 @@ fn strip_indent(line: &str, width: usize) -> &str {
 ///
 /// `in_list` が真なら、項目の続きとして深く字下げした引用も認める
 fn fence_open(line: &str, in_list: bool) -> Option<Fence> {
-    let mut rest = line;
-    let mut containers = Vec::new();
-    let indent = indent_width(line);
-    if in_list && indent > MAX_BLOCK_INDENT && line.trim_start().starts_with('>') {
-        containers.push(Container::Item(indent));
-        rest = line.trim_start();
-    }
+    let (mut containers, mut rest) = quote_containers(line, in_list);
     loop {
         if let Some(content) = strip_quote_marker(rest) {
             containers.push(Container::Quote);
@@ -742,7 +845,9 @@ fn is_fence_close(line: &str, fence: &Fence) -> bool {
 }
 
 /// 訳さずに残す HTML ブロックの開始行か
-fn html_block_start(line: &str) -> bool {
+///
+/// `quoted` は引用の中の行かどうか
+fn html_block_start(line: &str, quoted: bool) -> bool {
     let trimmed = line.trim_start();
     if line.len() - trimmed.len() > MAX_BLOCK_INDENT || !trimmed.starts_with('<') {
         return false;
@@ -758,7 +863,32 @@ fn html_block_start(line: &str) -> bool {
         .collect();
     let after = tag[name.len()..].chars().next();
     BLOCK_TAGS.contains(&name.as_str())
+        && !(quoted && NON_INTERRUPTING_TAGS.contains(&name.as_str()))
         && after.is_none_or(|ch| ch.is_whitespace() || ch == '>' || ch == '/')
+}
+
+/// `VERBATIM_TAGS` の開始タグで始まる行か
+fn is_verbatim_start(trimmed: &str) -> bool {
+    let lower = trimmed.to_ascii_lowercase();
+    VERBATIM_TAGS.iter().any(|name| {
+        lower
+            .strip_prefix('<')
+            .and_then(|rest| rest.strip_prefix(name))
+            .is_some_and(|after| {
+                after
+                    .chars()
+                    .next()
+                    .is_none_or(|ch| ch.is_whitespace() || ch == '>')
+            })
+    })
+}
+
+/// `VERBATIM_TAGS` のいずれかの終了タグを含む行か
+fn has_verbatim_end(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    VERBATIM_TAGS
+        .iter()
+        .any(|name| lower.contains(&format!("</{name}>")))
 }
 
 /// 参照リンクの定義行 (`[name]: url`) なら、小文字にした名前を返す
