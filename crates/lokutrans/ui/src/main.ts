@@ -75,6 +75,11 @@ function charCount(text: string): string {
   return count === 0 ? "" : `${count.toLocaleString("ja-JP")} 文字`;
 }
 
+/** 消去ボタンの有効・無効を、欄の内容と翻訳中かどうかに合わせる */
+function renderClear(translating: boolean) {
+  ui.clear.disabled = translating || (ui.input.value === "" && outputText === "");
+}
+
 /** ナビゲーションと画面の表示を切り替え、処理中の画面に印を付ける */
 function renderShell(state: ViewState) {
   const busy: Partial<Record<WorkspaceMode, boolean>> = {
@@ -142,7 +147,7 @@ function renderText(state: ViewState) {
       ? "実行中の翻訳を止めて、入力欄を翻訳します (Ctrl+Enter)"
       : "入力欄の文章を翻訳します (Ctrl+Enter)");
   ui.cancel.hidden = !state.translating;
-  ui.clear.disabled = state.translating || (ui.input.value === "" && outputText === "");
+  renderClear(state.translating);
   ui.swap.disabled = state.translating;
   ui.copy.disabled = outputText === "";
 
@@ -234,6 +239,8 @@ for (const item of ui.railItems) {
 }
 ui.input.addEventListener("input", () => {
   ui.inputCount.textContent = charCount(ui.input.value);
+  // 方向を固定していると打鍵では状態が届かないので、ここで切り替える
+  renderClear(current?.translating === true);
   window.clearTimeout(inputTimer);
   inputTimer = window.setTimeout(flushInput, INPUT_SEND_MS);
 });

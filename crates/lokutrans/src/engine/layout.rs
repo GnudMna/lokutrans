@@ -28,6 +28,8 @@ const CONTINUATION_ENDERS: [char; 3] = ['、', ',', '，'];
 const TASK_MARKERS: [&str; 3] = ["[ ]", "[x]", "[X]"];
 /// 番号として認める最大桁数
 const MAX_NUMBER_DIGITS: usize = 3;
+/// 行末にあれば改行を指定する空白 (Markdown の強制改行)
+const HARD_BREAK: &str = "  ";
 /// 行末にあれば単語が次の行へ続くとみなすハイフン (ソフトハイフンを含む)
 const LINE_END_HYPHENS: [char; 3] = ['-', '\u{2010}', '\u{ad}'];
 /// 折り返し幅とみなす行幅の下限 (半角を 1 とした桁数)
@@ -59,6 +61,8 @@ struct LayoutLine {
     prefix: String,
     /// 訳す文。空行や記号だけの行は空
     sentences: Vec<String>,
+    /// 訳文の後ろに戻す行末 (強制改行の空白)。無ければ空
+    suffix: &'static str,
 }
 
 // ======================================================================
@@ -76,6 +80,7 @@ impl TextLayout {
     /// * 文末記号で終わらず、段落の最長行に近い幅まで満ちた行に次の行が続く (PDF のコピーなど)
     ///
     /// 行末の単語区切りのハイフン (`trans-` / `lation`) は取り除いてつなぐ
+    /// 行末に空白が 2 つ以上あり次の行が続くときは、結合せず、行末の空白 2 つを訳文に残す
     ///
     /// # Arguments
     /// * `text` - 翻訳する入力
@@ -118,6 +123,18 @@ impl TextLayout {
         };
 
         let block_widths = block_max_widths(&raw);
+        // `raw` は行末の空白を落としているので、強制改行は元の行で調べる
+        let mut hard_breaks: Vec<bool> = text
+            .split('\n')
+            .map(|line| {
+                line.strip_suffix('\r')
+                    .unwrap_or(line)
+                    .ends_with(HARD_BREAK)
+            })
+            .collect();
+        for (at, hard) in hard_breaks.iter_mut().enumerate() {
+            *hard &= !raw[at].is_empty() && raw.get(at + 1).is_some_and(|next| !next.is_empty());
+        }
         let mut lines = Vec::new();
         let mut index = first;
         while index <= last {
@@ -126,6 +143,7 @@ impl TextLayout {
             index += 1;
             if has_translatable_text(&content) {
                 while index <= last
+                    && !hard_breaks[last_physical]
                     && continues_on_next_line(
                         &content,
                         raw[index],
@@ -147,12 +165,22 @@ impl TextLayout {
                 lines.push(LayoutLine {
                     prefix: prefix.to_owned(),
                     sentences,
+                    suffix: if hard_breaks[last_physical] {
+                        HARD_BREAK
+                    } else {
+                        ""
+                    },
                 });
             } else {
                 // 空行や `---` のような記号だけの行は訳さずに残す
                 lines.push(LayoutLine {
                     prefix: format!("{prefix}{content}"),
                     sentences: Vec::new(),
+                    suffix: if hard_breaks[last_physical] {
+                        HARD_BREAK
+                    } else {
+                        ""
+                    },
                 });
             }
         }
@@ -219,12 +247,13 @@ impl TextLayout {
                     remaining_directions.split_at(take_directions);
                 remaining_directions = rest_directions;
                 if line.sentences.is_empty() {
-                    line.prefix.clone()
+                    format!("{}{}", line.prefix, line.suffix)
                 } else {
                     format!(
-                        "{}{}",
+                        "{}{}{}",
                         line.prefix,
-                        join_directed_translations(mine_directions, mine)
+                        join_directed_translations(mine_directions, mine),
+                        line.suffix
                     )
                 }
             })
@@ -869,6 +898,25 @@ mod tests {
         assert_eq!(
             roundtrip("One.\r\n\r\nTwo.\r\n", TranslationDirection::EnJa),
             "<One.>\r\n\r\n<Two.>"
+        );
+    }
+
+    /// 行末の空白 2 つによる改行を訳文に残し、次の行と結合しないこと
+    #[test]
+    fn keeps_hard_line_breaks() {
+        // 次の行が小文字始まりでも結合しない
+        assert_eq!(
+            roundtrip("first line  \r\nsecond line", TranslationDirection::EnJa),
+            "<first line>  \r\n<second line>"
+        );
+        assert_eq!(
+            roundtrip("- One.   \n  Two.", TranslationDirection::EnJa),
+            "- <One.>  \n  <Two.>"
+        );
+        // 段落や入力の末尾の空白は改行にならないので残さない
+        assert_eq!(
+            roundtrip("One.  \n\nTwo.  \n", TranslationDirection::EnJa),
+            "<One.>\n\n<Two.>"
         );
     }
 

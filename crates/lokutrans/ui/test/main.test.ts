@@ -206,6 +206,21 @@ describe("操作", () => {
     assert.equal(dom.sent.length, 2);
   });
 
+  it("入力すると、状態が届かなくても消去ボタンを押せる", async () => {
+    dom.receive(view({ input: "", inputRev: 2, output: "", outputRev: 2 }));
+    const clear = byId<HTMLButtonElement>(dom, "clear");
+    const input = byId<HTMLTextAreaElement>(dom, "input");
+    assert.equal(clear.disabled, true);
+    input.value = "a";
+    fire(dom, input, "input");
+    assert.equal(clear.disabled, false);
+    input.value = "";
+    fire(dom, input, "input");
+    assert.equal(clear.disabled, true);
+    // 入力欄の送信待ちを次のテストへ残さない
+    await sleep(250);
+  });
+
   it("各ボタンと選択欄は対応する操作を送る", () => {
     dom.receive(view({ input: "x", inputRev: 5, output: "y", outputRev: 5, translating: false }));
     dom.sent.length = 0;

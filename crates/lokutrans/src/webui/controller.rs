@@ -385,9 +385,14 @@ impl Controller {
             UiMessage::Translate { text } => self.translate_input(text),
             UiMessage::CancelTranslate => self.cancel_translate(),
             UiMessage::SetDirection { mode } => self.set_direction(mode),
-            UiMessage::SetLanguages { source, target } => self.set_direction(
-                DirectionMode::from_choices(parse_choice(&source), parse_choice(&target)),
-            ),
+            UiMessage::SetLanguages { source, target } => {
+                self.set_direction(DirectionMode::from_choices(
+                    parse_choice(&source),
+                    parse_choice(&target),
+                ));
+                // 選択が丸められて方向が変わらなくても、画面の選択欄を戻すために送り直す
+                self.published = None;
+            }
             UiMessage::SetBeamSize { beam_size } => self.set_beam_size(beam_size),
             UiMessage::SetModel { model } => self.set_model(model),
             UiMessage::SwapSides => self.swap_sides(),
