@@ -462,3 +462,25 @@ fn resume_note_follows_status_and_start() {
         .is_some_and(|text| text.contains("条件を戻す"))
     );
 }
+
+/// 消した途中経過だけを一覧から外し、すべて消したら空にすること
+#[test]
+fn forgotten_checkpoints_leave_the_list() {
+    let info = |name: &str| CheckpointInfo {
+        path: PathBuf::from(name),
+        input: None,
+        sentences: 0,
+        saved_unix_secs: 0,
+    };
+    let mut session = FileSession {
+        checkpoints: vec![info("a.dat"), info("b.dat"), info("c.dat")],
+        ..FileSession::default()
+    };
+
+    // 指定した 1 件だけが外れ、残りの順は変わらない
+    session.forget_checkpoint(Path::new("b.dat"));
+    assert_eq!(session.checkpoints, [info("a.dat"), info("c.dat")]);
+
+    session.forget_all_checkpoints();
+    assert_eq!(session.checkpoints, []);
+}

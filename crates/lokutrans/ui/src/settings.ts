@@ -17,6 +17,12 @@ import type { HotkeySlot, SettingsView, SettingToggle, ViewState } from "./state
 /** beam 幅を変えられるときの説明 */
 const BEAM_NOTE = "広いほど訳が安定しやすい代わりに遅くなります。変更は次の翻訳から効きます";
 
+/** 途中経過が無いときの表示 */
+const NO_CHECKPOINTS = "残っている途中経過はありません";
+
+/** 途中経過の一覧を読んでいる間の表示 */
+const CHECKPOINTS_LOADING = "途中経過を読み込んでいます…";
+
 /** 同梱していない文書のボタンに出す説明 */
 const NOT_BUNDLED = "このビルドには同梱されていません (インストール版・ポータブル版に含まれます)";
 
@@ -206,6 +212,7 @@ function renderSections(view: SettingsView) {
   });
   ui.checkpoints.hidden = view.checkpoints.length === 0;
   ui.checkpointsEmpty.hidden = view.checkpoints.length !== 0;
+  setText(ui.checkpointsEmpty, view.checkpointsLoading ? CHECKPOINTS_LOADING : NO_CHECKPOINTS);
   ui.removeAllCheckpoints.hidden = view.checkpoints.length === 0;
   ui.removeAllCheckpoints.disabled = view.checkpointBlocker !== null;
   ui.removeAllCheckpoints.title = view.checkpointBlocker ?? "残っている途中経過をすべて消します";

@@ -5,6 +5,7 @@
 //! 推論スレッドはテキスト翻訳と共有するため、ファイル翻訳中はテキスト翻訳とモデル再取得を受け付けない
 //! 選択・保存先は `inputs`、ジョブは `job`、画面に出す文言は `labels` に置く
 
+mod checkpoints;
 mod inputs;
 mod job;
 mod labels;
@@ -23,6 +24,7 @@ use lokutrans::textfile::{self, TextProgress, TextSummary};
 use lokutrans::wordfile;
 use lokutrans::{Error, TranslationDirection};
 
+pub(crate) use checkpoints::CheckpointScan;
 pub(crate) use inputs::{output_dir, pick_output_dir};
 pub(crate) use job::FilePoll;
 pub(crate) use labels::{
@@ -318,6 +320,8 @@ pub(crate) struct FileSession {
     pub kept_previous: HashSet<usize>,
     /// 残っている途中経過の一覧 (設定画面に出す。開いたときと変化したときに読み直す)
     pub checkpoints: Vec<CheckpointInfo>,
+    /// 一覧の読み直し
+    pub checkpoint_scan: CheckpointScan,
 }
 
 impl FileSession {
@@ -389,6 +393,23 @@ impl FileSession {
             .filter(|input| resume::has_checkpoint(&dir, input))
             .cloned()
             .collect();
+    }
+
+    /// 消した途中経過を、読み直しを待たずに一覧から外す
+    ///
+    /// # Arguments
+    /// * `self` - ファイル翻訳の状態
+    /// * `path` - 消した途中経過
+    pub(crate) fn forget_checkpoint(&mut self, path: &Path) {
+        self.checkpoints.retain(|info| info.path != path);
+    }
+
+    /// すべて消した途中経過を、読み直しを待たずに一覧から外す
+    ///
+    /// # Arguments
+    /// * `self` - ファイル翻訳の状態
+    pub(crate) fn forget_all_checkpoints(&mut self) {
+        self.checkpoints.clear();
     }
 
     /// 全ファイルを通した進み具合を返す

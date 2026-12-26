@@ -144,6 +144,8 @@ pub(in crate::webui) struct SettingsView {
     pub can_refresh_models: bool,
     /// 残っている途中経過 (新しい順)
     pub checkpoints: Vec<CheckpointView>,
+    /// 途中経過の一覧を読んでいる途中か
+    pub checkpoints_loading: bool,
     /// 途中経過を消せない理由 (ファイルを訳している途中)
     pub checkpoint_blocker: Option<&'static str>,
     /// ホットキーの割り当て
@@ -282,6 +284,15 @@ pub(in crate::webui) struct LicenseLinksView {
     pub repos: Vec<LinkView>,
 }
 
+/// 途中経過の一覧の読み込み状況
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(in crate::webui) enum ScanState {
+    /// 読み込んでいない
+    Idle,
+    /// 読んでいる途中
+    Running,
+}
+
 /// 設定画面の状態を組み立てる材料のうち、設定ファイルに無いもの
 #[derive(Debug, Clone, Copy)]
 pub(in crate::webui) struct SettingsContext<'a> {
@@ -295,6 +306,8 @@ pub(in crate::webui) struct SettingsContext<'a> {
     pub fetching: bool,
     /// 残っている途中経過
     pub checkpoints: &'a [CheckpointInfo],
+    /// 途中経過の一覧の読み込み状況
+    pub checkpoint_scan: ScanState,
     /// ファイルを訳している途中か
     pub file_running: bool,
     /// キー入力を待っている枠
@@ -372,6 +385,7 @@ pub(in crate::webui) fn settings_view(
                 path: info.path.display().to_string(),
             })
             .collect(),
+        checkpoints_loading: context.checkpoint_scan == ScanState::Running,
         checkpoint_blocker: context
             .file_running
             .then_some("ファイルの翻訳中は途中経過を消せません"),
@@ -517,6 +531,7 @@ mod tests {
             model_blocker: None,
             fetching: false,
             checkpoints,
+            checkpoint_scan: ScanState::Idle,
             file_running: false,
             capturing: None,
             now_unix: 1_000,
@@ -595,6 +610,22 @@ mod tests {
             row.path,
             PathBuf::from("resume/a.bin").display().to_string()
         );
+    }
+
+    /// 途中経過の一覧を読んでいる間だけ、読み込み中を画面へ伝えること
+    #[test]
+    fn settings_view_reports_checkpoint_scan() {
+        let view = |checkpoint_scan| {
+            settings_view(
+                &AppConfig::default(),
+                SettingsContext {
+                    checkpoint_scan,
+                    ..context(&[])
+                },
+            )
+        };
+        assert!(view(ScanState::Running).checkpoints_loading);
+        assert!(!view(ScanState::Idle).checkpoints_loading);
     }
 
     /// 更新の状況を色と文言にし、見つかった版と失敗の理由を添えること

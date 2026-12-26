@@ -21,7 +21,7 @@ use crate::desktop::messages::{
 use crate::desktop::status::StatusTone;
 pub(super) use file::{FileContext, FileView, file_footer_hint, file_view};
 pub(super) use settings::{
-    ExternalLink, SettingToggle, SettingsContext, SettingsView, settings_view,
+    ExternalLink, ScanState, SettingToggle, SettingsContext, SettingsView, settings_view,
 };
 
 // ======================================================================

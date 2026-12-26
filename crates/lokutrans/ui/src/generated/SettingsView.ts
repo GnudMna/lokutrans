@@ -73,6 +73,10 @@ canRefreshModels: boolean,
  */
 checkpoints: Array<CheckpointView>, 
 /**
+ * 途中経過の一覧を読んでいる途中か
+ */
+checkpointsLoading: boolean, 
+/**
  * 途中経過を消せない理由 (ファイルを訳している途中)
  */
 checkpointBlocker: string | null, 

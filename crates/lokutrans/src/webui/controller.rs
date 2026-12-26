@@ -323,6 +323,7 @@ impl Controller {
         self.handle_engine_events();
         self.handle_update_events();
         self.handle_file_job();
+        self.handle_checkpoint_scan();
         if self.shell.exiting {
             return;
         }
