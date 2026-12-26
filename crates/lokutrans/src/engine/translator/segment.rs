@@ -127,7 +127,7 @@ impl<'a> SegmentPlan<'a> {
             .collect()
     }
 
-    /// 入力または出力の上限で切れた疑いがある元の文の数を数える
+    /// 入力または出力の上限で切れた疑いがある元の文を調べる
     ///
     /// 分けた文はどれか 1 断片でも上限に届いていれば 1 文と数える
     ///
@@ -138,13 +138,13 @@ impl<'a> SegmentPlan<'a> {
     /// * `count_output` - 訳のトークン数を返す関数
     ///
     /// # Returns
-    /// * `usize` - 上限に届いた元の文の数
-    pub(super) fn count_truncated(
+    /// * `Vec<bool>` - 元の文ごとに、上限に届いたか
+    pub(super) fn truncated_sentences(
         &self,
         parts: &[String],
         count_input: impl Fn(&str) -> usize,
         count_output: impl Fn(&str) -> usize,
-    ) -> usize {
+    ) -> Vec<bool> {
         let mut flagged = vec![false; self.sentence_count];
         for ((owner, piece), part) in self.owners.iter().zip(&self.pieces).zip(parts) {
             if flagged[*owner] {
@@ -153,23 +153,23 @@ impl<'a> SegmentPlan<'a> {
             flagged[*owner] = count_input(piece) >= TRANSLATE_MAX_INPUT_LENGTH
                 || count_output(part) >= TRANSLATE_MAX_DECODING_LENGTH;
         }
-        flagged.into_iter().filter(|hit| *hit).count()
+        flagged
     }
 
-    /// 推論側が切れたと返した断片を持つ元の文の数を数える
+    /// 推論側が切れたと返した断片を持つ元の文を調べる
     ///
     /// # Arguments
     /// * `self` - 分割結果
     /// * `cut` - `pieces` と同じ順の、切れたかどうか
     ///
     /// # Returns
-    /// * `usize` - 1 断片でも切れた元の文の数
-    pub(super) fn count_flagged(&self, cut: &[bool]) -> usize {
+    /// * `Vec<bool>` - 元の文ごとに、1 断片でも切れたか
+    pub(super) fn flagged_sentences(&self, cut: &[bool]) -> Vec<bool> {
         let mut flagged = vec![false; self.sentence_count];
         for (owner, hit) in self.owners.iter().zip(cut) {
             flagged[*owner] |= *hit;
         }
-        flagged.into_iter().filter(|hit| *hit).count()
+        flagged
     }
 
     /// 分けても出力上限に届きそうな元の文の数を数える
@@ -402,6 +402,10 @@ fn join_fragments(direction: TranslationDirection, fragments: &[(&str, Join)]) -
 mod tests {
     use super::*;
 
+    fn hits(flags: &[bool]) -> usize {
+        flags.iter().filter(|&&hit| hit).count()
+    }
+
     /// 1 文字 1 トークンとして数える
     fn chars(text: &str) -> usize {
         text.chars().filter(|ch| !ch.is_whitespace()).count()
@@ -564,10 +568,10 @@ mod tests {
         let plan = SegmentPlan::new(&[sentence.as_str(), "短い。"], 600, true, chars);
         assert_eq!(plan.pieces().len(), 3);
         let parts = vec![long.clone(), long, "short".to_owned()];
-        assert_eq!(plan.count_truncated(&parts, chars, chars), 1);
+        assert_eq!(hits(&plan.truncated_sentences(&parts, chars, chars)), 1);
 
         let fine = vec!["a".to_owned(), "b".to_owned(), "c".to_owned()];
-        assert_eq!(plan.count_truncated(&fine, chars, chars), 0);
+        assert_eq!(hits(&plan.truncated_sentences(&fine, chars, chars)), 0);
     }
 
     /// 入力が上限以上の断片も切り捨て疑いと数えること
@@ -575,7 +579,10 @@ mod tests {
     fn count_truncated_flags_input_cap() {
         let source = "い".repeat(TRANSLATE_MAX_INPUT_LENGTH);
         let plan = SegmentPlan::new(&[source.as_str()], usize::MAX, true, chars);
-        assert_eq!(plan.count_truncated(&["x".to_owned()], chars, chars), 1);
+        assert_eq!(
+            hits(&plan.truncated_sentences(&["x".to_owned()], chars, chars)),
+            1
+        );
     }
 
     /// 訳は出力側の数え方で上限を見ること
@@ -585,8 +592,8 @@ mod tests {
         let parts = vec!["x".to_owned()];
         // 入力側の数え方では届かなくても、出力側で上限なら数える
         let at_cap = |_: &str| TRANSLATE_MAX_DECODING_LENGTH;
-        assert_eq!(plan.count_truncated(&parts, chars, at_cap), 1);
-        assert_eq!(plan.count_truncated(&parts, at_cap, chars), 0);
+        assert_eq!(hits(&plan.truncated_sentences(&parts, chars, at_cap)), 1);
+        assert_eq!(hits(&plan.truncated_sentences(&parts, at_cap, chars)), 0);
     }
 
     /// 強制分割しないときは、区切りの無い長い文を出力上限超えと数えること

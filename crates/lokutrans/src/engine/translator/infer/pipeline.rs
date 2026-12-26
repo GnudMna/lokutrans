@@ -295,6 +295,7 @@ pub(super) fn run_inference_path(
     let order = plan.order();
     let mut parts = plan.initial_parts(&sentences);
     let mut truncated_sentences = 0_usize;
+    let mut glossary_missed_sentences = 0_usize;
     for &direction in &order {
         let indices = plan.indices(direction);
         if indices.is_empty() {
@@ -304,10 +305,10 @@ pub(super) fn run_inference_path(
             return Err(Error::Cancelled);
         }
         let group: Vec<&str> = indices.iter().map(|&index| sentences[index]).collect();
-        let (translated, truncated) =
-            translate_group(direction, &group, glossary, cancel, None, backend)?;
-        truncated_sentences += truncated;
-        for (index, part) in indices.into_iter().zip(translated) {
+        let translated = translate_group(direction, &group, glossary, cancel, None, backend)?;
+        truncated_sentences += translated.truncated;
+        glossary_missed_sentences += translated.missed.iter().filter(|&&missed| missed).count();
+        for (index, part) in indices.into_iter().zip(translated.parts) {
             parts[index] = part;
         }
     }
@@ -317,6 +318,7 @@ pub(super) fn run_inference_path(
         // `order` は主な方向を最後に置くので、それを除いた残りが混在した方向
         other_directions: order[..order.len() - 1].to_vec(),
         truncated_sentences,
+        glossary_missed_sentences,
     })
 }
 
@@ -366,6 +368,7 @@ pub(super) fn run_segments_path(
                 .collect(),
             direction: None,
             truncated_sentences: 0,
+            glossary_missed: vec![0; layouts.len()],
         });
     }
 
@@ -380,6 +383,7 @@ pub(super) fn run_segments_path(
     let mut parts = plan.initial_parts(&sentences);
     let total = plan.translated_count();
     let mut truncated_sentences = 0_usize;
+    let mut missed = vec![false; sentences.len()];
     let mut offset = 0_usize;
     for direction in plan.order() {
         let indices = plan.indices(direction);
@@ -395,19 +399,26 @@ pub(super) fn run_segments_path(
             offset,
             total,
         };
-        let (translated, truncated) =
+        let translated =
             translate_group(direction, &group, glossary, cancel, resume, &mut shifted)?;
         offset += group.len();
-        truncated_sentences += truncated;
-        for (index, part) in indices.into_iter().zip(translated) {
+        truncated_sentences += translated.truncated;
+        for ((index, part), miss) in indices
+            .into_iter()
+            .zip(translated.parts)
+            .zip(translated.missed)
+        {
             parts[index] = part;
+            missed[index] = miss;
         }
     }
 
     let mut texts = Vec::with_capacity(layouts.len());
+    let mut glossary_missed = Vec::with_capacity(layouts.len());
     let mut start = 0_usize;
     for (layout, own) in layouts.iter().zip(&per_segment) {
         let end = start + own.len();
+        glossary_missed.push(missed[start..end].iter().filter(|&&missed| missed).count());
         texts.push(layout.render_directed(&plan.directions[start..end], &parts[start..end]));
         start = end;
     }
@@ -415,6 +426,7 @@ pub(super) fn run_segments_path(
         texts,
         direction: Some(primary),
         truncated_sentences,
+        glossary_missed,
     })
 }
 
@@ -587,10 +599,20 @@ impl<B: InferenceBackend> InferenceBackend for ProgressOffset<'_, B> {
     }
 }
 
+/// 1 方向分の訳と件数
+struct GroupOutput {
+    /// 文ごとの訳
+    parts: Vec<String>,
+    /// 切り捨て疑いの文の数
+    truncated: usize,
+    /// 文ごとの、用語集の指定訳を適用できなかったか
+    missed: Vec<bool>,
+}
+
 /// 同じ方向の文をまとめて訳す
 ///
-/// 方向のモデルを読み込み、用語集を退避してから分割・バッチ推論・結合・復元までを進める
-/// 進捗の番号はこの方向の断片だけで数え、途中経過にあった断片は済んだものとして先に数える
+/// 方向のモデルを読み込み、用語集を退避してから訳して戻す
+/// プレースホルダが崩れて戻せない文は、用語を退避せずに訳し直す
 ///
 /// # Arguments
 /// * `direction` - この文たちを訳す方向
@@ -601,7 +623,7 @@ impl<B: InferenceBackend> InferenceBackend for ProgressOffset<'_, B> {
 /// * `backend` - 読み込みとバッチ推論
 ///
 /// # Returns
-/// * `Result<(Vec<String>, usize), Error>` - 文ごとの訳と、切り捨て疑いの文の数
+/// * `Result<GroupOutput, Error>` - 文ごとの訳と件数
 ///
 /// # Errors
 /// 取り消し、読み込み失敗、件数不一致、または推論失敗
@@ -612,17 +634,80 @@ fn translate_group(
     cancel: &AtomicBool,
     resume: Option<&ResumeStore>,
     backend: &mut impl InferenceBackend,
-) -> Result<(Vec<String>, usize), Error> {
+) -> Result<GroupOutput, Error> {
     backend.ensure_loaded(direction, cancel)?;
-    let granularity = backend.granularity();
 
     let protected: Vec<(String, GlossaryRestore)> = sentences
         .iter()
         .map(|sentence| glossary.protect(sentence, direction))
         .collect();
     let protected_sentences: Vec<&str> = protected.iter().map(|(text, _)| text.as_str()).collect();
-    let plan = SegmentPlan::new(
+    let (translated, mut truncated) = infer_sentences(
+        direction,
         &protected_sentences,
+        cancel,
+        resume,
+        true,
+        backend,
+    )?;
+
+    let mut broken = Vec::new();
+    let mut parts: Vec<String> = Vec::with_capacity(translated.len());
+    for (index, (part, (_, restore))) in translated.iter().zip(&protected).enumerate() {
+        parts.push(restore.restore(part).unwrap_or_else(|| {
+            broken.push(index);
+            String::new()
+        }));
+    }
+
+    let mut missed = vec![false; sentences.len()];
+    if !broken.is_empty() {
+        let originals: Vec<&str> = broken.iter().map(|&index| sentences[index]).collect();
+        // 文数の進捗は 1 回目で数え終えているので、訳し直しでは出さない
+        let (retried, retried_truncated) =
+            infer_sentences(direction, &originals, cancel, resume, false, backend)?;
+        for ((index, part), cut) in broken.into_iter().zip(retried).zip(retried_truncated) {
+            let (text, applied) = protected[index].1.apply_unprotected(&part);
+            parts[index] = text;
+            truncated[index] = cut;
+            missed[index] = !applied;
+        }
+    }
+    Ok(GroupOutput {
+        parts,
+        truncated: truncated.into_iter().filter(|&hit| hit).count(),
+        missed,
+    })
+}
+
+/// 文の並びを分割してバッチで推論し、文ごとの訳と切り捨て疑いを返す
+///
+/// 進捗の番号はこの呼び出しの断片だけで数え、途中経過にあった断片は済んだものとして先に数える
+///
+/// # Arguments
+/// * `direction` - 翻訳方向 (モデルは読み込み済み)
+/// * `sentences` - モデルへ渡す文
+/// * `cancel` - 取り消し印
+/// * `resume` - 訳を覚え、覚えた訳を使う途中経過
+/// * `report` - 進捗を出すか
+/// * `backend` - バッチ推論
+///
+/// # Returns
+/// * `Result<(Vec<String>, Vec<bool>), Error>` - 文ごとの訳と、切り捨て疑いがあるか
+///
+/// # Errors
+/// 取り消し、件数不一致、または推論失敗
+fn infer_sentences(
+    direction: TranslationDirection,
+    sentences: &[&str],
+    cancel: &AtomicBool,
+    resume: Option<&ResumeStore>,
+    report: bool,
+    backend: &mut impl InferenceBackend,
+) -> Result<(Vec<String>, Vec<bool>), Error> {
+    let granularity = backend.granularity();
+    let plan = SegmentPlan::new(
+        sentences,
         granularity.split_tokens(),
         granularity.forces_split(),
         |sentence| backend.count_tokens(direction, sentence),
@@ -648,7 +733,9 @@ fn translate_group(
     );
     let translated =
         map_batches_cancellable(&batches, missing.len(), cancel, |from, to, _, batch| {
-            backend.on_progress(reused + from, reused + to, pieces.len());
+            if report {
+                backend.on_progress(reused + from, reused + to, pieces.len());
+            }
             let flagged = backend.translate_batch_flagged(direction, batch, cancel)?;
             // 切れた訳は途中経過に残さず、再開時に訳し直す
             if let Some(store) = resume
@@ -673,21 +760,15 @@ fn translate_group(
         piece_cut.push(cut);
     }
     let truncated = if backend.reports_truncation() {
-        plan.count_flagged(&piece_cut)
+        plan.flagged_sentences(&piece_cut)
     } else {
-        plan.count_truncated(
+        plan.truncated_sentences(
             &piece_parts,
             |text| backend.count_tokens(direction, text),
             |text| backend.count_output_tokens(direction, text),
         )
     };
-    let parts = plan
-        .merge(direction, &piece_parts)
-        .iter()
-        .zip(&protected)
-        .map(|(part, (_, restore))| restore.apply(part))
-        .collect();
-    Ok((parts, truncated))
+    Ok((plan.merge(direction, &piece_parts), truncated))
 }
 
 /// 文を件数と文字数でバッチに分ける

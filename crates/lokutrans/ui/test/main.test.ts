@@ -39,6 +39,7 @@ const view = (overrides: Partial<ViewState> = {}): ViewState => ({
   output: null,
   outputRev: 0,
   truncated: 0,
+  glossaryMissed: 0,
   detectionHint: null,
   lengthHint: null,
   translating: false,
@@ -145,6 +146,13 @@ describe("render", () => {
     assert.match(byId(dom, "truncated").textContent, /3 件/);
     dom.receive(view());
     assert.equal(byId(dom, "truncated").textContent, "");
+  });
+
+  it("用語集を適用できなかった文の件数を出す", () => {
+    dom.receive(view({ glossaryMissed: 2 }));
+    assert.match(byId(dom, "glossary-missed").textContent, /^2 文は用語集/);
+    dom.receive(view());
+    assert.equal(byId(dom, "glossary-missed").textContent, "");
   });
 
   it("コピー回数が増えたときだけ「コピー済み」を出す", () => {

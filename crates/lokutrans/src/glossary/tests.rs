@@ -422,7 +422,7 @@ fn restore_tolerates_case_and_spacing() {
 fn restore_ignores_placeholder_inside_word() {
     let book = glossary(&[("OpenAI", "オープンエーアイ", GlossaryScope::EnJa)]);
     let (_, restore) = book.protect("OpenAI", TranslationDirection::EnJa);
-    assert_eq!(restore.apply("xZxqa Zxqab"), "xZxqa Zxqab");
+    assert_eq!(restore.apply("xZxqa Zxqabc"), "xZxqa Zxqabc");
     assert_eq!(restore.apply("(Zxqa)"), "(オープンエーアイ)");
 }
 
@@ -821,4 +821,82 @@ fn entries_without_languages_are_parse_errors() {
         Glossary::load_from(&path),
         Err(Error::Config(crate::error::ConfigError::Parse(_)))
     ));
+}
+
+/// 1 文字の違いや過不足があるプレースホルダも指定訳へ戻すこと
+#[test]
+fn restore_accepts_near_placeholder() {
+    let mut glossary = Glossary::default();
+    glossary
+        .add("Rust", "ラスト", GlossaryScope::EnJa)
+        .expect("add");
+    let (_, restore) = glossary.protect("Rust is new.", TranslationDirection::EnJa);
+    for broken in ["Zxqas", "Zxq", "Xxqa", "Zxqo"] {
+        assert_eq!(
+            restore.restore(&format!("The {broken} is new.")).as_deref(),
+            Some("The ラスト is new."),
+            "{broken}"
+        );
+    }
+}
+
+/// 戻しきれないプレースホルダがあるときは文を返さないこと
+#[test]
+fn restore_rejects_broken_placeholder() {
+    let mut glossary = Glossary::default();
+    for (source, target) in [("alpha", "アルファ"), ("beta", "ベータ")] {
+        glossary
+            .add(source, target, GlossaryScope::EnJa)
+            .expect("add");
+    }
+    let (_, restore) = glossary.protect("alpha and beta", TranslationDirection::EnJa);
+    for output in [
+        // 大きく崩れた、消えた、どちらか区別できない、余分に残った
+        "Zxqabc と Zxqb",
+        "Zxqa だけ",
+        "Zxqx と Zxqy",
+        "Zxqa と Zxqb と Zxqas",
+    ] {
+        assert_eq!(restore.restore(output), None, "{output}");
+    }
+}
+
+/// すでに指定訳になっている箇所は置き換えないこと
+///
+/// 指定訳が原語を含むときに二重に置き換えない
+#[test]
+fn apply_keeps_text_already_translated() {
+    let mut glossary = Glossary::default();
+    glossary
+        .add("OpenAI", "OpenAI社", GlossaryScope::EnJa)
+        .expect("add");
+    let (_, restore) = glossary.protect("OpenAI is new.", TranslationDirection::EnJa);
+    // 訳し直した文
+    assert_eq!(
+        restore.apply_unprotected("OpenAI社とOpenAIは新しい。"),
+        ("OpenAI社とOpenAI社は新しい。".to_owned(), true)
+    );
+    // プレースホルダが消えた訳
+    assert_eq!(
+        restore.restore("OpenAI社は新しい。").as_deref(),
+        Some("OpenAI社は新しい。")
+    );
+}
+
+/// 指定訳の大文字小文字が訳文と違っても二重に置き換えないこと
+///
+/// 大文字小文字を直すだけの用語は指定訳の綴りにする
+#[test]
+fn apply_compares_translated_text_ignoring_case() {
+    let mut glossary = Glossary::default();
+    for (source, target) in [("iPhone", "Apple iPhone"), ("github", "GitHub")] {
+        glossary
+            .add(source, target, GlossaryScope::EnJa)
+            .expect("add");
+    }
+    let (_, restore) = glossary.protect("iPhone and github", TranslationDirection::EnJa);
+    assert_eq!(
+        restore.apply_unprotected("apple iPhone と github"),
+        ("apple iPhone と GitHub".to_owned(), true)
+    );
 }

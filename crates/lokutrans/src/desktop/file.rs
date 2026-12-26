@@ -241,21 +241,41 @@ impl FileSummary {
         }
     }
 
+    /// 用語集の指定訳を適用できなかった文の数を返す
+    ///
+    /// # Arguments
+    /// * `self` - 結果
+    ///
+    /// # Returns
+    /// * `usize` - 文の数
+    #[must_use]
+    pub(crate) const fn glossary_missed_sentences(&self) -> usize {
+        match self {
+            Self::Pdf(summary) => summary.glossary_missed_sentences,
+            Self::Text(summary) => summary.glossary_missed_sentences,
+        }
+    }
+
     /// 利用者に注意を促す点があるか
     ///
     /// # Arguments
     /// * `self` - 結果
     ///
     /// # Returns
-    /// * `bool` - 枠に収まらない段落・切れた疑いのある文・原文のまま残した段落があれば `true`
+    /// * `bool` - 枠に収まらない段落・切れた疑いのある文・用語を適用できなかった文・原文のまま残した段落があれば `true`
     #[must_use]
     pub(crate) const fn has_warning(&self) -> bool {
         match self {
-            Self::Pdf(summary) => summary.overflow_blocks > 0 || summary.truncated_sentences > 0,
+            Self::Pdf(summary) => {
+                summary.overflow_blocks > 0
+                    || summary.truncated_sentences > 0
+                    || summary.glossary_missed_sentences > 0
+            }
             Self::Text(summary) => {
                 summary.kept_original_blocks > 0
                     || summary.simplified_blocks > 0
                     || summary.truncated_sentences > 0
+                    || summary.glossary_missed_sentences > 0
             }
         }
     }

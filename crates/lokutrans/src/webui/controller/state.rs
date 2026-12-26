@@ -113,6 +113,7 @@ impl Controller {
                 .then(|| self.output.clone()),
             output_rev: self.output_rev,
             truncated: self.last_truncated,
+            glossary_missed: self.last_glossary_missed,
             detection_hint: self.hints.detection.clone(),
             length_hint: self.hints.length.clone(),
             translating,

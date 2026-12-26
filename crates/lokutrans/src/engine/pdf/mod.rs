@@ -141,6 +141,8 @@ pub struct PdfSummary {
     pub overflow_blocks: usize,
     /// 入力または出力の上限で切れた疑いがある文の数
     pub truncated_sentences: usize,
+    /// 用語集の指定訳を適用できなかった文の数
+    pub glossary_missed_sentences: usize,
 }
 
 /// 読み取ったページ
@@ -290,6 +292,7 @@ pub fn translate_pdf(
         direction,
         overflow_blocks,
         truncated_sentences: translated.truncated_sentences,
+        glossary_missed_sentences: translated.glossary_missed.iter().sum(),
     })
 }
 

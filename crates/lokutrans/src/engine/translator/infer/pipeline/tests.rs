@@ -120,6 +120,8 @@ struct MockBackend {
     multilingual: bool,
     /// `Some(切れたか)` なら推論側が切れを返す推論として振る舞う
     reported_cut: Option<bool>,
+    /// 訳に含まれる綴りを壊す (置き換え前, 置き換え後)
+    mangle: Option<(&'static str, &'static str)>,
 }
 
 impl MockBackend {
@@ -134,6 +136,7 @@ impl MockBackend {
             replicas: 1,
             granularity: Granularity::Sentence,
             multilingual: false,
+            mangle: None,
         }
     }
 
@@ -148,6 +151,7 @@ impl MockBackend {
             replicas: 1,
             granularity: Granularity::Sentence,
             multilingual: false,
+            mangle: None,
         }
     }
 }
@@ -188,7 +192,13 @@ impl InferenceBackend for MockBackend {
                 }
                 Ok(batch
                     .iter()
-                    .map(|sentence| tag_sentence(direction, sentence))
+                    .map(|sentence| {
+                        let tagged = tag_sentence(direction, sentence);
+                        match self.mangle {
+                            Some((from, to)) => tagged.replace(from, to),
+                            None => tagged,
+                        }
+                    })
                     .collect())
             }
         }
@@ -1068,4 +1078,51 @@ fn segments_path_keeps_segments_already_in_target() {
     assert_eq!(output.texts[0], french);
     assert_ne!(output.texts[1], segments[1]);
     assert_eq!(backend.progress, vec![(1, 1, 1)]);
+}
+
+/// プレースホルダが大きく崩れた文だけ、用語を退避せずに訳し直すこと
+#[test]
+fn inference_path_retranslates_sentence_with_broken_placeholder() {
+    let mut glossary = Glossary::default();
+    glossary
+        .add("Rust", "ラスト", GlossaryScope::EnJa)
+        .expect("add");
+    let mut backend = MockBackend::new(MockFail::None);
+    backend.mangle = Some(("Zxqa", "Zxqabc"));
+    let output = run_inference_path(
+        "Rust is new.",
+        DirectionMode::EnJa,
+        &glossary,
+        &AtomicBool::new(false),
+        &mut backend,
+    )
+    .expect("ok");
+
+    // 2 回目は原文を渡し、訳に残った原語を指定訳へ置き換える
+    assert_eq!(backend.seen_batches.len(), 2);
+    assert_eq!(backend.seen_batches[1].1, ["Rust is new."]);
+    assert_eq!(output.text, "日:ラスト is new.");
+    assert_eq!(output.glossary_missed_sentences, 0);
+}
+
+/// 訳し直しても指定訳が入らない文は件数に数えること
+#[test]
+fn inference_path_counts_sentences_missing_glossary_target() {
+    let mut glossary = Glossary::default();
+    glossary
+        .add("Rust", "ラスト", GlossaryScope::EnJa)
+        .expect("add");
+    let mut backend = MockBackend::new(MockFail::None);
+    backend.output_override = Some("錆は新しい。".to_owned());
+    let output = run_inference_path(
+        "Rust is new.",
+        DirectionMode::EnJa,
+        &glossary,
+        &AtomicBool::new(false),
+        &mut backend,
+    )
+    .expect("ok");
+
+    assert_eq!(output.text, "錆は新しい。");
+    assert_eq!(output.glossary_missed_sentences, 1);
 }

@@ -17,6 +17,7 @@ fn summary(overflow_blocks: usize) -> FileSummary {
         direction: TranslationDirection::EnJa,
         overflow_blocks,
         truncated_sentences: 0,
+        glossary_missed_sentences: 0,
     })
 }
 
@@ -26,6 +27,7 @@ fn text_summary(kept_original_blocks: usize) -> FileSummary {
         translated_blocks: 3,
         direction: TranslationDirection::EnJa,
         truncated_sentences: 0,
+        glossary_missed_sentences: 0,
         kept_original_blocks,
         simplified_blocks: 0,
     })
@@ -406,6 +408,7 @@ fn resume_note_follows_status_and_start() {
         direction: TranslationDirection::EnJa,
         overflow_blocks: 0,
         truncated_sentences: 0,
+        glossary_missed_sentences: 0,
     }));
     // 続きから訳し終えた
     assert!(
@@ -483,4 +486,24 @@ fn forgotten_checkpoints_leave_the_list() {
 
     session.forget_all_checkpoints();
     assert_eq!(session.checkpoints, []);
+}
+
+/// 用語を適用できなかった文があれば、ファイルの結果に注意を出すこと
+#[test]
+fn glossary_missed_sentences_warn_on_file_summary() {
+    let mut pdf = summary(0);
+    let mut text = text_summary(0);
+    if let FileSummary::Pdf(pdf) = &mut pdf {
+        pdf.glossary_missed_sentences = 3;
+    }
+    if let FileSummary::Text(text) = &mut text {
+        text.glossary_missed_sentences = 3;
+    }
+    for summary in [pdf, text] {
+        assert!(summary.has_warning());
+        assert_eq!(
+            summary_warnings(&summary),
+            ["3 文は用語集の指定訳を適用できませんでした"]
+        );
+    }
 }

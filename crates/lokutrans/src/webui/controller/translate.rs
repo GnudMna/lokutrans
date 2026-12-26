@@ -218,6 +218,7 @@ impl Controller {
         output: &TranslationOutput,
     ) {
         self.last_truncated = output.truncated_sentences;
+        self.last_glossary_missed = output.glossary_missed_sentences;
         self.replace_output(&output.text);
         match kind {
             PendingKind::Gui => {

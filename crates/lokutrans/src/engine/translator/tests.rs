@@ -104,6 +104,7 @@ fn translation_output_is_truncated_follows_count() {
         direction: TranslationDirection::JaEn,
         other_directions: Vec::new(),
         truncated_sentences: 0,
+        glossary_missed_sentences: 0,
     };
     assert!(!clear.is_truncated());
     let flagged = TranslationOutput {
@@ -111,6 +112,7 @@ fn translation_output_is_truncated_follows_count() {
         direction: TranslationDirection::EnJa,
         other_directions: Vec::new(),
         truncated_sentences: 2,
+        glossary_missed_sentences: 0,
     };
     assert!(flagged.is_truncated());
 }
@@ -123,6 +125,7 @@ fn direction_label_lists_both_when_mixed() {
         direction: TranslationDirection::JaEn,
         other_directions: Vec::new(),
         truncated_sentences: 0,
+        glossary_missed_sentences: 0,
     };
     assert_eq!(output.direction_label(), "日→英");
     output.other_directions = vec![TranslationDirection::EnJa];

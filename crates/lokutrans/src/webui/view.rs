@@ -76,6 +76,8 @@ pub(super) struct ViewState {
     pub output_rev: u64,
     /// 直近の翻訳で切り捨てが疑われる文の数
     pub truncated: usize,
+    /// 直近の翻訳で用語集の指定訳を適用できなかった文の数
+    pub glossary_missed: usize,
     /// 自動判定の結果の案内
     pub detection_hint: Option<String>,
     /// 区切りの無い長い文の注意

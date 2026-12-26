@@ -58,6 +58,8 @@ pub struct TranslationOutput {
     pub other_directions: Vec<TranslationDirection>,
     /// 入力または出力の上限で切れた疑いがある文の数
     pub truncated_sentences: usize,
+    /// 用語集の指定訳を適用できなかった文の数
+    pub glossary_missed_sentences: usize,
 }
 
 impl TranslationOutput {
@@ -151,6 +153,8 @@ pub struct SegmentsOutput {
     pub direction: Option<TranslationDirection>,
     /// 入力または出力の上限で切れた疑いがある文の数
     pub truncated_sentences: usize,
+    /// 段落ごとの、用語集の指定訳を適用できなかった文の数 (`texts` と同じ順)
+    pub glossary_missed: Vec<usize>,
 }
 
 /// 段落翻訳の進み具合

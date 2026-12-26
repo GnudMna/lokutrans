@@ -180,6 +180,8 @@ pub(super) struct Controller {
     status: String,
     status_tone: StatusTone,
     last_truncated: usize,
+    /// 直近の翻訳で用語を適用できなかった文の数
+    last_glossary_missed: usize,
     /// モデルの強制再取得が進行中か
     model_refreshing: bool,
     /// Hugging Face 取得の全体パーセント。取得中のみ `Some`
@@ -271,6 +273,7 @@ impl Controller {
             status,
             status_tone,
             last_truncated: 0,
+            last_glossary_missed: 0,
             model_refreshing: false,
             fetch_percent: None,
             copy_count: 0,
@@ -522,6 +525,7 @@ impl Controller {
             self.output_rev += 1;
         }
         self.last_truncated = 0;
+        self.last_glossary_missed = 0;
     }
 
     /// 出力欄を書き換え、画面へ反映させる

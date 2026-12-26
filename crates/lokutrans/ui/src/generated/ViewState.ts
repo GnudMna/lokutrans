@@ -64,6 +64,10 @@ outputRev: number,
  */
 truncated: number, 
 /**
+ * 直近の翻訳で用語集の指定訳を適用できなかった文の数
+ */
+glossaryMissed: number, 
+/**
  * 自動判定の結果の案内
  */
 detectionHint: string | null, 
