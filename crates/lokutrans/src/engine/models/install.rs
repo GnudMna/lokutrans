@@ -121,8 +121,10 @@ pub(super) fn download_into(
     let snapshot = staging.join("snapshot");
     fs::create_dir_all(&snapshot)?;
 
+    remove_leftover_staging(dest);
+
     let remaining = remaining_download_bytes(spec, &snapshot);
-    let needed = fetch_space_needed(remaining, spec);
+    let needed = fetch_space_needed(remaining);
     ensure_space(&models_root(), needed)?;
 
     let result = download_snapshot(spec, &snapshot, on_progress, cancel)
@@ -133,31 +135,84 @@ pub(super) fn download_into(
     result
 }
 
-pub(super) fn install_snapshot(src: &Path, dest: &Path, spec: &ModelSpec) -> Result<(), Error> {
-    let tmp = staging_dir(dest);
-    if tmp.exists() {
-        fs::remove_dir_all(&tmp)?;
+/// 中断で残った配置用の一時ディレクトリを消す
+///
+/// コピーで配置していた版の残りが容量を占めるため、空きを測る前に呼ぶ
+pub(super) fn remove_leftover_staging(dest: &Path) {
+    let leftover = staging_dir(dest);
+    if leftover.exists() {
+        crate::persist::remove_dir_best_effort(&leftover);
     }
+}
 
-    copy_dir(src, &tmp)?;
-    if !has_required_files(&tmp, spec) {
-        crate::persist::remove_dir_best_effort(&tmp);
+/// 取得したスナップショットを検証し、改名で配置する
+///
+/// 重みをコピーしないので、空き容量は取得する分だけで足りる
+/// 失敗した場合はスナップショットを残し、次回は取り直さずに配置し直せる
+pub(super) fn install_snapshot(src: &Path, dest: &Path, spec: &ModelSpec) -> Result<(), Error> {
+    if !has_required_files(src, spec) {
         return Err(ModelError::MissingInferenceFiles {
             path: src.to_path_buf(),
         }
         .into());
     }
-    if let Err(error) = verify_pinned_files(&tmp, spec) {
-        crate::persist::remove_dir_best_effort(&tmp);
-        return Err(error);
-    }
-    write_manifest(&tmp, spec)?;
+    verify_pinned_files(src, spec)?;
+    sync_pinned_files(src, spec)?;
+    write_manifest(src, spec)?;
+    move_into_place(src, dest, fetch_space_needed(spec.pinned_total_size()))
+}
 
-    if let Err(error) = swap_into_place(&tmp, dest) {
-        crate::persist::remove_dir_best_effort(&tmp);
-        return Err(error.into());
+/// 固定ファイルの中身をディスクへ書き切る
+///
+/// 電源断の後に中身が欠けたまま、後で書くマニフェストだけが残らないよう永続化する
+fn sync_pinned_files(dir: &Path, spec: &ModelSpec) -> io::Result<()> {
+    for file in spec.pinned_files() {
+        // Windows の `sync_all` は書き込み権限のあるハンドルが要る
+        fs::OpenOptions::new()
+            .write(true)
+            .open(dir.join(file.name))?
+            .sync_all()?;
     }
     Ok(())
+}
+
+/// `src` を改名して `dest` へ差し替える
+///
+/// ジャンクションなどで別のボリュームになり改名できない場合だけ、コピーしてから差し替える
+fn move_into_place(src: &Path, dest: &Path, copy_space_needed: u64) -> Result<(), Error> {
+    if let Some(parent) = dest.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    match swap_into_place(src, dest) {
+        Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {
+            copy_into_place(src, dest, copy_space_needed)
+        }
+        result => Ok(result?),
+    }
+}
+
+/// `src` を配置先の一時ディレクトリへコピーしてから `dest` へ差し替える
+///
+/// # Arguments
+/// * `src` - コピー元 (残す)
+/// * `dest` - 配置先
+/// * `needed` - 配置先のボリュームに必要な空きバイト
+///
+/// # Returns
+/// * `Result<(), Error>` - 成功時は `()`
+///
+/// # Errors
+/// 配置先の空きが足りない、またはコピーか差し替えに失敗した場合
+pub(super) fn copy_into_place(src: &Path, dest: &Path, needed: u64) -> Result<(), Error> {
+    if let Some(parent) = dest.parent() {
+        ensure_space(parent, needed)?;
+    }
+    let tmp = staging_dir(dest);
+    let result = copy_dir(src, &tmp).and_then(|()| swap_into_place(&tmp, dest));
+    if result.is_err() {
+        crate::persist::remove_dir_best_effort(&tmp);
+    }
+    Ok(result?)
 }
 
 pub(super) fn copy_dir(src: &Path, dest: &Path) -> io::Result<()> {

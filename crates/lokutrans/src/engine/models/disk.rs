@@ -1,6 +1,6 @@
 //! モデル配置先のディスク空き容量
 //!
-//! 取得と配置のピーク使用量を見て、足りなければ書き込み前に止める
+//! 取得で増える使用量を見て、足りなければ書き込み前に止める
 
 #![expect(
     unsafe_code,
@@ -10,14 +10,13 @@
 use std::io;
 use std::path::Path;
 
-use super::spec::ModelSpec;
 use crate::error::{Error, ModelError};
 
 // ======================================================================
 // 定数
 // ======================================================================
 
-/// ファイルシステム余裕。配置の一時ディレクトリ分に足す
+/// ファイルシステム余裕。取得する分に足す
 pub const DISK_MARGIN_BYTES: u64 = 64 * 1024 * 1024;
 
 // ======================================================================
@@ -26,20 +25,16 @@ pub const DISK_MARGIN_BYTES: u64 = 64 * 1024 * 1024;
 
 /// 取得と配置に必要なバイト数を返す
 ///
-/// 未取得分に加え、スナップショットから配置先へコピーする分と余裕を足す
-/// 配置先の旧モデルは差し替えが改名で済み、すでにディスク上にあるので足さない
+/// 未取得分に余裕を足す。配置と旧モデルの退避は改名で済むので足さない
 ///
 /// # Arguments
 /// * `remaining_download` - これから取るバイト
-/// * `spec` - 配置する固定版
 ///
 /// # Returns
 /// * `u64` - 空きとして必要なバイト
 #[must_use]
-pub fn fetch_space_needed(remaining_download: u64, spec: &ModelSpec) -> u64 {
-    remaining_download
-        .saturating_add(spec.pinned_total_size())
-        .saturating_add(DISK_MARGIN_BYTES)
+pub const fn fetch_space_needed(remaining_download: u64) -> u64 {
+    remaining_download.saturating_add(DISK_MARGIN_BYTES)
 }
 
 /// 空きが必要量以上か
@@ -156,47 +151,11 @@ pub fn available_bytes(path: &Path) -> io::Result<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::engine::models::spec::{ModelSpec, PinnedFile, TokenizerSpec};
 
-    const FAKE_SPEC: ModelSpec = ModelSpec {
-        repo: "owner/name",
-        revision: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        model_bin: PinnedFile {
-            name: "model.bin",
-            sha256: "9a129038d9a00aed0cf6a7ea059ca50a813449061ab87848cf1a13eafdf33b2c",
-            size: 100,
-        },
-        sidecars: &[
-            PinnedFile {
-                name: "config.json",
-                sha256: "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
-                size: 2,
-            },
-            PinnedFile {
-                name: "source.spm",
-                sha256: "043a718774c572bd8a25adbeb1bfcd5c0256ae11cecf9f9c3f925d0e52beaf89",
-                size: 1,
-            },
-            PinnedFile {
-                name: "target.spm",
-                sha256: "e3b98a4da31a127d4bde6e43033f66ba274cab0eb7eb1c70ec41402bf6273dd8",
-                size: 1,
-            },
-            PinnedFile {
-                name: "shared_vocabulary.json",
-                sha256: "273e2549599ddf859b4c24385dfb4dcc23e8e66994c2c176b90c602f77a795c0",
-                size: 5,
-            },
-        ],
-        tokenizer: TokenizerSpec::Auto,
-    };
-
-    /// 初回取得は未取得分 + 配置コピー + 余裕であること
+    /// 必要量は未取得分 + 余裕であること
     #[test]
-    fn fetch_space_needed_includes_install_copy_and_margin() {
-        let pinned = FAKE_SPEC.pinned_total_size();
-        let needed = fetch_space_needed(40, &FAKE_SPEC);
-        assert_eq!(needed, 40 + pinned + DISK_MARGIN_BYTES);
+    fn fetch_space_needed_adds_only_margin() {
+        assert_eq!(fetch_space_needed(40), 40 + DISK_MARGIN_BYTES);
     }
 
     /// 空きが必要量以上なら通すこと

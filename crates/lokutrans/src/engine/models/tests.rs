@@ -5,7 +5,8 @@ use std::io;
 use std::path::Path;
 
 use super::install::{
-    backup_dir, copy_dir, copy_model_dir_if_needed, install_snapshot, staging_dir, swap_into_place,
+    backup_dir, copy_dir, copy_into_place, copy_model_dir_if_needed, install_snapshot,
+    remove_leftover_staging, staging_dir, swap_into_place,
 };
 use super::*;
 use crate::test_support::TempDir;
@@ -221,6 +222,78 @@ fn copy_dir_copies_read_only_file() {
     );
 }
 
+/// 検証したスナップショットはコピーせず改名で配置すること
+///
+/// 系統名のディレクトリ (`quickmt`) がまだ無くても配置する
+#[test]
+fn install_snapshot_moves_source_into_place() {
+    let root_guard = TempDir::new("install-move");
+    let root = root_guard.path().to_path_buf();
+    let src = root.join("src");
+    let dest = root.join("quickmt").join("en-ja");
+    write_required(&src, b"weights");
+
+    install_snapshot(&src, &dest, &FAKE_SPEC).expect("install");
+
+    // 元は残らず、配置先は固定版として使える
+    assert!(!src.exists());
+    assert_eq!(
+        evaluate_local(&dest, &FAKE_SPEC),
+        LocalModelStatus::Pinned {
+            record_manifest: false
+        }
+    );
+}
+
+/// 改名できないときのコピーは元を残して配置すること
+#[test]
+fn copy_into_place_keeps_source() {
+    let root_guard = TempDir::new("copy-into-place");
+    let root = root_guard.path().to_path_buf();
+    let src = root.join("src");
+    let dest = root.join("quickmt").join("en-ja");
+    write_required(&src, b"weights");
+
+    copy_into_place(&src, &dest, 1).expect("copy");
+
+    assert!(has_required_files(&src, &FAKE_SPEC));
+    assert!(has_required_files(&dest, &FAKE_SPEC));
+    assert!(!staging_dir(&dest).exists());
+}
+
+/// 配置先の空きが足りなければコピーせず空き不足にすること
+#[test]
+fn copy_into_place_rejects_short_disk() {
+    let root_guard = TempDir::new("copy-into-place-short");
+    let root = root_guard.path().to_path_buf();
+    let src = root.join("src");
+    let dest = root.join("en-ja");
+    write_required(&src, b"weights");
+
+    let error = copy_into_place(&src, &dest, u64::MAX).expect_err("short");
+
+    assert!(error.is_insufficient_disk());
+    assert!(!dest.exists());
+    assert!(!staging_dir(&dest).exists());
+}
+
+/// 残った一時ディレクトリだけを消して配置先は残すこと
+#[test]
+fn remove_leftover_staging_keeps_dest() {
+    let root_guard = TempDir::new("leftover-staging");
+    let root = root_guard.path().to_path_buf();
+    let dest = root.join("en-ja");
+    write_required(&dest, b"weights");
+    write_required(&staging_dir(&dest), b"half");
+
+    remove_leftover_staging(&dest);
+    // 残りが無くても何もしない
+    remove_leftover_staging(&dest);
+
+    assert!(!staging_dir(&dest).exists());
+    assert!(has_required_files(&dest, &FAKE_SPEC));
+}
+
 /// `model.bin` が無いスナップショットは配置しないこと
 #[test]
 fn install_snapshot_rejects_missing_model_bin() {
@@ -283,6 +356,8 @@ fn install_snapshot_rejects_hash_mismatch() {
 
     let error = install_snapshot(&src, &dest, &FAKE_SPEC).expect_err("hash");
     assert!(!dest.exists());
+    // 取得したファイルは残す
+    assert!(src.join(MODEL_BIN_FILE).is_file());
     assert!(error.to_string().contains("SHA-256"));
 }
 
