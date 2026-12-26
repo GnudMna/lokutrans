@@ -10,7 +10,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::TextFormat;
-use crate::glossary::{choose_prefix, match_placeholder_at, placeholder};
+use crate::glossary::{choose_prefix, match_placeholder_at, near_placeholder_at, placeholder};
 
 // ======================================================================
 // 定数
@@ -244,6 +244,7 @@ impl Protected {
     /// 訳文のプレースホルダを元の記法へ戻す
     ///
     /// モデルが大文字小文字を変えたり、文字の間に空白を挟んだりしても探す
+    /// 見つからないものがあれば、そのプレースホルダに限って 1 文字だけ崩れた綴り (`Xxqa` など) も当てて探し直す
     /// リンクの `[` をモデルが落としたときは補い、`] (` のような余計な空白は詰める
     /// 退避した箇所が 1 つでも見つからない、またはリンクの括弧を整えられなければ戻せないので `None` を返す
     ///
@@ -263,7 +264,20 @@ impl Protected {
         } else {
             translated.to_owned()
         };
-        let translated = translated.as_str();
+        let strict = self.substitute(&translated, &[]);
+        let (out, found) = if strict.1.iter().all(|&found| found) {
+            strict
+        } else {
+            let fuzzy: Vec<bool> = strict.1.iter().map(|&found| !found).collect();
+            self.substitute(&translated, &fuzzy)
+        };
+        found.iter().all(|&flag| flag).then_some(out)
+    }
+
+    /// 訳文のプレースホルダを置き換え、置き換えた文字列と退避箇所ごとに見つかったかを返す
+    ///
+    /// `fuzzy` が立つ退避箇所は、モデルが 1 文字だけ変えた綴りも当てる
+    fn substitute(&self, translated: &str, fuzzy: &[bool]) -> (String, Vec<bool>) {
         // 長いプレースホルダ (Zxqaa) を短いもの (Zxqa) より先に試す
         let mut order: Vec<usize> = (0..self.spans.len()).collect();
         order.sort_by_key(|&index| std::cmp::Reverse(self.spans[index].token.len()));
@@ -273,10 +287,22 @@ impl Protected {
         let mut pos = 0;
         while let Some(ch) = translated[pos..].chars().next() {
             let hit = if ch.is_ascii_alphabetic() {
-                order.iter().find_map(|&index| {
-                    match_placeholder_at(translated, pos, &self.spans[index].token)
-                        .map(|end| (index, end))
-                })
+                // 正しい綴りのプレースホルダを、崩れた綴りの照合より先に当てる
+                order
+                    .iter()
+                    .find_map(|&index| {
+                        match_placeholder_at(translated, pos, &self.spans[index].token)
+                            .map(|end| (index, end))
+                    })
+                    .or_else(|| {
+                        order
+                            .iter()
+                            .filter(|&&index| fuzzy.get(index).is_some_and(|&fuzzy| fuzzy))
+                            .find_map(|&index| {
+                                near_placeholder_at(translated, pos, &self.spans[index].token)
+                                    .map(|end| (index, end))
+                            })
+                    })
             } else {
                 None
             };
@@ -304,7 +330,7 @@ impl Protected {
                 pos += ch.len_utf8();
             }
         }
-        found.iter().all(|&flag| flag).then_some(out)
+        (out, found)
     }
 }
 
