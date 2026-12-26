@@ -505,6 +505,109 @@ fn protect_replaces_repeated_terms() {
     );
 }
 
+/// URL とメールアドレスの中の語句は置き換えないこと
+///
+/// 同じ文の地の文にある語句は置き換える
+#[test]
+fn protect_keeps_urls_and_emails() {
+    let book = glossary(&[("rust", "ラスト", GlossaryScope::Both)]);
+    for literal in [
+        "https://www.rust-lang.org",
+        "HTTP://example.com/rust?q=rust#rust",
+        "ssh://git@example.com/rust.git",
+        "https://de.example.org/wiki/für-rust",
+        "www.rust-lang.org",
+        "rust@example.com",
+        "dev.rust+news@mail.rust-lang.org",
+        "mailto:rust@example.com",
+    ] {
+        let text = format!("Rust: ({literal}), rust.");
+        let (protected, restore) = book.protect(&text, TranslationDirection::EnJa);
+        assert_eq!(
+            protected,
+            format!("{}: ({literal}), {}.", ph(0), ph(1)),
+            "{literal}"
+        );
+        assert_eq!(restore.count(), 2, "{literal}");
+    }
+}
+
+/// `_` で強調した URL とメールアドレスの中の語句は置き換えないこと
+#[test]
+fn protect_keeps_underscored_literals() {
+    let book = glossary(&[("rust", "ラスト", GlossaryScope::Both)]);
+    for text in [
+        "_admin@rust-lang.org_",
+        "__admin@rust-lang.org__.",
+        "_www.rust-lang.org_",
+        "_https://rust-lang.org_",
+    ] {
+        let (_, restore) = book.protect(text, TranslationDirection::EnJa);
+        assert_eq!(restore.count(), 0, "{text}");
+    }
+}
+
+/// 記号で囲んだ URL は、URL 全体を登録した語句が当たること
+#[test]
+fn protect_replaces_whole_url_wrapped_in_marks() {
+    let book = glossary(&[("https://a.com", "公式サイト", GlossaryScope::EnJa)]);
+    for (open, close) in [("`", "`"), ("**", "**"), ("*", "*"), ("~~", "~~")] {
+        let text = format!("See {open}https://a.com{close}.");
+        let (protected, _) = book.protect(&text, TranslationDirection::EnJa);
+        assert_eq!(protected, format!("See {open}{}{close}.", ph(0)), "{text}");
+    }
+}
+
+/// URL やメールアドレスでない並びの語句は置き換えること
+#[test]
+fn protect_replaces_terms_next_to_literal_like_text() {
+    let book = glossary(&[("rust", "ラスト", GlossaryScope::Both)]);
+    for text in [
+        "@rust",
+        "rust@localhost",
+        "rust://",
+        "www. rust",
+        "rust.org",
+    ] {
+        let (_, restore) = book.protect(text, TranslationDirection::EnJa);
+        assert_eq!(restore.count(), 1, "{text}");
+    }
+}
+
+/// 日本語が空白なしで続く URL は、日本語の手前で終わること
+#[test]
+fn protect_ends_url_before_unspaced_text() {
+    let book = glossary(&[("参照", "reference", GlossaryScope::JaEn)]);
+    for text in [
+        "https://example.com/参照",
+        "rust@example.com参照",
+        "www.example.com参照",
+    ] {
+        let (_, restore) = book.protect(text, TranslationDirection::JaEn);
+        assert_eq!(restore.count(), 1, "{text}");
+    }
+}
+
+/// URL やメールアドレスの全体を含む語句は置き換えること
+#[test]
+fn protect_replaces_term_covering_whole_literal() {
+    let book = glossary(&[("rust@example.com", "窓口", GlossaryScope::EnJa)]);
+    let (protected, restore) = book.protect("Ask rust@example.com.", TranslationDirection::EnJa);
+    assert_eq!(protected, format!("Ask {}.", ph(0)));
+    assert_eq!(restore.count(), 1);
+}
+
+/// 取りこぼし補正でも URL とメールアドレスを書き換えないこと
+#[test]
+fn leftover_keeps_urls_and_emails() {
+    let book = glossary(&[("rust", "ラスト", GlossaryScope::EnJa)]);
+    let (_, restore) = book.protect("rust", TranslationDirection::EnJa);
+    assert_eq!(
+        restore.apply("rust https://rust-lang.org rust@example.com"),
+        "ラスト https://rust-lang.org rust@example.com"
+    );
+}
+
 /// 壊れた TOML は退避し、空の用語集で起動できること
 #[test]
 fn recover_corrupt_toml_backs_up_and_returns_empty() {
