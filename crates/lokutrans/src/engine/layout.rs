@@ -74,6 +74,7 @@ impl TextLayout {
     /// 入力を行構成に分解する
     ///
     /// 先頭と末尾の空行は落とし、途中の空行はそのまま残す
+    /// 引用の最初の行にある注記の指定 (`> [!NOTE]` や `> [!info]- 題名`) は訳さずに残し、題名だけを訳す
     /// 文が行をまたいで折り返されているときは 1 行にまとめる
     /// 折り返しとみなすのは次のいずれか
     /// * 行末が読点・カンマ
@@ -140,12 +141,19 @@ impl TextLayout {
         let mut lines = Vec::new();
         let mut index = first;
         while index <= last {
-            let (prefix, mut content) = split_prefix(raw[index]);
+            let callout = callout_prefix_len(&raw, index);
+            let (prefix, mut content) = callout.map_or_else(
+                || split_prefix(raw[index]),
+                |len| (&raw[index][..len], raw[index][len..].to_owned()),
+            );
             let mut last_physical = index;
             index += 1;
             if has_translatable_text(&content) {
-                while index <= last
+                // 注記の題名は 1 行で終わるので、次の行をつながない
+                while callout.is_none()
+                    && index <= last
                     && !hard_breaks[last_physical]
+                    && callout_prefix_len(&raw, index).is_none()
                     && continues_on_next_line(
                         &content,
                         raw[index],
@@ -282,9 +290,105 @@ fn split_prefix(line: &str) -> (&str, String) {
     let spaces = line[body_start..].len() - line[body_start..].trim_start().len();
     let mut split = body_start + spaces;
     if marker > 0 {
+        // 入れ子の引用は、記号をすべて行頭に含める
+        if line[indent..].starts_with('>') {
+            while line[split..].starts_with('>')
+                && let Some(len) = list_marker_len(&line[split..])
+            {
+                split += len;
+                split += line[split..].len() - line[split..].trim_start().len();
+            }
+        }
         split += task_marker_len(&line[split..]);
     }
     (&line[..split], line[split..].to_owned())
+}
+
+/// 注記の指定がある行なら、題名の手前までのバイト長を返す
+///
+/// 引用の最初の行にあるときに限る (GitHub のアラートと Obsidian のコールアウト)
+///
+/// # Arguments
+/// * `raw` - 末尾の空白を落とした全行
+/// * `index` - 調べる行の位置
+///
+/// # Returns
+/// * `Option<usize>` - 引用の記号・指定・後ろの空白のバイト長。指定の行でなければ `None`
+fn callout_prefix_len(raw: &[&str], index: usize) -> Option<usize> {
+    let line = raw[index];
+    let (depth, content) = split_quotes(line);
+    if depth == 0 {
+        return None;
+    }
+    let kind = content.strip_prefix("[!")?;
+    let close = kind.find(']')?;
+    let name = &kind[..close];
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_')
+    {
+        return None;
+    }
+    let after = &kind[close + 1..];
+    // `+` `-` は折りたたみの指定
+    let after = after.strip_prefix(['+', '-']).unwrap_or(after);
+    if !after.is_empty() && !after.starts_with(char::is_whitespace) {
+        return None;
+    }
+    if continues_quote(raw, index, depth) {
+        return None;
+    }
+    Some(line.len() - after.trim_start().len())
+}
+
+/// 深さ `depth` の引用が、前の行から続いているか
+///
+/// 引用の記号が無い (浅い) 行も、段落の続き (遅延継続行) なら引用を終えない
+///
+/// # Arguments
+/// * `raw` - 末尾の空白を落とした全行
+/// * `index` - 調べる行の位置
+/// * `depth` - 調べる行の引用の深さ
+///
+/// # Returns
+/// * `bool` - 続いていれば `true`
+fn continues_quote(raw: &[&str], index: usize, depth: usize) -> bool {
+    for (at, line) in raw[..index].iter().enumerate().rev() {
+        let (previous_depth, content) = split_quotes(line);
+        if previous_depth >= depth {
+            // 段落でない引用の行のあとには、遅延継続行を続けられない
+            return at + 1 == index || !ends_paragraph(content);
+        }
+        if ends_paragraph(content) || list_marker_len(content).is_some() {
+            return false;
+        }
+    }
+    false
+}
+
+/// 段落の続きにならない行 (空行・見出し・水平線・コードフェンス) か
+///
+/// `content` は引用の記号と行頭の空白を除いた行
+fn ends_paragraph(content: &str) -> bool {
+    let heading = content.starts_with('#') && list_marker_len(content).is_some();
+    let fence = content.starts_with("```") || content.starts_with("~~~");
+    let rule = ['-', '*', '_'].into_iter().any(|mark| {
+        content.chars().filter(|&ch| ch == mark).count() >= 3
+            && content.chars().all(|ch| ch == mark || ch.is_whitespace())
+    });
+    content.is_empty() || heading || fence || rule
+}
+
+/// 行頭の引用の記号を数え、記号と空白を除いた残りを返す
+fn split_quotes(line: &str) -> (usize, &str) {
+    let mut depth = 0;
+    let mut rest = line.trim_start();
+    while let Some(content) = rest.strip_prefix('>') {
+        depth += 1;
+        rest = content.trim_start();
+    }
+    (depth, rest)
 }
 
 /// 箇条書きの直後にあるタスクの印と、続く空白のバイト長を返す
@@ -666,6 +770,82 @@ mod tests {
             roundtrip("## Title\n> Quoted text.", TranslationDirection::EnJa),
             "## <Title>\n> <Quoted text.>"
         );
+    }
+
+    /// 引用の最初の行の注記の指定を訳さずに残し、題名と本文を訳すこと
+    #[test]
+    fn keeps_callout_markers() {
+        for marker in [
+            "> [!NOTE]",
+            ">[!tip]",
+            "> > [!WARNING]",
+            "  > [!Caution]",
+            "> [!info]-",
+            "> [!my_type]+",
+        ] {
+            // 本文の引用は、指定の行と同じ深さにする
+            let quote = if marker.starts_with("> >") {
+                "> > "
+            } else {
+                "> "
+            };
+            let text = format!("Intro\n{marker}\n{quote}body.");
+            assert_eq!(
+                TextLayout::parse(&text).sentences(),
+                vec!["Intro", "body."],
+                "{marker}"
+            );
+            assert_eq!(
+                roundtrip(&text, TranslationDirection::EnJa),
+                format!("<Intro>\n{marker}\n{quote}<body.>")
+            );
+        }
+        // 題名は指定と分けて訳し、次の行とつながない
+        assert_eq!(
+            roundtrip(
+                "> [!faq]- what is it,\nlazy line",
+                TranslationDirection::EnJa
+            ),
+            "> [!faq]- <what is it,>\n<lazy line>"
+        );
+    }
+
+    /// 注記にならない位置や形の指定は、本文として訳すこと
+    #[test]
+    fn translates_lines_that_are_not_callout_markers() {
+        for (text, sentence) in [
+            ("[!NOTE]", "[!NOTE]"),
+            ("> [!two words]", "[!two words]"),
+            (
+                "> [!note](https://example.com)",
+                "[!note](https://example.com)",
+            ),
+        ] {
+            assert_eq!(
+                TextLayout::parse(text).sentences(),
+                vec![sentence],
+                "{text}"
+            );
+        }
+        // 引用の途中の行は指定とみなさない (遅延継続行を挟んでも同じ)
+        for text in ["> Para.\n> [!NOTE]", "> Para.\nlazy.\n> [!NOTE]"] {
+            let layout = TextLayout::parse(text);
+            assert_eq!(layout.sentences().last(), Some(&"[!NOTE]"), "{text}");
+        }
+        // 空行・箇条書き・水平線などで引用が終わったあとは指定とみなす
+        for text in [
+            "> Para.\n---\n> [!NOTE]",
+            "> Para.\n___\n> [!NOTE]",
+            "> Para.\n```\n> [!NOTE]",
+            "> Para.\n~~~\n> [!NOTE]",
+            "> ---\nPlain.\n> [!NOTE]",
+            "> Para.\n\n> [!NOTE]",
+            "> Para.\n>\nPlain.\n> [!NOTE]",
+            "> Para.\n- item\n> [!NOTE]",
+        ] {
+            let layout = TextLayout::parse(text);
+            assert!(!layout.sentences().contains(&"[!NOTE]"), "{text}");
+        }
     }
 
     /// 英文の折り返しは 1 文にまとめること
