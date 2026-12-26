@@ -32,7 +32,7 @@ $root = if ($env:CLAUDE_PROJECT_DIR) { $env:CLAUDE_PROJECT_DIR } else { (git rev
 $uiDir = Join-Path $root 'crates/lokutrans/ui'
 
 # ビルドの入力になる、変更中・未追跡のファイル (削除は対象外。dist との新旧を比べられないため)
-# ソース・ページに加え、出力を変え得る依存 (package.json・ロックファイル) と型設定 (tsconfig*.json) も含める。
+# ソース・ページ・ページが参照するアイコンに加え、出力を変え得る依存 (package.json・ロックファイル) と型設定 (tsconfig*.json) も含める。
 # ロックファイルは pnpm ワークスペースのルートである直下にだけ置く
 # -z で NUL 区切りにし、ASCII 以外のファイル名も引用符・8 進表記なしで受け取る。
 # 名前の変更 (R) とコピー (C) は「新しいパス NUL 元のパス」の 2 要素になるため、元のパスを読み飛ばす
@@ -42,7 +42,8 @@ $buildInputs = @(
     'crates/lokutrans/ui/vite.config.ts',
     'crates/lokutrans/ui/package.json',
     ':(glob)crates/lokutrans/ui/tsconfig*.json',
-    'pnpm-lock.yaml'
+    'pnpm-lock.yaml',
+    'assets/icon.ico'
 )
 $entries = @((git -C $root status --porcelain -z -uall -- @buildInputs | Out-String) -split "`0")
 $changed = [System.Collections.Generic.List[string]]::new()
