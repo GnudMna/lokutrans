@@ -438,15 +438,19 @@ impl LoadedFile for WordFile<'_> {
     fn segments(&self) -> Vec<String> {
         self.units
             .iter()
-            .map(|unit| unit.text().to_owned())
+            .flat_map(Unit::texts)
+            .map(str::to_owned)
             .collect()
     }
 
     fn apply(&mut self, texts: &[String]) -> Vec<Outcome> {
-        let mut outcomes = Vec::with_capacity(self.units.len());
-        for (unit, text) in self.units.iter().zip(texts) {
-            let (outcome, rewrite) = unit.apply(text);
-            outcomes.push(outcome);
+        let mut outcomes = Vec::with_capacity(texts.len());
+        let mut rest = texts;
+        for unit in &self.units {
+            let (mine, others) = rest.split_at(unit.texts().count().min(rest.len()));
+            rest = others;
+            let (unit_outcomes, rewrite) = unit.apply(mine);
+            outcomes.extend(unit_outcomes);
             if let Some(rewrite) = rewrite {
                 let key = Rc::as_ptr(&rewrite.paragraph);
                 self.translated_only.insert(key, rewrite.translated);

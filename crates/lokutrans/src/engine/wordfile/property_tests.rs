@@ -129,7 +129,8 @@ fn unit_texts(part: &Part) -> Vec<String> {
     let names = Names::of(&part.root);
     paragraph::collect(&part.root, &names)
         .iter()
-        .map(|unit| unit.text().split_whitespace().collect())
+        .flat_map(paragraph::Unit::texts)
+        .map(|text| text.split_whitespace().collect())
         .collect()
 }
 
@@ -139,7 +140,8 @@ fn rewrite(part: &Part, answer: impl Fn(&str) -> String) -> (String, String) {
     let mut translated = Replacements::new();
     let mut bilingual = Replacements::new();
     for unit in paragraph::collect(&part.root, &names) {
-        if let (_, Some(rewrite)) = unit.apply(&answer(unit.text())) {
+        let answers: Vec<String> = unit.texts().map(&answer).collect();
+        if let (_, Some(rewrite)) = unit.apply(&answers) {
             let key = Rc::as_ptr(&rewrite.paragraph);
             translated.insert(key, rewrite.translated);
             bilingual.insert(key, rewrite.bilingual);

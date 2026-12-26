@@ -3,7 +3,8 @@
 //! 段落 (`w:p`) の中の文字 (`w:r` の `w:t`) をつないで 1 つの段落として訳す
 //! 書式 (`w:rPr`) やリンクなどの囲み (`w:hyperlink` など) が段落の大半と違う部分は前後をプレースホルダで挟み、
 //! タブ・画像・脚注の参照・フィールドの命令など文字でない部分はプレースホルダへ退避して、訳したあとに戻す
-//! 書式を戻せなければ書式を外して訳文を使い、文字でない部分が訳文から消えた段落は原文のまま残す
+//! 段落内の改行 (`w:br` `w:cr`) があれば、改行の前後を別々に訳す
+//! 書式を戻せなければ書式を外して訳文を使い、文字でない部分が訳文から消えた部分は原文のまま残す
 //! テキストボックスの中の段落は、それを含む段落とは別の単位として訳す
 
 use std::fmt::Write as _;
@@ -76,6 +77,22 @@ pub struct Unit {
     /// 文字でない部分
     atoms: Vec<Atom>,
     /// 原文の並び (対訳の原文の写しに使う)
+    source: Vec<Item>,
+    /// 段落内の改行で区切った部分 (先頭から)
+    parts: Vec<Part>,
+}
+
+/// 段落を改行で区切った部分
+enum Part {
+    /// 訳さずにそのまま置く部分 (改行と、訳す文字の無い部分)
+    Fixed(Vec<Item>),
+    /// 訳す部分
+    Line(Line),
+}
+
+/// 段落の中の、改行を含まない訳す単位
+struct Line {
+    /// 原文の並び (訳を使えないときに戻す)
     source: Vec<Item>,
     /// 訳文の前にそのまま置く部分
     lead: Vec<Item>,
@@ -241,39 +258,51 @@ impl Unit {
     /// * `self` - 訳す段落
     ///
     /// # Returns
-    /// * `&str` - 訳す文字列
-    #[must_use]
-    pub fn text(&self) -> &str {
-        &self.text
+    /// * `impl Iterator<Item = &str>` - 改行で区切った部分ごとの訳す文字列 (1 つ以上)
+    pub fn texts(&self) -> impl Iterator<Item = &str> {
+        self.lines().map(|line| line.text.as_str())
     }
 
     /// 訳文から段落の差し替えを作る
     ///
-    /// 書式と文字でない部分をすべて戻せればそのまま使う。書式だけを戻せなければ書式を外し、
-    /// 文字でない部分や URL が欠けたら原文のまま残す (差し替えを作らない)
+    /// 改行で区切った部分ごとに、書式と文字でない部分をすべて戻せればそのまま使う
+    /// 書式だけを戻せなければ書式を外し、文字でない部分や URL が欠けたらその部分は原文のまま残す
+    /// すべての部分を原文のまま残すときは差し替えを作らない
     ///
     /// # Arguments
     /// * `self` - 訳す段落
-    /// * `translated` - エンジンの訳
+    /// * `translated` - `texts` と同じ順のエンジンの訳 (足りない分は原文のまま残す)
     ///
     /// # Returns
-    /// * `(Outcome, Option<Rewrite>)` - 書き戻した結果と、原文のまま残さないときの差し替え
+    /// * `(Vec<Outcome>, Option<Rewrite>)` - `texts` と同じ順の結果と、差し替え
     #[must_use]
-    pub fn apply(&self, translated: &str) -> (Outcome, Option<Rewrite>) {
-        let translated = translated.trim();
-        if translated.is_empty() {
-            return (Outcome::Kept, None);
+    pub fn apply(&self, translated: &[String]) -> (Vec<Outcome>, Option<Rewrite>) {
+        let mut translated = translated.iter();
+        let mut outcomes = Vec::new();
+        let mut items = Vec::new();
+        let mut changed = false;
+        for part in &self.parts {
+            match part {
+                Part::Fixed(fixed) => items.extend(fixed.iter().cloned()),
+                Part::Line(line) => {
+                    let text = translated.next().map_or("", |text| text.trim());
+                    let (outcome, restored) = Self::restore(line, text);
+                    outcomes.push(outcome);
+                    match restored {
+                        Some(restored) => {
+                            changed |= text != line.text;
+                            items.extend(restored);
+                        }
+                        None => items.extend(line.source.iter().cloned()),
+                    }
+                }
+            }
         }
-        let scan = placeholder::scan(translated, &self.groups);
-        if scan.complete()
-            && let Some(items) = self.assemble(scan.items.clone())
-        {
-            return (Outcome::Translated, Some(self.rewrite(&items, translated)));
-        }
-        match self.simplify(scan).and_then(|items| self.assemble(items)) {
-            Some(items) => (Outcome::Simplified, Some(self.rewrite(&items, translated))),
-            None => (Outcome::Kept, None),
-        }
+        let rewrite = outcomes
+            .iter()
+            .any(|outcome| *outcome != Outcome::Kept)
+            .then(|| self.rewrite(&items, changed));
+        (outcomes, rewrite)
     }
 }
 
@@ -390,6 +419,21 @@ impl Reader<'_> {
     }
 }
 
+impl Atom {
+    /// 段落内の改行 (改ページと段区切りを除く `w:br` と `w:cr`) か
+    fn is_line_break(&self, names: &Names) -> bool {
+        // 区切りは、同じ書式の `w:r` の末尾に包んである
+        let Node::Element(run) = &self.node else {
+            return false;
+        };
+        self.spacing
+            && run
+                .child_elements()
+                .last()
+                .is_some_and(|child| matches!(names.local(child), Some("br" | "cr")))
+    }
+}
+
 /// 改ページ・段区切り (`w:br` の `w:type` が `page` か `column`) か
 fn is_page_break(element: &Element, names: &Names) -> bool {
     element
@@ -442,15 +486,18 @@ impl Unit {
             })
             .collect();
 
-        let (lead, middle, trail) = peel(source.clone());
-        let pieces = Pieces::from_items(middle);
-        let has_word = pieces.pieces().iter().any(
-            |piece| matches!(piece, Piece::Text(text) if text.chars().any(char::is_alphanumeric)),
-        );
-        if !has_word {
+        let is_break =
+            |item: &Item| matches!(item, Item::Atom(index) if atoms[*index].is_line_break(names));
+        let mut parts = Vec::new();
+        for chunk in source.chunk_by(|left, right| !is_break(left) && !is_break(right)) {
+            match Line::new(chunk) {
+                Some(line) => parts.push(Part::Line(line)),
+                None => parts.push(Part::Fixed(chunk.to_vec())),
+            }
+        }
+        if !parts.iter().any(|part| matches!(part, Part::Line(_))) {
             return None;
         }
-        let (text, placed) = pieces.place();
         Some(Self {
             paragraph: Rc::clone(paragraph),
             names: names.clone(),
@@ -459,11 +506,35 @@ impl Unit {
             base,
             atoms,
             source,
-            lead,
-            trail,
-            groups: placed,
-            text,
+            parts,
         })
+    }
+
+    /// 訳す部分を順に返す
+    fn lines(&self) -> impl Iterator<Item = &Line> {
+        self.parts.iter().filter_map(|part| match part {
+            Part::Fixed(_) => None,
+            Part::Line(line) => Some(line),
+        })
+    }
+
+    /// 1 つの部分の訳文を、書式と文字でない部分を戻した並びにする
+    ///
+    /// 戻せなければ `Outcome::Kept` と `None` を返す
+    fn restore(line: &Line, translated: &str) -> (Outcome, Option<Vec<Item>>) {
+        if translated.is_empty() {
+            return (Outcome::Kept, None);
+        }
+        let scan = placeholder::scan(translated, &line.groups);
+        if scan.complete()
+            && let Some(items) = Self::assemble(line, scan.items.clone())
+        {
+            return (Outcome::Translated, Some(items));
+        }
+        match Self::simplify(line, scan).and_then(|items| Self::assemble(line, items)) {
+            Some(items) => (Outcome::Simplified, Some(items)),
+            None => (Outcome::Kept, None),
+        }
     }
 
     /// 戻せなかった書式を外した並びを返す
@@ -471,8 +542,8 @@ impl Unit {
     /// 見つからないプレースホルダの書式は、段落の中の同じ書式の始まりと終わりをすべて外す
     /// 外しても対応が崩れていれば、段落の中の書式をすべて外す
     /// 文字でない部分や URL を含むプレースホルダが見つからなければ戻せないので `None` を返す
-    fn simplify(&self, scan: Scan<Item>) -> Option<Vec<Item>> {
-        let missing: Vec<&Group<Item>> = self
+    fn simplify(line: &Line, scan: Scan<Item>) -> Option<Vec<Item>> {
+        let missing: Vec<&Group<Item>> = line
             .groups
             .iter()
             .zip(&scan.found)
@@ -505,7 +576,7 @@ impl Unit {
                 Item::Text(_) | Item::Atom(_) => true,
             })
             .collect();
-        if !is_balanced(&self.lead, &items, &self.trail) {
+        if !is_balanced(&line.lead, &items, &line.trail) {
             items.retain(|item| !matches!(item, Item::Open(_) | Item::Close(_)));
         }
         Some(items)
@@ -514,17 +585,17 @@ impl Unit {
     /// 訳す部分の並びに両端を足す
     ///
     /// 書式の対応が崩れているか、文字でない部分の順が元と変わっていれば `None` を返す
-    fn assemble(&self, mut middle: Vec<Item>) -> Option<Vec<Item>> {
+    fn assemble(line: &Line, mut middle: Vec<Item>) -> Option<Vec<Item>> {
         trim_ends(&mut middle);
-        if !is_balanced(&self.lead, &middle, &self.trail) {
+        if !is_balanced(&line.lead, &middle, &line.trail) {
             return None;
         }
-        let items: Vec<Item> = self
+        let items: Vec<Item> = line
             .lead
             .iter()
             .cloned()
             .chain(middle)
-            .chain(self.trail.iter().cloned())
+            .chain(line.trail.iter().cloned())
             .collect();
         let atoms: Vec<usize> = items
             .iter()
@@ -540,7 +611,7 @@ impl Unit {
     ///
     /// 対訳では、文字と区切りだけの原文の写しを前に置き、訳した段落を後ろに置く
     /// 訳文が原文と同じ段落は写しを置かない
-    fn rewrite(&self, items: &[Item], translated: &str) -> Rewrite {
+    fn rewrite(&self, items: &[Item], changed: bool) -> Rewrite {
         let content = self.render(items, |_| true);
         let paragraph = |props: Option<Rc<Element>>, attrs: &str, content: Vec<Node>| {
             let children = props
@@ -552,14 +623,14 @@ impl Unit {
         };
         let attrs = self.paragraph.attrs.as_str();
         let translated_only = vec![paragraph(self.props.clone(), attrs, content.clone())];
-        let bilingual = if translated == self.text {
-            translated_only.clone()
-        } else {
+        let bilingual = if changed {
             let copy = self.render(&self.source, |atom| atom.spacing);
             vec![
                 paragraph(self.copy_props(), "", copy),
                 paragraph(self.follow_props(), attrs, content),
             ]
+        } else {
+            translated_only.clone()
         };
         Rewrite {
             paragraph: Rc::clone(&self.paragraph),
@@ -711,6 +782,30 @@ impl Unit {
                 .is_some_and(|name| locals.contains(&name)),
             Node::Text(_) | Node::Raw(_) => false,
         }
+    }
+}
+
+impl Line {
+    /// 改行を含まない並びを、モデルへ渡す文字列とプレースホルダの対応にする
+    ///
+    /// 訳す文字が無ければ `None` を返す
+    fn new(source: &[Item]) -> Option<Self> {
+        let (lead, middle, trail) = peel(source.to_vec());
+        let pieces = Pieces::from_items(middle);
+        let has_word = pieces.pieces().iter().any(
+            |piece| matches!(piece, Piece::Text(text) if text.chars().any(char::is_alphanumeric)),
+        );
+        if !has_word {
+            return None;
+        }
+        let (text, groups) = pieces.place();
+        Some(Self {
+            source: source.to_vec(),
+            lead,
+            trail,
+            groups,
+            text,
+        })
     }
 }
 

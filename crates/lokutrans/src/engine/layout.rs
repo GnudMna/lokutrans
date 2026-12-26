@@ -76,6 +76,7 @@ impl TextLayout {
     /// 先頭と末尾の空行は落とし、途中の空行はそのまま残す
     /// 引用の最初の行にある注記の指定 (`> [!NOTE]` や `> [!info]- 題名`) は訳さずに残し、題名だけを訳す
     /// 文が行をまたいで折り返されているときは 1 行にまとめる
+    /// 引用の中では、同じ深さの引用の行が続くときに、次の行の記号を除いて同じ規則で調べる
     /// 折り返しとみなすのは次のいずれか
     /// * 行末が読点・カンマ
     /// * 文末記号で終わらない行に、小文字始まりの行が続く
@@ -150,17 +151,25 @@ impl TextLayout {
             index += 1;
             if has_translatable_text(&content) {
                 // 注記の題名は 1 行で終わるので、次の行をつながない
+                let quote_depth = if prefix.trim_start().starts_with('>') {
+                    split_quotes(prefix).0
+                } else {
+                    0
+                };
                 while callout.is_none()
                     && index <= last
                     && !hard_breaks[last_physical]
                     && callout_prefix_len(&raw, index).is_none()
-                    && continues_on_next_line(
-                        &content,
-                        raw[index],
-                        line_fill(raw[last_physical], block_widths[last_physical]),
-                    )
                 {
-                    append_wrapped(&mut content, raw[index].trim_start());
+                    let next = unquoted_continuation(&content, raw[index], quote_depth);
+                    if !continues_on_next_line(
+                        &content,
+                        next,
+                        line_fill(raw[last_physical], block_widths[last_physical]),
+                    ) {
+                        break;
+                    }
+                    append_wrapped(&mut content, next.trim_start());
                     last_physical = index;
                     index += 1;
                 }
@@ -389,6 +398,34 @@ fn split_quotes(line: &str) -> (usize, &str) {
         rest = content.trim_start();
     }
     (depth, rest)
+}
+
+/// 引用の本文の続きを調べる行を返す
+///
+/// 深さ `depth` の引用の中で、次の行も同じ深さの引用なら、記号を除いた残りを返す
+/// 見出し・水平線・コードフェンス・表の行は折り返しでつながないので、そのまま (記号を含めて) 返す
+///
+/// # Arguments
+/// * `current` - ここまでの本文
+/// * `next` - 次の行
+/// * `depth` - `current` の行の引用の深さ。引用でなければ 0
+///
+/// # Returns
+/// * `&str` - 続きを調べる行
+fn unquoted_continuation<'a>(current: &str, next: &'a str, depth: usize) -> &'a str {
+    let (next_depth, content) = split_quotes(next);
+    let standalone = |line: &str| ends_paragraph(line) || line.starts_with('|');
+    // 行末の `\` は Markdown の強制改行
+    if depth == 0
+        || next_depth != depth
+        || current.ends_with('\\')
+        || standalone(current)
+        || standalone(content)
+    {
+        next
+    } else {
+        content
+    }
 }
 
 /// 箇条書きの直後にあるタスクの印と、続く空白のバイト長を返す
@@ -654,6 +691,52 @@ mod tests {
     fn roundtrip(text: &str, direction: TranslationDirection) -> String {
         let layout = TextLayout::parse(text);
         layout.render(direction, &fake_translate(&layout))
+    }
+
+    /// 引用の中で折り返された文は、引用の記号を除いて 1 文につなぐこと
+    #[test]
+    fn joins_wrapped_lines_in_quotes() {
+        for (text, expected) in [
+            (
+                "> This sentence is wrapped\n> in a quote.",
+                "This sentence is wrapped in a quote.",
+            ),
+            (
+                "> > First part,\n> > second part.",
+                "First part, second part.",
+            ),
+            (
+                "> これは長い文で、\n> 次の行へ続く。",
+                "これは長い文で、次の行へ続く。",
+            ),
+            (
+                "> This sentence is wrapped\nwithout a marker.",
+                "This sentence is wrapped without a marker.",
+            ),
+        ] {
+            assert_eq!(TextLayout::parse(text).sentences(), [expected], "{text}");
+        }
+        assert_eq!(
+            roundtrip("> wrapped\n> in a quote.", TranslationDirection::EnJa),
+            "> <wrapped in a quote.>"
+        );
+    }
+
+    /// 引用の中でも、別のまとまりになる行はつながないこと
+    #[test]
+    fn keeps_separate_lines_in_quotes() {
+        for text in [
+            "> First.\n> second.",
+            "> outer,\n> > inner",
+            "> - item,\n> - next",
+            "> ## Title\n> body",
+            "> intro,\n> ## Title",
+            "> | a | b,\n> | c | d",
+            "> line,\\\n> next",
+            "> line,\n>\n> next",
+        ] {
+            assert_eq!(TextLayout::parse(text).sentences().len(), 2, "{text}");
+        }
     }
 
     /// 行ごとの解析では、論理行の本文を文に分けず 1 つにすること
