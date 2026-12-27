@@ -151,7 +151,8 @@ impl TextLayout {
             index += 1;
             if has_translatable_text(&content) {
                 // 注記の題名は 1 行で終わるので、次の行をつながない
-                let quote_depth = if prefix.trim_start().starts_with('>') {
+                // 引用の中の見出しは 1 行で終わるので、次の引用の行をつながない
+                let quote_depth = if prefix.trim_start().starts_with('>') && !prefix.contains('#') {
                     split_quotes(prefix).0
                 } else {
                     0
@@ -299,14 +300,14 @@ fn split_prefix(line: &str) -> (&str, String) {
     let spaces = line[body_start..].len() - line[body_start..].trim_start().len();
     let mut split = body_start + spaces;
     if marker > 0 {
-        // 入れ子の引用は、記号をすべて行頭に含める
-        if line[indent..].starts_with('>') {
-            while line[split..].starts_with('>')
-                && let Some(len) = list_marker_len(&line[split..])
-            {
-                split += len;
-                split += line[split..].len() - line[split..].trim_start().len();
-            }
+        // 引用の中の記号 (入れ子の引用・箇条書き・見出し) と、後ろに引用が続く記号は、すべて行頭に含める
+        let mut quoted = line[indent..].starts_with('>');
+        while (quoted || line[split..].starts_with('>'))
+            && let Some(len) = list_marker_len(&line[split..])
+        {
+            quoted |= line[split..].starts_with('>');
+            split += len;
+            split += line[split..].len() - line[split..].trim_start().len();
         }
         split += task_marker_len(&line[split..]);
     }
@@ -677,6 +678,35 @@ mod tests {
         ] {
             assert_eq!(TextLayout::parse(&text).sentences().len(), 2, "{text}");
         }
+    }
+
+    /// 引用の中の箇条書き・見出し・タスクの記号は訳さずに残すこと
+    #[test]
+    fn keeps_markers_inside_quotes() {
+        for (text, sentence) in [
+            ("> - item", "item"),
+            ("> > 1. item", "item"),
+            ("> ## Title", "Title"),
+            ("> - [ ] task", "task"),
+            ("- > quoted", "quoted"),
+        ] {
+            let layout = TextLayout::parse(text);
+            assert_eq!(layout.sentences(), [sentence], "{text}");
+            let expected = text.replace(sentence, &format!("<{sentence}>"));
+            assert_eq!(
+                layout.render(TranslationDirection::EnJa, &fake_translate(&layout)),
+                expected
+            );
+        }
+        // 見出しには次の行をつながず、箇条書きの項目には続きの行をつなぐ
+        assert_eq!(
+            TextLayout::parse("> # Title\n> in lower case").sentences(),
+            ["Title", "in lower case"]
+        );
+        assert_eq!(
+            TextLayout::parse("> - this item is\n>   wrapped here.").sentences(),
+            ["this item is wrapped here."]
+        );
     }
 
     /// タグ付きの訳を返す (行構成の戻し方だけを見る)

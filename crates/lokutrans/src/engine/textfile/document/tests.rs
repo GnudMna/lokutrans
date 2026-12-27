@@ -458,3 +458,27 @@ fn subtitle_splits_cues_without_blank_line() {
     let none = vec![None; 3];
     assert_eq!(document.render(&none, RenderStyle::Translated), text);
 }
+
+/// 引用の中の表は、引用の記号と区切りを残してセルごとに訳すこと
+#[test]
+fn splits_quoted_table_into_cells() {
+    let text = "> Intro.\n> | foo | A short text |\n> |---|---|\n> | bar | Next |\n> > a | b";
+    let document = markdown(text);
+    assert_eq!(
+        document.segments(),
+        [
+            "> Intro.",
+            "foo",
+            "A short text",
+            "bar",
+            "Next",
+            "> > a | b"
+        ]
+    );
+    // 訳が無ければ元のまま組み直す
+    let untranslated = vec![None; document.segments().len()];
+    assert_eq!(
+        document.render(&untranslated, RenderStyle::Translated),
+        text
+    );
+}

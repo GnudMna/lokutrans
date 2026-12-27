@@ -601,11 +601,13 @@ impl Scanner<'_> {
 
     /// 表の始まり (見出し行と区切り行) か
     fn is_table_start(&self, index: usize) -> bool {
-        self.lines[index].contains('|')
+        let (containers, header) = quote_containers(self.lines[index], self.in_list);
+        header.contains('|')
             && self
                 .lines
                 .get(index + 1)
-                .is_some_and(|next| is_table_delimiter(next))
+                .and_then(|next| strip_containers(next, &containers))
+                .is_some_and(is_table_delimiter)
     }
 
     /// 表の終わりの位置を返す。表でなければ `None`
@@ -613,15 +615,19 @@ impl Scanner<'_> {
         if !self.is_table_start(index) {
             return None;
         }
+        // 引用の中の表は、同じ深さの引用の行が続くあいだ
+        let (containers, _) = quote_containers(self.lines[index], self.in_list);
         let rows = self.lines[index + 2..]
             .iter()
-            .take_while(|line| !line.trim().is_empty() && line.contains('|'))
+            .map_while(|line| strip_containers(line, &containers))
+            .take_while(|row| row.contains('|') && split_quotes(row).0 == 0)
             .count();
         Some(index + 2 + rows)
     }
 
     /// 表をセルごとに訳す並びにして加える
     fn push_table(&mut self, start: usize, end: usize) {
+        let (containers, _) = quote_containers(self.lines[start], self.in_list);
         let mut parts = Vec::new();
         for index in start..end {
             if index > start {
@@ -632,7 +638,10 @@ impl Scanner<'_> {
                 push_literal(&mut parts, line);
                 continue;
             }
-            for (number, cell) in split_cells(line).into_iter().enumerate() {
+            // 引用の記号はセルに含めずに残す
+            let row = strip_containers(line, &containers).unwrap_or(line);
+            push_literal(&mut parts, &line[..line.len() - row.len()]);
+            for (number, cell) in split_cells(row).into_iter().enumerate() {
                 if number > 0 {
                     push_literal(&mut parts, "|");
                 }
