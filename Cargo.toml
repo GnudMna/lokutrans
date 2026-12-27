@@ -20,7 +20,7 @@ lokutrans-updater = { path = "crates/lokutrans-updater" }
 allsorts = { version = "0.17.0", default-features = false, features = [
     "flate2_rust",
 ] }
-# ct2rs の `Tokenizer` トレイトを実装するために型名だけ使う (ct2rs と同じ版)
+# ct2rs の `Tokenizer` トレイトを実装するため、戻り値の型 `anyhow::Result` にだけ使う
 anyhow = "1.0.105"
 arboard = "3.7.0"
 # 行列演算は oneDNN、並列化は MSVC の OpenMP (vcomp140.dll を同梱する。scripts/common/vc-openmp.ps1)
@@ -60,10 +60,10 @@ unicode-general-category = "1.1.0"
 # ウィンドウとイベントループ。トレイ・ホットキーは tray-icon / global-hotkey を使う
 tao = { version = "0.38.0", default-features = false, features = ["rwh_06"] }
 tauri-winrt-notification = "0.8.1"
-thiserror = "2.0.21"
+thiserror = "2.0.24"
 toml = "1.2.3"
 tray-icon = "0.28.0"
-ureq = { version = "3.6.0", features = ["json"] }
+ureq = { version = "3.6.1", features = ["json"] }
 # Hy-MT3 で「訳す元: 自動」のときの原文の言語の推定 (MIT)
 whatlang = "0.18.0"
 windows = "0.62.2"
@@ -73,7 +73,7 @@ winresource = "0.1.34"
 wry = { version = "0.58.2", default-features = false, features = ["os-webview"] }
 xml5ever = "0.40.0"
 zeroize = "1.9.2"
-zip = { version = "9.10.0", default-features = false, features = ["deflate"] }
+zip = { version = "9.10.1", default-features = false, features = ["deflate"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny"

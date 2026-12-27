@@ -81,7 +81,7 @@ cargo deny --all-features check
 | `miniz_oxide` | 0.8.9 / 0.9.1 | 0.8: `png`、0.9: `flate2` |
 | `syn` | 2.0.119 / 3.0.10 | 2: `windows-implement`・`prost-derive` など、3: `serde_derive`・`thiserror-impl` など |
 | `windows-link` | 0.2.1 / 0.101.0 | 0.2: `windows-sys` 0.61・`windows-core` 0.62 ほか、0.101: `windows-sys` 0.101 |
-| `windows-sys` | 0.59.0 / 0.61.2 / 0.101.0 | 0.59: `global-hotkey` (0.11.0 が最新)、0.61: `arboard`・`winreg`・`tray-icon`・`rfd` ほか、0.101: `anstream` (`env_logger`)・`zip` |
+| `windows-sys` | 0.59.0 / 0.61.2 / 0.101.0 | 0.59: `global-hotkey` (0.11.0 が最新)、0.61: `arboard`・`winreg`・`tray-icon`・`rfd` ほか、0.101: `anstream` (`env_logger`)・`zip`・`rtoolbox` (更新プログラムの開発用依存 `minisign`) |
 
 ## Lint 方針
 

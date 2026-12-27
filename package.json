@@ -3,7 +3,7 @@
   "private": true,
   "description": "lokutrans のリポジトリ全体の検査 (Markdown・未使用コード・依存の監査)。画面は crates/lokutrans/ui",
   "license": "MIT",
-  "packageManager": "pnpm@11.13.1",
+  "packageManager": "pnpm@12.31.0",
   "type": "module",
   "scripts": {
     "lint:md": "markdownlint-cli2",
@@ -12,7 +12,7 @@
     "audit:deps": "pnpm audit --audit-level high"
   },
   "devDependencies": {
-    "knip": "6.56.2",
+    "knip": "6.58.0",
     "markdownlint-cli2": "0.25.0"
   },
   "engines": {

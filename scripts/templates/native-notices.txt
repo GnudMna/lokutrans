@@ -42,10 +42,10 @@ SOFTWARE.
 
 --------------------------------------------------------------------------------
 
-oneDNN 3.14.1 (Apache License 2.0)
+oneDNN 3.15.0 (Apache License 2.0)
 
 ソースコード: https://github.com/uxlfoundation/oneDNN
-行列演算に使います。Rust のライブラリ onednn-src 0.1.25 に同梱されたソースコードからビルドしています。
+行列演算に使います。Rust のライブラリ onednn-src 0.1.26 に同梱されたソースコードからビルドしています。
 
 Copyright 2016-2025 Intel Corporation
 Copyright 2018 YANDEX LLC
