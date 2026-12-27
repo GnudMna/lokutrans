@@ -146,6 +146,76 @@ fn leftover_ignores_case_and_keeps_boundary() {
     );
 }
 
+/// ASCII 以外の文字で書く語も単語の途中を置き換えないこと
+///
+/// 分解形のアクセントやデーヴァナーガリーの結合文字も語の一部とする
+#[test]
+fn non_ascii_word_uses_word_boundary() {
+    for (term, text) in [
+        ("кот", "который скот кот2"),
+        ("cole", "école"),
+        ("cole", "e\u{301}cole"),
+        ("cafe", "cafe\u{301}"),
+        ("ελ", "Ελλάδα"),
+        ("क", "क्या"),
+        ("한국", "대한국"),
+        ("كتاب", "الكتاب"),
+    ] {
+        let book = glossary(&[(term, "x", GlossaryScope::EnJa)]);
+        let (_, restore) = book.protect(text, TranslationDirection::EnJa);
+        assert_eq!(restore.count(), 0, "{term} / {text}");
+    }
+}
+
+/// 単語として現れる語句と、空白で区切らない言語の語句は当てること
+///
+/// 韓国語の助詞や、後ろに続く日本語は別の語とみなす
+#[test]
+fn term_matches_at_word_boundary_in_any_script() {
+    for (term, text) in [
+        ("кот", "Это кот."),
+        ("école", "l'école"),
+        ("한국", "한국에서"),
+        ("API", "APIを使う"),
+        ("API", "API를"),
+        ("ไทย", "ภาษาไทย"),
+        ("東京", "東京都"),
+    ] {
+        let book = glossary(&[(term, "x", GlossaryScope::EnJa)]);
+        let (_, restore) = book.protect(text, TranslationDirection::EnJa);
+        assert_eq!(restore.count(), 1, "{term} / {text}");
+    }
+}
+
+/// ASCII 以外の文字も大文字小文字を区別せずに照合し、戻せること
+///
+/// 大文字と小文字でバイト長が違う文字も扱う
+#[test]
+fn non_ascii_term_ignores_case() {
+    for (term, text) in [
+        ("Кот", "кот КОТ"),
+        ("école", "École ÉCOLE"),
+        ("οδός", "ΟΔΌΣ οδόσ"),
+        ("ß", "ẞ ß"),
+        ("k", "\u{212a} K"),
+    ] {
+        let book = glossary(&[(term, "x", GlossaryScope::EnJa)]);
+        let (protected, restore) = book.protect(text, TranslationDirection::EnJa);
+        assert_eq!(restore.count(), 2, "{term} / {text}");
+        assert_eq!(protected, format!("{} {}", ph(0), ph(1)));
+        // 残った元語句の戻しも同じ照合にする
+        assert_eq!(restore.apply(text), "x x", "{term} / {text}");
+    }
+}
+
+/// 大文字小文字だけ違う語句は ASCII 以外でも上書きすること
+#[test]
+fn add_overwrites_non_ascii_case_variant() {
+    let mut book = Glossary::default();
+    assert_eq!(book.add("Кот", "a", GlossaryScope::EnJa), Ok(true));
+    assert_eq!(book.add("кот", "b", GlossaryScope::EnJa), Ok(false));
+}
+
 /// 日本語は部分一致すること
 #[test]
 fn japanese_term_matches_substring() {
@@ -352,7 +422,7 @@ fn restore_tolerates_case_and_spacing() {
 fn restore_ignores_placeholder_inside_word() {
     let book = glossary(&[("OpenAI", "オープンエーアイ", GlossaryScope::EnJa)]);
     let (_, restore) = book.protect("OpenAI", TranslationDirection::EnJa);
-    assert_eq!(restore.apply("xZxqa Zxqab"), "xZxqa Zxqab");
+    assert_eq!(restore.apply("xZxqa Zxqabc"), "xZxqa Zxqabc");
     assert_eq!(restore.apply("(Zxqa)"), "(オープンエーアイ)");
 }
 
@@ -433,6 +503,153 @@ fn protect_replaces_repeated_terms() {
         restore.apply(&format!("{} and {}.", ph(0), ph(1))),
         "オープンエーアイ and オープンエーアイ."
     );
+}
+
+/// URL とメールアドレスの中の語句は置き換えないこと
+///
+/// 同じ文の地の文にある語句は置き換える
+#[test]
+fn protect_keeps_urls_and_emails() {
+    let book = glossary(&[("rust", "ラスト", GlossaryScope::Both)]);
+    for literal in [
+        "https://www.rust-lang.org",
+        "HTTP://example.com/rust?q=rust#rust",
+        "ssh://git@example.com/rust.git",
+        "https://de.example.org/wiki/für-rust",
+        "www.rust-lang.org",
+        "rust@example.com",
+        "dev.rust+news@mail.rust-lang.org",
+    ] {
+        let text = format!("Rust: ({literal}), rust.");
+        let (protected, restore) = book.protect(&text, TranslationDirection::EnJa);
+        assert_eq!(
+            protected,
+            format!("{}: ({}), {}.", ph(0), ph(1), ph(2)),
+            "{literal}"
+        );
+        assert_eq!(restore.count(), 2, "{literal}");
+        assert_eq!(
+            restore.restore(&protected),
+            Some(format!("ラスト: ({literal}), ラスト.")),
+            "{literal}"
+        );
+    }
+}
+
+/// `mailto:` の後ろのメールアドレスの中の語句は置き換えないこと
+#[test]
+fn protect_keeps_email_after_mailto() {
+    let book = glossary(&[("rust", "ラスト", GlossaryScope::Both)]);
+    let (protected, restore) = book.protect("mailto:rust@example.com", TranslationDirection::EnJa);
+    assert_eq!(protected, format!("mailto:{}", ph(0)));
+    assert_eq!(restore.count(), 0);
+}
+
+/// `_` で強調した URL とメールアドレスの中の語句は置き換えないこと
+#[test]
+fn protect_keeps_underscored_literals() {
+    let book = glossary(&[("rust", "ラスト", GlossaryScope::Both)]);
+    for text in [
+        "_admin@rust-lang.org_",
+        "__admin@rust-lang.org__.",
+        "_www.rust-lang.org_",
+        "_https://rust-lang.org_",
+    ] {
+        let (_, restore) = book.protect(text, TranslationDirection::EnJa);
+        assert_eq!(restore.count(), 0, "{text}");
+    }
+}
+
+/// 記号で囲んだ URL は、URL 全体を登録した語句が当たること
+#[test]
+fn protect_replaces_whole_url_wrapped_in_marks() {
+    let book = glossary(&[("https://a.com", "公式サイト", GlossaryScope::EnJa)]);
+    for (open, close) in [("`", "`"), ("**", "**"), ("*", "*"), ("~~", "~~")] {
+        let text = format!("See {open}https://a.com{close}.");
+        let (protected, _) = book.protect(&text, TranslationDirection::EnJa);
+        assert_eq!(protected, format!("See {open}{}{close}.", ph(0)), "{text}");
+    }
+}
+
+/// URL やメールアドレスでない並びの語句は置き換えること
+#[test]
+fn protect_replaces_terms_next_to_literal_like_text() {
+    let book = glossary(&[("rust", "ラスト", GlossaryScope::Both)]);
+    for text in [
+        "@rust",
+        "rust@localhost",
+        "rust://",
+        "www. rust",
+        "rust.org",
+    ] {
+        let (_, restore) = book.protect(text, TranslationDirection::EnJa);
+        assert_eq!(restore.count(), 1, "{text}");
+    }
+}
+
+/// 日本語が空白なしで続く URL は、日本語の手前で終わること
+#[test]
+fn protect_ends_url_before_unspaced_text() {
+    let book = glossary(&[("参照", "reference", GlossaryScope::JaEn)]);
+    for text in [
+        "https://example.com/参照",
+        "rust@example.com参照",
+        "www.example.com参照",
+    ] {
+        let (_, restore) = book.protect(text, TranslationDirection::JaEn);
+        assert_eq!(restore.count(), 1, "{text}");
+    }
+}
+
+/// URL やメールアドレスの全体を含む語句は置き換えること
+#[test]
+fn protect_replaces_term_covering_whole_literal() {
+    let book = glossary(&[("rust@example.com", "窓口", GlossaryScope::EnJa)]);
+    let (protected, restore) = book.protect("Ask rust@example.com.", TranslationDirection::EnJa);
+    assert_eq!(protected, format!("Ask {}.", ph(0)));
+    assert_eq!(restore.count(), 1);
+}
+
+/// URL やメールアドレスが一部だけ一致する訳は、残っていないとみなすこと
+#[test]
+fn keeps_literals_compares_whole_literals() {
+    let book = Glossary::default();
+    let (_, restore) = book.protect(
+        "See https://a.com and https://a.com/b.",
+        TranslationDirection::EnJa,
+    );
+    assert!(restore.keeps_literals("https://a.com/b と https://a.com を参照。"));
+    // 末尾に足された文字や、別の URL の一部は数えない
+    assert!(!restore.keeps_literals("https://a.com/b と https://a.comm を参照。"));
+    assert!(!restore.keeps_literals("https://a.com/b を参照。"));
+}
+
+/// 取りこぼし補正でも URL とメールアドレスを書き換えないこと
+#[test]
+fn leftover_keeps_urls_and_emails() {
+    let book = glossary(&[("rust", "ラスト", GlossaryScope::EnJa)]);
+    let (_, restore) = book.protect("rust", TranslationDirection::EnJa);
+    assert_eq!(
+        restore.apply("rust https://rust-lang.org rust@example.com"),
+        "ラスト https://rust-lang.org rust@example.com"
+    );
+}
+
+/// 用語が無くても URL とメールアドレスを退避し、原文のまま戻すこと
+#[test]
+fn protect_keeps_literals_without_terms() {
+    let book = Glossary::default();
+    let text = "Mail a@example.com or see www.example.com.";
+    let (protected, restore) = book.protect(text, TranslationDirection::EnJa);
+    assert_eq!(protected, format!("Mail {} or see {}.", ph(0), ph(1)));
+    assert_eq!(restore.count(), 0);
+    assert!(!restore.is_literal_only());
+    assert_eq!(restore.restore(&protected).as_deref(), Some(text));
+    // 目印が消えた訳は戻せない
+    assert_eq!(restore.restore("メールしてください"), None);
+    // URL だけの文は訳す文字が無い
+    let (_, restore) = book.protect("<https://example.com>.", TranslationDirection::EnJa);
+    assert!(restore.is_literal_only());
 }
 
 /// 壊れた TOML は退避し、空の用語集で起動できること
@@ -648,4 +865,82 @@ fn entries_without_languages_are_parse_errors() {
         Glossary::load_from(&path),
         Err(Error::Config(crate::error::ConfigError::Parse(_)))
     ));
+}
+
+/// 1 文字の違いや過不足があるプレースホルダも指定訳へ戻すこと
+#[test]
+fn restore_accepts_near_placeholder() {
+    let mut glossary = Glossary::default();
+    glossary
+        .add("Rust", "ラスト", GlossaryScope::EnJa)
+        .expect("add");
+    let (_, restore) = glossary.protect("Rust is new.", TranslationDirection::EnJa);
+    for broken in ["Zxqas", "Zxq", "Xxqa", "Zxqo"] {
+        assert_eq!(
+            restore.restore(&format!("The {broken} is new.")).as_deref(),
+            Some("The ラスト is new."),
+            "{broken}"
+        );
+    }
+}
+
+/// 戻しきれないプレースホルダがあるときは文を返さないこと
+#[test]
+fn restore_rejects_broken_placeholder() {
+    let mut glossary = Glossary::default();
+    for (source, target) in [("alpha", "アルファ"), ("beta", "ベータ")] {
+        glossary
+            .add(source, target, GlossaryScope::EnJa)
+            .expect("add");
+    }
+    let (_, restore) = glossary.protect("alpha and beta", TranslationDirection::EnJa);
+    for output in [
+        // 大きく崩れた、消えた、どちらか区別できない、余分に残った
+        "Zxqabc と Zxqb",
+        "Zxqa だけ",
+        "Zxqx と Zxqy",
+        "Zxqa と Zxqb と Zxqas",
+    ] {
+        assert_eq!(restore.restore(output), None, "{output}");
+    }
+}
+
+/// すでに指定訳になっている箇所は置き換えないこと
+///
+/// 指定訳が原語を含むときに二重に置き換えない
+#[test]
+fn apply_keeps_text_already_translated() {
+    let mut glossary = Glossary::default();
+    glossary
+        .add("OpenAI", "OpenAI社", GlossaryScope::EnJa)
+        .expect("add");
+    let (_, restore) = glossary.protect("OpenAI is new.", TranslationDirection::EnJa);
+    // 訳し直した文
+    assert_eq!(
+        restore.apply_unprotected("OpenAI社とOpenAIは新しい。"),
+        ("OpenAI社とOpenAI社は新しい。".to_owned(), true)
+    );
+    // プレースホルダが消えた訳
+    assert_eq!(
+        restore.restore("OpenAI社は新しい。").as_deref(),
+        Some("OpenAI社は新しい。")
+    );
+}
+
+/// 指定訳の大文字小文字が訳文と違っても二重に置き換えないこと
+///
+/// 大文字小文字を直すだけの用語は指定訳の綴りにする
+#[test]
+fn apply_compares_translated_text_ignoring_case() {
+    let mut glossary = Glossary::default();
+    for (source, target) in [("iPhone", "Apple iPhone"), ("github", "GitHub")] {
+        glossary
+            .add(source, target, GlossaryScope::EnJa)
+            .expect("add");
+    }
+    let (_, restore) = glossary.protect("iPhone and github", TranslationDirection::EnJa);
+    assert_eq!(
+        restore.apply_unprotected("apple iPhone と github"),
+        ("apple iPhone と GitHub".to_owned(), true)
+    );
 }

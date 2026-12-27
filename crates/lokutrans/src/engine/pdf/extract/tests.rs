@@ -16,6 +16,7 @@ fn run(text: &str, left: f32, bottom: f32, right: f32, size: f32, object: usize)
         color: Rgb::BLACK,
         object,
         orientation: Orientation::Deg0,
+        glyphs: Vec::new(),
     }
 }
 
@@ -219,6 +220,14 @@ fn join_lines_handles_hyphen_and_cjk() {
     );
 }
 
+/// タイ語などと BMP の外の漢字は、空白を入れずにつなぐこと
+#[test]
+fn join_lines_omits_space_in_unspaced_scripts() {
+    assert_eq!(join_lines(&["ภาษา", "ไทย"]), "ภาษาไทย");
+    assert_eq!(join_lines(&["ພາສາ", "ລາວ"]), "ພາສາລາວ");
+    assert_eq!(join_lines(&["名字は𠮷", "𠮷です"]), "名字は𠮷𠮷です");
+}
+
 /// 記号と番号を本文から分け、数字で始まる本文は分けないこと
 #[test]
 fn split_marker_recognizes_bullets_and_numbers() {
@@ -270,4 +279,169 @@ fn has_words_accepts_single_plain_word() {
     assert!(!has_words("getValue"));
     assert!(!has_words("x86"));
     assert!(!has_words("GICD_CTLR GICD_TYPER"));
+}
+
+/// 大文字・小文字の別が無い文字体系は 2 文字以上で訳すこと
+#[test]
+fn has_words_accepts_uncased_scripts() {
+    for text in [
+        "소개",
+        "이 문서는 사용 방법을 설명합니다.",
+        "مقدمة",
+        "מבוא",
+        "บทนำ",
+        "परिचय",
+    ] {
+        assert!(has_words(text), "{text}");
+    }
+    // 1 文字だけの記号や項目名は残す
+    assert!(!has_words("가"));
+    assert!(!has_words("א = 1"));
+}
+
+/// ギリシャ文字・キリル文字・記号付きのラテン文字を英単語と同じ基準で訳すこと
+#[test]
+fn has_words_accepts_cased_scripts() {
+    for text in [
+        "Введение",
+        "«Введение»",
+        "Як користуватися",
+        "Εισαγωγή",
+        "Giới thiệu",
+        "Đường",
+        "Ergänzung",
+        "¿Qué?",
+        "Příloha",
+        "Из-за",
+        // 分解形 (NFD) の記号付き文字
+        "Gio\u{0302}\u{0301}i",
+        // 合字
+        "de\u{FB01}nition",
+    ] {
+        assert!(has_words(text), "{text}");
+    }
+    // 全部が大文字の語は 2 語以上で訳す
+    assert!(has_words("ОБЩИЕ ПОЛОЖЕНИЯ"));
+    assert!(!has_words("ГОСТ"));
+    assert!(!has_words("ГОСТ 2.105-95"));
+}
+
+/// 数式の記号と単位は訳さないこと
+#[test]
+fn has_words_ignores_math_symbols_and_units() {
+    for text in [
+        "Δx",
+        "μm",
+        "25 µs",
+        "α β γ",
+        "Ω",
+        "30 °C",
+        "𝑥𝑦 = 𝑧𝑤",
+        "ℵ",
+        "x² + y²",
+        "≤ 10 Å",
+    ] {
+        assert!(!has_words(text), "{text}");
+    }
+}
+
+// ----------------------------------------------------------------------
+// 右から左の行
+// ----------------------------------------------------------------------
+
+/// 左から順の文字列 `visual` を `left` から幅 5pt ずつ並べた片
+fn visual_run(visual: &str, left: f32, bottom: f32, object: usize) -> TextRun {
+    let mut right = left;
+    let glyphs: Vec<Glyph> = visual
+        .chars()
+        .map(|ch| {
+            let rect = Rect {
+                left: right,
+                bottom,
+                right: right + 5.0,
+                top: bottom + 9.0,
+            };
+            right += 5.0;
+            Glyph { ch, rect }
+        })
+        .collect();
+    TextRun {
+        glyphs,
+        ..run(visual, left, bottom, right, 9.0, object)
+    }
+}
+
+/// 右から左の行は、片の順によらず位置から読む順に並べること
+#[test]
+fn build_lines_orders_rtl_by_position() {
+    // `גרסה 2.0 של Windows` を左から順の片で描いた行
+    let runs = [
+        visual_run("Windows", 100.0, 500.0, 0),
+        visual_run(" לש ", 135.0, 500.0, 1),
+        visual_run("2.0", 155.0, 500.0, 2),
+        visual_run(" הסרג", 170.0, 500.0, 3),
+    ];
+    let lines = build_lines(&runs);
+    assert_eq!(lines.len(), 1);
+    assert_eq!(lines[0].text, "גרסה 2.0 של Windows");
+    assert!(lines[0].rtl);
+    assert_eq!(lines[0].objects, vec![3, 2, 1, 0]);
+}
+
+/// 左右の列に分かれた対訳は、列ごとに読む向きを決めること
+#[test]
+fn build_lines_separates_bilingual_columns() {
+    let runs = [
+        visual_run("Hello world", 50.0, 500.0, 0),
+        visual_run("םלוע םולש", 300.0, 500.0, 1),
+    ];
+    let lines = build_lines(&runs);
+    let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
+    assert_eq!(texts, vec!["Hello world", "שלום עולם"]);
+    assert_eq!([lines[0].rtl, lines[1].rtl], [false, true]);
+}
+
+/// 並びだけでは向きが決まらない行は、周りの行に合わせること
+#[test]
+fn build_lines_resolves_ambiguous_direction_from_context() {
+    let text_of = |runs: &[TextRun]| -> Vec<String> {
+        let lines = build_lines(runs);
+        lines.into_iter().map(|line| line.text).collect()
+    };
+    let ambiguous = || visual_run("Windows הסרג", 50.0, 500.0, 1);
+    // 単独の対訳は、左から右のままにする
+    let pair = visual_run("Peace = םולש", 50.0, 500.0, 0);
+    assert_eq!(text_of(&[pair]), ["Peace = שלום"]);
+    // 前後の近い行に合わせる
+    let hebrew = visual_run("םלוע םולש", 50.0, 512.0, 0);
+    assert_eq!(text_of(&[hebrew, ambiguous()])[1], "גרסה Windows");
+    let english = visual_run("Release notes", 50.0, 512.0, 0);
+    let lines = build_lines(&[english, ambiguous()]);
+    assert!(!lines[1].rtl);
+    // 近くに行が無ければ、ページ全体で多い向きに合わせる
+    let far = visual_run("בוט רקוב םלוע םולש", 50.0, 100.0, 0);
+    assert_eq!(text_of(&[ambiguous(), far])[0], "גרסה Windows");
+}
+
+/// 右から左の段落は右端のそろいで行をまとめ、右側の行頭記号を分けること
+#[test]
+fn build_blocks_groups_rtl_paragraph_and_bullet() {
+    let runs = [
+        // 右端 (200pt) がそろい、最後の行だけ短い段落
+        visual_run("םירבד הברה שי", 135.0, 500.0, 0),
+        visual_run("ןאכ", 185.0, 489.0, 1),
+        // 右端の記号と、字下げした 2 行の本文
+        visual_run("•", 195.0, 460.0, 2),
+        visual_run("ןושאר טירפ", 130.0, 460.0, 3),
+        visual_run("ךשמה", 160.0, 449.0, 4),
+    ];
+    let blocks = build_blocks(&runs, 648.0);
+    assert_eq!(blocks.len(), 2);
+    assert_eq!(blocks[0].body, "יש הרבה דברים כאן");
+    assert!((blocks[0].body_left - 135.0).abs() < f32::EPSILON);
+    assert_eq!(blocks[1].marker.as_deref(), Some("•"));
+    assert_eq!(blocks[1].body, "פריט ראשון המשך");
+    // 訳文は左から右へ書くので、記号と本文の間隔だけを左端に写す
+    assert!((blocks[1].rect.left - 130.0).abs() < f32::EPSILON);
+    assert!((blocks[1].body_left - 150.0).abs() < f32::EPSILON);
 }

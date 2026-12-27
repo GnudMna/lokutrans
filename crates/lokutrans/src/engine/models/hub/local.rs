@@ -6,10 +6,13 @@ use std::cmp::Ordering;
 use std::fs::{self, OpenOptions};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use sha2::{Digest, Sha256};
 
 use super::super::spec::{ModelSpec, PinnedFile, sha256_hex_of_file};
+use super::DownloadError;
+use super::transfer::is_cancel_requested;
 
 // ======================================================================
 // 型
@@ -35,47 +38,56 @@ pub(super) enum PinnedLocal {
 /// 書き込み先を開き、既存部分を含めたハッシュの途中状態を返す
 ///
 /// `resume_from` が 0 なら空にして開き直す。それ以外は既存内容をハッシュしてから末尾へ追記する
+/// ハッシュ中はチャンクの合間で取り消し印を見る
 ///
 /// # Arguments
 /// * `dest` - 書き込み先
 /// * `resume_from` - 再開位置 (既存ファイルの長さ)
+/// * `cancel` - 取り消し印
 ///
 /// # Returns
-/// * `Result<(fs::File, Sha256), String>` - 書き込み用ファイルとハッシュ
+/// * `Result<(fs::File, Sha256), DownloadError>` - 書き込み用ファイルとハッシュ
 ///
 /// # Errors
-/// ファイルを開けない、または既存内容を読めない場合
+/// ファイルを開けない、既存内容を読めない、または取り消し
 pub(super) fn open_dest_for_download(
     dest: &Path,
     resume_from: u64,
-) -> Result<(fs::File, Sha256), String> {
+    cancel: &AtomicBool,
+) -> Result<(fs::File, Sha256), DownloadError> {
     if resume_from == 0 {
         let file = OpenOptions::new()
             .create(true)
             .write(true)
             .truncate(true)
             .open(dest)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| DownloadError::Transient(error.to_string()))?;
         return Ok((file, Sha256::new()));
     }
 
-    let hasher = hash_existing_file(dest)?;
+    let hasher = hash_existing_file(dest, cancel)?;
     let mut file = OpenOptions::new()
         .write(true)
         .open(dest)
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| DownloadError::Transient(error.to_string()))?;
     file.seek(SeekFrom::End(0))
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| DownloadError::Transient(error.to_string()))?;
     Ok((file, hasher))
 }
 
 /// 既存ファイル全体をハッシュに流し込む
-fn hash_existing_file(path: &Path) -> Result<Sha256, String> {
-    let mut file = fs::File::open(path).map_err(|error| error.to_string())?;
+fn hash_existing_file(path: &Path, cancel: &AtomicBool) -> Result<Sha256, DownloadError> {
+    let mut file =
+        fs::File::open(path).map_err(|error| DownloadError::Transient(error.to_string()))?;
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];
     loop {
-        let n = file.read(&mut buffer).map_err(|error| error.to_string())?;
+        if is_cancel_requested(cancel) {
+            return Err(DownloadError::Cancelled);
+        }
+        let n = file
+            .read(&mut buffer)
+            .map_err(|error| DownloadError::Transient(error.to_string()))?;
         if n == 0 {
             break;
         }
@@ -162,6 +174,7 @@ pub(super) fn resume_offset(existing_len: u64, expected: u64) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    use super::super::transfer::never_cancel;
     use super::*;
     use crate::models::TokenizerSpec;
     use crate::test_support::TempDir;
@@ -303,7 +316,7 @@ mod tests {
         let path = dir.join("model.bin");
         fs::write(&path, b"stale").expect("stale");
 
-        let (mut file, hasher) = open_dest_for_download(&path, 0).expect("open");
+        let (mut file, hasher) = open_dest_for_download(&path, 0, never_cancel()).expect("open");
         std::io::Write::write_all(&mut file, b"new").expect("write");
         drop(file);
 
@@ -321,7 +334,8 @@ mod tests {
         let path = dir.join("model.bin");
         fs::write(&path, b"wei").expect("partial");
 
-        let (mut file, mut hasher) = open_dest_for_download(&path, 3).expect("open");
+        let (mut file, mut hasher) =
+            open_dest_for_download(&path, 3, never_cancel()).expect("open");
         std::io::Write::write_all(&mut file, b"ghts").expect("write");
         hasher.update(b"ghts");
         drop(file);
@@ -337,6 +351,21 @@ mod tests {
     #[test]
     fn open_dest_for_download_fails_when_resume_source_missing() {
         let dir = TempDir::new("open-dest-missing");
-        assert!(open_dest_for_download(&dir.join("missing.bin"), 10).is_err());
+        assert!(open_dest_for_download(&dir.join("missing.bin"), 10, never_cancel()).is_err());
+    }
+
+    /// 取り消し済みなら既存内容のハッシュを打ち切り、部分ファイルを残すこと
+    #[test]
+    fn open_dest_for_download_stops_hashing_when_cancelled() {
+        let dir = TempDir::new("open-dest-cancel");
+        let path = dir.join("model.bin");
+        fs::write(&path, b"wei").expect("partial");
+
+        let cancel = AtomicBool::new(true);
+        assert!(matches!(
+            open_dest_for_download(&path, 3, &cancel),
+            Err(DownloadError::Cancelled)
+        ));
+        assert_eq!(fs::read(&path).expect("read"), b"wei");
     }
 }

@@ -40,6 +40,8 @@ const ui = {
   detection: element<HTMLSpanElement>("detection"),
   length: element<HTMLSpanElement>("length"),
   truncated: element<HTMLSpanElement>("truncated"),
+  glossaryMissed: element<HTMLSpanElement>("glossary-missed"),
+  changedLiterals: element<HTMLSpanElement>("changed-literals"),
   inputCount: element<HTMLSpanElement>("input-count"),
   outputCount: element<HTMLSpanElement>("output-count"),
   clear: element<HTMLButtonElement>("clear"),
@@ -73,6 +75,11 @@ let copiedTimer: number | undefined;
 function charCount(text: string): string {
   const count = Array.from(text).length;
   return count === 0 ? "" : `${count.toLocaleString("ja-JP")} 文字`;
+}
+
+/** 消去ボタンの有効・無効を、欄の内容と翻訳中かどうかに合わせる */
+function renderClear(translating: boolean) {
+  ui.clear.disabled = translating || (ui.input.value === "" && outputText === "");
 }
 
 /** ナビゲーションと画面の表示を切り替え、処理中の画面に印を付ける */
@@ -132,6 +139,10 @@ function renderText(state: ViewState) {
       : state.truncated === 1
         ? "長い文や段落の後半が切れている可能性があります"
         : `長い文や段落 ${state.truncated} 件の後半が切れている可能性があります`;
+  ui.glossaryMissed.textContent =
+    state.glossaryMissed === 0 ? "" : `${state.glossaryMissed} 文は用語集の指定訳を適用できていません`;
+  ui.changedLiterals.textContent =
+    state.changedLiterals === 0 ? "" : `${state.changedLiterals} 文は URL やメールアドレスが変わった可能性があります`;
   ui.inputCount.textContent = charCount(ui.input.value);
   ui.outputCount.textContent = charCount(outputText);
 
@@ -142,7 +153,7 @@ function renderText(state: ViewState) {
       ? "実行中の翻訳を止めて、入力欄を翻訳します (Ctrl+Enter)"
       : "入力欄の文章を翻訳します (Ctrl+Enter)");
   ui.cancel.hidden = !state.translating;
-  ui.clear.disabled = state.translating || (ui.input.value === "" && outputText === "");
+  renderClear(state.translating);
   ui.swap.disabled = state.translating;
   ui.copy.disabled = outputText === "";
 
@@ -234,6 +245,8 @@ for (const item of ui.railItems) {
 }
 ui.input.addEventListener("input", () => {
   ui.inputCount.textContent = charCount(ui.input.value);
+  // 方向を固定していると打鍵では状態が届かないので、ここで切り替える
+  renderClear(current?.translating === true);
   window.clearTimeout(inputTimer);
   inputTimer = window.setTimeout(flushInput, INPUT_SEND_MS);
 });

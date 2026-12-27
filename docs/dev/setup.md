@@ -7,7 +7,7 @@
 - Visual Studio の C++ ビルドツール (MSVC)
 - [CMake](https://cmake.org/) (CTranslate2 のコンパイル)
 - [Node.js](https://nodejs.org/) (26 以降。画面のビルドと Markdown などの検査。`.node-version` は 26 で、`.npmrc` の `engine-strict=true` により古い Node では `pnpm install` が失敗します。導入例: `winget install OpenJS.NodeJS`。[画面](#画面))
-- [pnpm](https://pnpm.io/) 11 (直下の `package.json` の `packageManager` で版を固定。リポジトリ直下がワークスペースのルートで、画面 `crates/lokutrans/ui/` をメンバーに持ちます。ロックファイルは直下の `pnpm-lock.yaml` の 1 つです。導入例: `corepack enable pnpm` または `winget install pnpm.pnpm`)
+- [pnpm](https://pnpm.io/) 12 (直下の `package.json` の `packageManager` で版を固定。リポジトリ直下がワークスペースのルートで、画面 `crates/lokutrans/ui/` をメンバーに持ちます。ロックファイルは直下の `pnpm-lock.yaml` の 1 つです。導入例: `corepack enable pnpm` または `winget install pnpm.pnpm`)
 - WebView2 ランタイム (画面の表示。OS 標準のものを使います。Windows 11 と更新済みの Windows 10 には入っています)
 - PowerShell 7 以降 (リポジトリの `scripts/windows/*.ps1` を使う場合)
 

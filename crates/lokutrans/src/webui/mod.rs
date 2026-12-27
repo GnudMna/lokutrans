@@ -12,6 +12,7 @@ mod window;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Instant;
 
 use lokutrans::{ConfigLoad, paths};
 use tao::event::{Event, StartCause, WindowEvent};
@@ -46,6 +47,19 @@ enum FileDrop {
     Hover(bool),
     /// ファイルが落とされた
     Dropped(Vec<PathBuf>),
+}
+
+/// イベントループが 1 件のイベントで行ったこと
+#[derive(Debug, Clone, Copy)]
+enum Turn {
+    /// ループの開始
+    Started,
+    /// 処理しないイベント
+    Ignored,
+    /// イベントを処理した。`next_refresh` は次に画面を更新する時刻
+    Handled { next_refresh: Option<Instant> },
+    /// 処理した結果、終了が決まった
+    Exiting,
 }
 
 // ======================================================================
@@ -86,26 +100,47 @@ pub(crate) fn run(loaded: ConfigLoad) -> Result<(), String> {
             *control_flow = ControlFlow::Exit;
             return;
         }
-        *control_flow = ControlFlow::Wait;
-        match event {
-            Event::UserEvent(UserEvent::Wake) => queued.store(false, Ordering::Release),
-            Event::UserEvent(UserEvent::Ui(message)) => controller.apply(message),
-            Event::UserEvent(UserEvent::Drop(drop)) => controller.file_drop(drop),
+        let started = matches!(event, Event::NewEvents(StartCause::Init));
+        let handled = match event {
+            Event::UserEvent(UserEvent::Wake) => {
+                queued.store(false, Ordering::Release);
+                true
+            }
+            Event::UserEvent(UserEvent::Ui(message)) => {
+                controller.apply(message);
+                true
+            }
+            Event::UserEvent(UserEvent::Drop(drop)) => {
+                controller.file_drop(drop);
+                true
+            }
             Event::WindowEvent {
                 event: WindowEvent::CloseRequested,
                 ..
-            } => controller.close_requested(),
-            // 履歴の経過時間を数え直す
-            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => {}
-            _ => return,
-        }
-        controller.pump();
-        controller.publish();
-        if controller.exiting() {
-            *control_flow = ControlFlow::Exit;
-        } else if let Some(deadline) = controller.next_refresh() {
-            *control_flow = ControlFlow::WaitUntil(deadline);
-        }
+            } => {
+                controller.close_requested();
+                true
+            }
+            // 打鍵が止まったあとの案内の作り直しと、履歴の経過時間の数え直し
+            Event::NewEvents(StartCause::ResumeTimeReached { .. }) => true,
+            _ => false,
+        };
+        let turn = if handled {
+            controller.pump();
+            controller.publish();
+            if controller.exiting() {
+                Turn::Exiting
+            } else {
+                Turn::Handled {
+                    next_refresh: controller.next_refresh(),
+                }
+            }
+        } else if started {
+            Turn::Started
+        } else {
+            Turn::Ignored
+        };
+        *control_flow = next_control_flow(*control_flow, turn);
     });
     // トレイアイコンを消し、履歴の書き込みを終えてからウィンドウを閉じる
     drop(controller);
@@ -115,6 +150,29 @@ pub(crate) fn run(loaded: ConfigLoad) -> Result<(), String> {
 // ======================================================================
 // プライベート関数
 // ======================================================================
+
+/// イベントを受けた後の `ControlFlow` を決める
+///
+/// 処理しないイベントで書き換えると、予約した `WaitUntil` が消える
+///
+/// # Arguments
+/// * `current` - いまの `ControlFlow`
+/// * `turn` - このイベントで行ったこと
+///
+/// # Returns
+/// * `ControlFlow` - 次の待ち方
+fn next_control_flow(current: ControlFlow, turn: Turn) -> ControlFlow {
+    match turn {
+        // 初期値の `Poll` のままでは待たずに回り続ける
+        Turn::Started => ControlFlow::Wait,
+        Turn::Ignored => current,
+        // 予定が無ければ、期限を過ぎた `WaitUntil` を残さず `Wait` に戻す
+        Turn::Handled { next_refresh } => {
+            next_refresh.map_or(ControlFlow::Wait, ControlFlow::WaitUntil)
+        }
+        Turn::Exiting => ControlFlow::Exit,
+    }
+}
 
 /// 別スレッドからイベントループを起こす関数を作る
 ///
@@ -135,5 +193,61 @@ fn waker(
             // イベントループが終わった後の起床は捨てる
             queued.store(false, Ordering::Release);
         }
+    }
+}
+
+// ======================================================================
+// テスト
+// ======================================================================
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use tao::event_loop::ControlFlow;
+
+    use super::{Turn, next_control_flow};
+
+    /// 処理しないイベントでは予約した更新時刻を残すこと
+    #[test]
+    fn ignored_event_keeps_scheduled_refresh() {
+        let deadline = Instant::now() + Duration::from_secs(1);
+        let scheduled = next_control_flow(
+            ControlFlow::Wait,
+            Turn::Handled {
+                next_refresh: Some(deadline),
+            },
+        );
+        // 処理の直後に届く `MainEventsCleared` などを想定
+        assert_eq!(
+            next_control_flow(scheduled, Turn::Ignored),
+            ControlFlow::WaitUntil(deadline)
+        );
+    }
+
+    /// 更新予定が無ければ期限を過ぎた予約を残さないこと
+    #[test]
+    fn handled_event_without_refresh_waits() {
+        let expired = ControlFlow::WaitUntil(Instant::now());
+        let turn = Turn::Handled { next_refresh: None };
+        assert_eq!(next_control_flow(expired, turn), ControlFlow::Wait);
+    }
+
+    /// 開始時は初期値の `Poll` から待機へ移ること
+    #[test]
+    fn start_waits_instead_of_polling() {
+        assert_eq!(
+            next_control_flow(ControlFlow::Poll, Turn::Started),
+            ControlFlow::Wait
+        );
+    }
+
+    /// 終了が決まればループを抜けること
+    #[test]
+    fn exiting_leaves_loop() {
+        assert_eq!(
+            next_control_flow(ControlFlow::Wait, Turn::Exiting),
+            ControlFlow::Exit
+        );
     }
 }

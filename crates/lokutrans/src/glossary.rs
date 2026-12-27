@@ -1,15 +1,19 @@
 //! 固有名詞などの用語集
 //!
 //! 翻訳前に元の語句をプレースホルダへ退避し、翻訳後に指定した訳へ戻す
-//! 長い語句を先に当て、ラテン語は単語境界、日本語は部分一致で探す
+//! 長い語句を先に当て、語を空白で区切る言語は単語境界、日本語・中国語・タイ語などは部分一致で探す
+//! URL とメールアドレスの一部には当てず、用語と同じように退避して訳文へそのまま戻す
 //! プレースホルダは架空の固有名詞 (`Zxqa` など) にする。モデルが訳さずに写しやすい
 //! 用語ごとに元の言語と訳の言語を持ち、その組 (両方向なら逆の組も) で訳すときだけ使う
 
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use unicode_general_category::{GeneralCategory, get_general_category};
 
-use crate::detect::{Language, TranslationDirection};
+use crate::detect::{Language, TranslationDirection, is_hangul};
+use crate::engine::literal::literal_ranges;
+use crate::engine::pdf::is_unspaced;
 use crate::error::Error;
 use crate::paths;
 
@@ -181,6 +185,10 @@ pub struct GlossaryRestore {
     replacements: Vec<(String, String)>,
     /// プレースホルダが消えたときに使う元語句と訳
     leftovers: Vec<(String, String)>,
+    /// `replacements` と同じ順の、用語でなく URL・メールアドレスを退避したものか
+    literals: Vec<bool>,
+    /// 退避した URL・メールアドレスのほかに訳す文字が無いか
+    literal_only: bool,
 }
 
 /// 用語集
@@ -396,7 +404,7 @@ impl Glossary {
         if let Some(existing) = self
             .entries
             .iter_mut()
-            .find(|item| item.key() == key && item.source.eq_ignore_ascii_case(&entry.source))
+            .find(|item| item.key() == key && same_term(&item.source, &entry.source))
         {
             *existing = entry;
             return Ok(false);
@@ -425,7 +433,9 @@ impl Glossary {
         }
     }
 
-    /// 入力から用語を退避し、戻し情報を返す
+    /// 入力から用語と URL・メールアドレスを退避し、戻し情報を返す
+    ///
+    /// URL とメールアドレスは、用語が無くても退避して原文のまま戻す
     ///
     /// # Arguments
     /// * `self` - 用語集
@@ -447,9 +457,7 @@ impl Glossary {
 impl GlossaryRestore {
     /// 翻訳結果のプレースホルダを指定訳へ戻す
     ///
-    /// プレースホルダは大文字小文字の違いと文字間の空白を許して探す
-    /// 一度の走査で置き換えるので、戻した訳がほかのプレースホルダに当たることはない
-    /// モデルがプレースホルダを消した場合は、残っている元語句も置き換える
+    /// 戻しきれないものがあっても、できるところまで適用した文を返す
     ///
     /// # Arguments
     /// * `self` - 戻し情報
@@ -459,25 +467,164 @@ impl GlossaryRestore {
     /// * `String` - 用語を適用した文
     #[must_use]
     pub fn apply(&self, translated: &str) -> String {
+        self.substitute(translated).0
+    }
+
+    /// 翻訳結果のプレースホルダをすべて指定訳へ戻せたときだけ、その文を返す
+    ///
+    /// プレースホルダは大文字小文字の違いと文字間の空白を許して探し、
+    /// 見つからないものは 1 文字の違い・過不足 (`Zxqas` など) まで許して探し直す
+    /// モデルがプレースホルダを消した場合は、残っている元語句を置き換える
+    ///
+    /// # Arguments
+    /// * `self` - 戻し情報
+    /// * `translated` - エンジンの出力
+    ///
+    /// # Returns
+    /// * `Option<String>` - 用語を適用した文。戻せない用語や崩れたプレースホルダが残れば `None`
+    #[must_use]
+    pub fn restore(&self, translated: &str) -> Option<String> {
+        let (out, complete) = self.substitute(translated);
+        complete.then_some(out)
+    }
+
+    /// 用語を退避せずに訳した文の元語句を指定訳へ置き換える
+    ///
+    /// # Arguments
+    /// * `self` - 戻し情報
+    /// * `translated` - 退避していない原文の訳
+    ///
+    /// # Returns
+    /// * `(String, bool)` - 置き換え後の文と、すべての用語の指定訳が文に入ったか
+    #[must_use]
+    pub fn apply_unprotected(&self, translated: &str) -> (String, bool) {
+        let mut terms: Vec<(&str, &str)> = self
+            .leftovers
+            .iter()
+            .zip(&self.literals)
+            .filter(|&(_, &literal)| !literal)
+            .map(|((find, target), _)| (find.as_str(), target.as_str()))
+            .collect();
+        terms.sort_by_key(|(find, _)| std::cmp::Reverse(find.len()));
+        let out = replace_terms(translated, &terms).0;
+        // モデルが自分で指定訳を出した場合も、適用できたとみなす
+        let lower = folded(&out);
+        let applied = terms
+            .iter()
+            .all(|(_, target)| lower.contains(&folded(target)));
+        (out, applied)
+    }
+
+    /// 退避した URL とメールアドレスがすべて原文のまま文に含まれるか
+    ///
+    /// 退避せずに訳し直した文で、モデルが書き換えていないかを調べる
+    ///
+    /// # Arguments
+    /// * `self` - 戻し情報
+    /// * `translated` - 訳文
+    ///
+    /// # Returns
+    /// * `bool` - 訳文の URL・メールアドレスに、退避した回数以上ずつ同じものがあれば `true`
+    #[must_use]
+    pub fn keeps_literals(&self, translated: &str) -> bool {
+        let literals: Vec<&str> = self
+            .leftovers
+            .iter()
+            .zip(&self.literals)
+            .filter(|&(_, &literal)| literal)
+            .map(|((find, _), _)| find.as_str())
+            .collect();
+        // 部分一致では `https://a.com/b` を `https://a.com` と数えるので、訳文からも切り出して比べる
+        let kept: Vec<&str> = literal_ranges(translated)
+            .into_iter()
+            .map(|(start, end)| &translated[start..end])
+            .collect();
+        literals.iter().all(|&literal| {
+            let expected = literals.iter().filter(|&&other| other == literal).count();
+            kept.iter().filter(|&&other| other == literal).count() >= expected
+        })
+    }
+
+    /// プレースホルダを置き換えた文と、すべての用語を戻せたかを返す
+    ///
+    /// 一度の走査で置き換えるので、戻した訳がほかのプレースホルダに当たることはない
+    fn substitute(&self, translated: &str) -> (String, bool) {
         if self.replacements.is_empty() {
-            return translated.to_owned();
+            return (translated.to_owned(), true);
+        }
+        let prefix = self.prefix();
+        let (mut pieces, mut found) = self.split(translated, &[]);
+        if found.contains(&false) {
+            let fuzzy: Vec<bool> = found.iter().map(|&found| !found).collect();
+            (pieces, found) = self.split(translated, &fuzzy);
         }
 
+        // 取りこぼし補正は地の文だけにかけ、戻し済みの訳を二重に置き換えない
+        let mut missing: Vec<(&str, &str)> = self
+            .leftovers
+            .iter()
+            .zip(&found)
+            .filter(|(_, found)| !**found)
+            .map(|((find, target), _)| (find.as_str(), target.as_str()))
+            .collect();
+        missing.sort_by_key(|(find, _)| std::cmp::Reverse(find.len()));
+
+        let mut used = vec![false; missing.len()];
+        let mut broken = false;
+        let mut out = String::with_capacity(translated.len());
+        for (text, restored) in pieces {
+            if restored {
+                out.push_str(&text);
+                continue;
+            }
+            // 原文に無い接頭辞を選んでいるので、地の文に残っていれば崩れたプレースホルダ
+            broken |= text.replace(' ', "").to_ascii_lowercase().contains(&prefix);
+            let (replaced, hits) = replace_terms(&text, &missing);
+            for (flag, hit) in used.iter_mut().zip(hits) {
+                *flag |= hit;
+            }
+            out.push_str(&replaced);
+        }
+        // 同じ語句が複数落ちたときは、どれか 1 つが当たっていればよい
+        let all_used = missing.iter().all(|(find, _)| {
+            missing
+                .iter()
+                .zip(&used)
+                .any(|((other, _), &hit)| hit && same_term(find, other))
+        });
+        (out, all_used && !broken)
+    }
+
+    /// プレースホルダの接頭辞を小文字で返す
+    fn prefix(&self) -> String {
+        self.replacements
+            .first()
+            .and_then(|(token, _)| token.get(..PLACEHOLDER_PREFIXES[0].len()))
+            .unwrap_or_default()
+            .to_ascii_lowercase()
+    }
+
+    /// 訳文を、戻した訳 (`true`) とそれ以外の地の文 (`false`) に分ける
+    ///
+    /// `fuzzy` が立つプレースホルダは、1 文字だけ崩れた綴りも当てる
+    fn split(&self, translated: &str, fuzzy: &[bool]) -> (Vec<(String, bool)>, Vec<bool>) {
         // 長いプレースホルダ (Zxqaa) を短いもの (Zxqa) より先に試す
         let mut order: Vec<usize> = (0..self.replacements.len()).collect();
         order.sort_by_key(|&index| std::cmp::Reverse(self.replacements[index].0.len()));
 
-        // 戻した訳 (true) と、プレースホルダ以外の地の文 (false) に分けて持つ
-        // 取りこぼし補正を地の文だけにかけ、戻し済みの訳を二重に置き換えない
+        let prefix = self.prefix();
         let mut found = vec![false; self.replacements.len()];
         let mut pieces: Vec<(String, bool)> = Vec::new();
         let mut plain = String::new();
         let mut pos = 0;
         while let Some(ch) = translated[pos..].chars().next() {
-            let hit = order.iter().find_map(|&index| {
-                match_placeholder_at(translated, pos, &self.replacements[index].0)
-                    .map(|end| (index, end))
-            });
+            let hit = order
+                .iter()
+                .find_map(|&index| {
+                    match_placeholder_at(translated, pos, &self.replacements[index].0)
+                        .map(|end| (index, end))
+                })
+                .or_else(|| self.broken_placeholder_at(translated, pos, &prefix, fuzzy));
             if let Some((index, end)) = hit {
                 if !plain.is_empty() {
                     pieces.push((std::mem::take(&mut plain), false));
@@ -493,28 +640,59 @@ impl GlossaryRestore {
         if !plain.is_empty() {
             pieces.push((plain, false));
         }
-
-        let mut missing: Vec<(&str, &str)> = self
-            .leftovers
-            .iter()
-            .zip(&found)
-            .filter(|(_, found)| !**found)
-            .map(|((find, target), _)| (find.as_str(), target.as_str()))
-            .collect();
-        missing.sort_by_key(|(find, _)| std::cmp::Reverse(find.len()));
-
-        let mut out = String::with_capacity(translated.len());
-        for (text, restored) in pieces {
-            if restored || missing.is_empty() {
-                out.push_str(&text);
-            } else {
-                out.push_str(&replace_terms(&text, &missing));
-            }
-        }
-        out
+        (pieces, found)
     }
 
-    /// 何件退避したか
+    /// `pos` から崩れたプレースホルダが出ていれば、その番号と終端を返す
+    ///
+    /// 候補が 2 つ以上あるときは、別の用語を当てないよう一致なしとする
+    fn broken_placeholder_at(
+        &self,
+        text: &str,
+        pos: usize,
+        prefix: &str,
+        fuzzy: &[bool],
+    ) -> Option<(usize, usize)> {
+        if text[..pos]
+            .chars()
+            .next_back()
+            .is_some_and(|ch| ch.is_ascii_alphanumeric())
+        {
+            return None;
+        }
+        let length = text[pos..]
+            .bytes()
+            .take_while(u8::is_ascii_alphanumeric)
+            .count();
+        let word = text[pos..pos + length].to_ascii_lowercase();
+        let mut candidates = self
+            .replacements
+            .iter()
+            .enumerate()
+            .filter(|&(index, (token, _))| {
+                fuzzy.get(index) == Some(&true)
+                    && (near_placeholder_at(text, pos, token).is_some()
+                        // 過不足は接頭辞が残る語に限り、単語の途中の綴りを拾わない
+                        || (word.starts_with(prefix)
+                            && differs_by_insertion(&word, &token.to_ascii_lowercase())))
+            });
+        let (index, _) = candidates.next()?;
+        candidates.next().is_none().then_some((index, pos + length))
+    }
+
+    /// URL とメールアドレスのほかに訳す文字が無いか
+    ///
+    /// # Arguments
+    /// * `self` - 戻し情報
+    ///
+    /// # Returns
+    /// * `bool` - URL かメールアドレスを退避し、残りが記号と空白だけなら `true`
+    #[must_use]
+    pub const fn is_literal_only(&self) -> bool {
+        self.literal_only
+    }
+
+    /// 用語を何件退避したか (URL とメールアドレスは数えない)
     ///
     /// # Arguments
     /// * `self` - 戻し情報
@@ -523,7 +701,7 @@ impl GlossaryRestore {
     /// * `usize` - 件数
     #[must_use]
     pub fn count(&self) -> usize {
-        self.replacements.len()
+        self.literals.iter().filter(|&&literal| !literal).count()
     }
 }
 
@@ -687,6 +865,20 @@ pub(crate) fn near_placeholder_at(text: &str, start: usize, token: &str) -> Opti
     (differences <= 1).then_some(start + word_len)
 }
 
+/// 片方の ASCII 文字列に 1 文字足すと、もう片方になるか
+fn differs_by_insertion(left: &str, right: &str) -> bool {
+    let (short, long) = if left.len() < right.len() {
+        (left.as_bytes(), right.as_bytes())
+    } else {
+        (right.as_bytes(), left.as_bytes())
+    };
+    if long.len() != short.len() + 1 {
+        return false;
+    }
+    let same = short.iter().zip(long).take_while(|(a, b)| a == b).count();
+    short[same..] == long[same + 1..]
+}
+
 /// 方向に応じた (探す語句, 戻す訳) を返す
 ///
 /// 用語の組と同じ向きなら元の語句を探し、両方向の用語を逆の組で訳すときは訳し先を探す
@@ -707,7 +899,7 @@ fn protect_text(
     text: &str,
     direction: TranslationDirection,
 ) -> (String, GlossaryRestore) {
-    if text.is_empty() || entries.is_empty() {
+    if text.is_empty() {
         return (text.to_owned(), GlossaryRestore::default());
     }
 
@@ -723,59 +915,81 @@ fn protect_text(
     ranked.sort_by_cached_key(|(find, _, is_both)| {
         (
             std::cmp::Reverse(find.chars().count()),
-            find.to_ascii_lowercase(),
+            folded(find),
             *is_both,
         )
     });
     // 同じ語句 (大文字小文字違いを含む) は先頭の 1 件だけ残す
-    ranked.dedup_by(|a, b| a.0.eq_ignore_ascii_case(b.0));
+    ranked.dedup_by(|a, b| same_term(a.0, b.0));
     let pairs: Vec<(&str, &str)> = ranked
         .into_iter()
         .map(|(find, replace, _)| (find, replace))
         .collect();
 
-    // ASCII の小文字化はバイト位置を変えないので、位置は原文にそのまま使える
-    let lower = text.to_ascii_lowercase();
+    let literals = literal_ranges(text);
     let mut used = vec![false; text.len()];
     let mut spans = Vec::new();
     for (find, replace) in pairs {
-        let needle = find.to_ascii_lowercase();
-        let mut search = 0;
-        while let Some(rel) = lower[search..].find(&needle) {
-            let start = search + rel;
-            let end = start + needle.len();
-            if !range_free(&used, start, end) || !at_word_boundary(text, start, end) {
+        let needle = folded(find);
+        let mut start = 0;
+        while start < text.len() {
+            let end = match_len(&text[start..], &needle)
+                .map(|len| start + len)
+                .filter(|&end| {
+                    range_free(&used, start, end)
+                        && at_word_boundary(text, start, end)
+                        && !splits_literal(&literals, start, end)
+                });
+            if let Some(end) = end {
+                mark_used(&mut used, start, end);
+                spans.push((start, end, Some(replace)));
+                start = end;
+            } else {
                 // 1 バイトずつ進めると多バイト文字の途中を指して panic するため 1 文字進める
-                search = start + char_len_at(text, start);
-                continue;
+                start += char_len_at(text, start);
             }
-            mark_used(&mut used, start, end);
-            spans.push((start, end, replace));
-            search = end;
         }
     }
+    // 語句に含まれない URL とメールアドレスは、原文のまま戻すよう退避する
+    spans.extend(
+        literals
+            .iter()
+            .filter(|&&(start, end)| range_free(&used, start, end))
+            .map(|&(start, end)| (start, end, None)),
+    );
     spans.sort_by_key(|(start, _, _)| *start);
 
     let prefix = choose_prefix(text);
     let mut out = String::with_capacity(text.len());
     let mut replacements = Vec::with_capacity(spans.len());
     let mut leftovers = Vec::with_capacity(spans.len());
+    let mut literal_flags = Vec::with_capacity(spans.len());
+    let mut has_text = false;
     let mut cursor = 0;
     for (start, end, replace) in spans {
+        has_text |= text[cursor..start].chars().any(char::is_alphanumeric);
         out.push_str(&text[cursor..start]);
         let find = text[start..end].to_owned();
+        literal_flags.push(replace.is_none());
+        let replace = replace.unwrap_or(&text[start..end]);
         let token = placeholder(prefix, replacements.len());
         out.push_str(&token);
         replacements.push((token, replace.to_owned()));
         leftovers.push((find, replace.to_owned()));
         cursor = end;
     }
-    out.push_str(&text[cursor..]);
+    let rest = &text[cursor..];
+    has_text |= rest.chars().any(char::is_alphanumeric);
+    out.push_str(rest);
+    let literal_only =
+        !has_text && !literal_flags.is_empty() && literal_flags.iter().all(|&literal| literal);
     (
         out,
         GlossaryRestore {
             replacements,
             leftovers,
+            literals: literal_flags,
+            literal_only,
         },
     )
 }
@@ -790,8 +1004,22 @@ fn mark_used(used: &mut [bool], start: usize, end: usize) {
     }
 }
 
-fn is_word_char(ch: char) -> bool {
-    ch.is_ascii_alphanumeric() || ch == '_'
+/// 前の文字に付く結合文字 (アクセント記号・母音記号など) か
+pub(crate) fn is_mark(ch: char) -> bool {
+    matches!(
+        get_general_category(ch),
+        GeneralCategory::NonspacingMark
+            | GeneralCategory::SpacingMark
+            | GeneralCategory::EnclosingMark
+    )
+}
+
+/// 空白で区切る語を作る文字か
+///
+/// 日本語・中国語・タイ語などは語を空白で区切らないので含めない
+/// ハングルは助詞が語の後ろに付くので別に扱う (`at_word_boundary`)
+pub(crate) fn is_word_char(ch: char) -> bool {
+    ch == '_' || (ch.is_alphanumeric() && !is_unspaced(ch) && !is_hangul(ch))
 }
 
 /// `pos` にある文字のバイト長
@@ -799,9 +1027,45 @@ fn char_len_at(text: &str, pos: usize) -> usize {
     text[pos..].chars().next().map_or(1, char::len_utf8)
 }
 
-/// 語句を ASCII の大文字小文字を区別せず、単語境界を守って訳へ置き換える
+/// 大文字小文字を揃えた文字を返す
+///
+/// 小文字が複数の文字になるもの (`İ`) はそのまま返す。ギリシャ語の語末形 `ς` は `σ` に揃える
+fn fold(ch: char) -> char {
+    let mut lower = ch.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some('ς'), None) => 'σ',
+        (Some(single), None) => single,
+        _ => ch,
+    }
+}
+
+fn folded(term: &str) -> String {
+    term.chars().map(fold).collect()
+}
+
+/// 大文字小文字だけが違う同じ語句か
+fn same_term(left: &str, right: &str) -> bool {
+    left.chars().map(fold).eq(right.chars().map(fold))
+}
+
+/// `text` の先頭が `needle` (`folded` 済み) に一致すれば、一致した `text` 側のバイト長を返す
+///
+/// 大文字と小文字でバイト長が違う文字があるため、`needle` の長さは使えない
+fn match_len(text: &str, needle: &str) -> Option<usize> {
+    let mut chars = text.chars();
+    for expected in needle.chars() {
+        if fold(chars.next()?) != expected {
+            return None;
+        }
+    }
+    Some(text.len() - chars.as_str().len())
+}
+
+/// 語句を大文字小文字を区別せず、単語境界を守って訳へ置き換える
 ///
 /// 一度の走査で置き換えるので、置き換えた訳が別の語句に当たることはない
+/// すでに指定訳になっている箇所は置き換えず、当たったものとして数える (`OpenAI社` の中の `OpenAI`)
+/// 指定訳かどうかは大文字小文字を区別せずに調べる
 /// 同じ位置に複数が当たるときは `terms` の先頭側を使う
 ///
 /// # Arguments
@@ -809,43 +1073,83 @@ fn char_len_at(text: &str, pos: usize) -> usize {
 /// * `terms` - (探す語句, 訳) の並び。長い語句を先に置く
 ///
 /// # Returns
-/// * `String` - 置き換え後の文
-fn replace_terms(text: &str, terms: &[(&str, &str)]) -> String {
-    let lower = text.to_ascii_lowercase();
-    let needles: Vec<String> = terms
+/// * `(String, Vec<bool>)` - 置き換え後の文と、`terms` ごとに当たったか
+fn replace_terms(text: &str, terms: &[(&str, &str)]) -> (String, Vec<bool>) {
+    let needles: Vec<String> = terms.iter().map(|(find, _)| folded(find)).collect();
+    let literals = literal_ranges(text);
+    let done: Vec<(usize, usize)> = terms
         .iter()
-        .map(|(find, _)| find.to_ascii_lowercase())
+        .filter(|(_, target)| !target.is_empty())
+        .flat_map(|(_, target)| {
+            let needle = folded(target);
+            text.char_indices().filter_map(move |(start, _)| {
+                match_len(&text[start..], &needle).map(|len| (start, start + len))
+            })
+        })
         .collect();
     let mut out = String::with_capacity(text.len());
+    let mut used = vec![false; terms.len()];
     let mut pos = 0;
     while pos < text.len() {
-        let hit = needles.iter().enumerate().find(|(_, needle)| {
-            !needle.is_empty()
-                && lower[pos..].starts_with(needle.as_str())
-                && at_word_boundary(text, pos, pos + needle.len())
+        let hit = needles.iter().enumerate().find_map(|(index, needle)| {
+            match_len(&text[pos..], needle)
+                .filter(|&len| {
+                    len > 0
+                        && at_word_boundary(text, pos, pos + len)
+                        && !splits_literal(&literals, pos, pos + len)
+                })
+                .map(|len| (index, len))
         });
-        if let Some((index, needle)) = hit {
-            out.push_str(terms[index].1);
-            pos += needle.len();
+        if let Some((index, len)) = hit {
+            let translated = done
+                .iter()
+                // 範囲が同じなら置き換えても重ならないので、指定訳の大文字小文字に直す
+                .any(|&(first, last)| first <= pos && pos + len <= last && last - first > len);
+            out.push_str(if translated {
+                &text[pos..pos + len]
+            } else {
+                terms[index].1
+            });
+            used[index] = true;
+            pos += len;
         } else {
             let next = pos + char_len_at(text, pos);
             out.push_str(&text[pos..next]);
             pos = next;
         }
     }
-    out
+    (out, used)
+}
+
+/// `start..end` が URL やメールアドレスの一部だけに掛かるか
+///
+/// URL やメールアドレスの全体を含む語句は、利用者が指定したものとして当てる
+fn splits_literal(literals: &[(usize, usize)], start: usize, end: usize) -> bool {
+    literals
+        .iter()
+        .any(|&(first, last)| start < last && first < end && !(start <= first && last <= end))
 }
 
 /// `start..end` の語句が前後の単語の一部になっていないか
 ///
-/// 語句の端が英数字か `_` のときだけ、その側の隣を調べる
+/// 語句の端が単語を作る文字 (英数字・キリル文字など) か `_` のときだけ、その側の隣を調べる
+/// ハングルは助詞を許すため前側だけを調べる
 /// 日本語や記号で終わる語句は隣が何であっても当てる
+/// 結合文字は直前の文字の一部とみなす
 fn at_word_boundary(text: &str, start: usize, end: usize) -> bool {
     let term = &text[start..end];
-    let head_free = !term.chars().next().is_some_and(is_word_char)
-        || !text[..start].chars().next_back().is_some_and(is_word_char);
-    let tail_free = !term.chars().next_back().is_some_and(is_word_char)
-        || !text[end..].chars().next().is_some_and(is_word_char);
+    let previous = text[..start].chars().rev().find(|&ch| !is_mark(ch));
+    let head_free = match term.chars().next() {
+        Some(first) if is_hangul(first) => !previous.is_some_and(is_hangul),
+        Some(first) if is_word_char(first) => !previous.is_some_and(is_word_char),
+        _ => true,
+    };
+    let last = term.chars().rev().find(|&ch| !is_mark(ch));
+    let tail_free = !last.is_some_and(is_word_char)
+        || !text[end..]
+            .chars()
+            .next()
+            .is_some_and(|ch| is_word_char(ch) || is_mark(ch));
     head_free && tail_free
 }
 

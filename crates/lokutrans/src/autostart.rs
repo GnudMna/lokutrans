@@ -206,16 +206,23 @@ fn map_reg(error: &io::Error) -> Error {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::{AtomicU64, Ordering};
     use std::time::{SystemTime, UNIX_EPOCH};
 
     use super::*;
 
+    /// テスト用キーの名前に使う一意な接尾辞を返す
+    ///
+    /// 並列テストは同じ時刻を取得し得るため、プロセス内の連番で区別する
+    /// 時刻は、中断した過去の実行が残したキーを避けるために付ける
     fn unique_suffix() -> String {
+        static COUNTER: AtomicU64 = AtomicU64::new(0);
+        let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .expect("clock")
             .as_nanos();
-        format!("{}-{nanos}", std::process::id())
+        format!("{}-{seq}-{nanos}", std::process::id())
     }
 
     /// 配布ビルドは `Lokutrans`、開発ビルドは別名であること

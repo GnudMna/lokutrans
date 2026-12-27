@@ -56,6 +56,7 @@ const settings = (overrides: Partial<SettingsView> = {}): SettingsView => ({
   fetching: false,
   canRefreshModels: true,
   checkpoints: [],
+  checkpointsLoading: false,
   checkpointBlocker: null,
   hotkeys: [
     { slot: "translate", label: "クリップボード翻訳", keys: "Ctrl+Alt+T" },
@@ -270,6 +271,14 @@ describe("操作", () => {
       { cmd: "open_document", document: "user-docs" },
       { cmd: "open_link", link: "fugumt-en-ja" },
     ]);
+  });
+
+  it("途中経過を読んでいる間は、無いことにせず読み込み中と出す", () => {
+    const empty = () => document.getElementById("checkpoints-empty")?.textContent;
+    renderSettings(state(settings({ checkpoints: [], checkpointsLoading: true })));
+    assert.equal(empty(), "途中経過を読み込んでいます…");
+    renderSettings(state(settings({ checkpoints: [], checkpointsLoading: false })));
+    assert.equal(empty(), "残っている途中経過はありません");
   });
 
   it("ホットキーの変更・取り消しと途中経過の削除は、対象を添えて送る", () => {

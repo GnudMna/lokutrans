@@ -71,7 +71,7 @@ cargo deny --all-features check
 
 `multiple-versions = "warn"` は `check` を止めないため、重複が増えても見逃しやすくなります。ct2rs・allsorts・whatlang・WebView2 周りの重複は避けにくいので、現状を次に控えます。`cargo update` や依存の追加・更新のあとに `cargo deny --all-features check bans` を実行し、この表と比べて増減を確かめてください。増えた場合は、導入元の更新で解消できないかを先に調べます。
 
-2026-12-20 時点 (wry 0.58 / tao 0.38 / tray-icon 0.28 / ct2rs 0.11 / `x86_64-pc-windows-msvc`、`Cargo.lock` の版)。このターゲットで使わない依存だけが持ち込む版は、`Cargo.lock` にあっても載せません (`ring` が使う `getrandom` 0.2 など)。
+2026-12-27 時点 (wry 0.58 / tao 0.38 / tray-icon 0.28 / ct2rs 0.12 / `x86_64-pc-windows-msvc`、`Cargo.lock` の版)。このターゲットで使わない依存だけが持ち込む版は、`Cargo.lock` にあっても載せません (`ring` が使う `getrandom` 0.2 など)。
 
 | クレート | 版 | 主な導入元 |
 | :--- | :--- | :--- |
@@ -81,7 +81,7 @@ cargo deny --all-features check
 | `miniz_oxide` | 0.8.9 / 0.9.1 | 0.8: `png`、0.9: `flate2` |
 | `syn` | 2.0.119 / 3.0.10 | 2: `windows-implement`・`prost-derive` など、3: `serde_derive`・`thiserror-impl` など |
 | `windows-link` | 0.2.1 / 0.101.0 | 0.2: `windows-sys` 0.61・`windows-core` 0.62 ほか、0.101: `windows-sys` 0.101 |
-| `windows-sys` | 0.59.0 / 0.61.2 / 0.101.0 | 0.59: `global-hotkey` (0.11.0 が最新)、0.61: `arboard`・`winreg`・`tray-icon`・`rfd` ほか、0.101: `anstream` (`env_logger`)・`zip` |
+| `windows-sys` | 0.59.0 / 0.61.2 / 0.101.0 | 0.59: `global-hotkey` (0.11.0 が最新)、0.61: `arboard`・`winreg`・`tray-icon`・`rfd` ほか、0.101: `anstream` (`env_logger`)・`zip`・`rtoolbox` (更新プログラムの開発用依存 `minisign`) |
 
 ## Lint 方針
 

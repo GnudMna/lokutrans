@@ -4,10 +4,11 @@
 # Usage       : . (Join-Path $PSScriptRoot 'llama.ps1')
 # Requires    : PowerShell 7.0+
 #
-# 取得元: https://github.com/ggml-org/llama.cpp の b12803 (CPU 版の Windows x64 配布物)
+# 取得元: https://github.com/ggml-org/llama.cpp の b13368 (CPU 版の Windows x64 配布物)
 # 翻訳モデル Hy-MT3 の推論に使う (crates/lokutrans/src/engine/translator/infer/llama/)
 # 版を上げるときは $LlamaRelease・SHA-256 (アーカイブとライセンス)・
 # scripts/templates/llama-notices.txt の版の記載・wix/main.wxs の Component Llama を同時に変える
+# ソース内にだけ表示があるもの (llamafile の sgemm・YaRN) は llama-notices.txt に直接書いている
 #
 # 出力: {Cargo target}/llama/{target-triple}/ に同梱するファイルだけを置く
 #   $LlamaRuntimeFiles   llama-server.exe と DLL (実行ファイルの隣の llama\ へ置く)
@@ -18,13 +19,13 @@
 
 Set-StrictMode -Version Latest
 
-$LlamaRelease = 'b12803'
+$LlamaRelease = 'b13368'
 
 # target triple ごとの配布アーカイブと SHA-256 (翻訳エンジンの oneDNN が x64 専用のため x64 のみ)
 $LlamaArchives = @{
     'x86_64-pc-windows-msvc' = @{
-        Name   = 'llama-b12803-bin-win-cpu-x64.zip'
-        Sha256 = 'C9D69AEF51A6A66DD39036C62ADFA5F857B4E0181EF3DD29972F6672E99FD63B'
+        Name   = 'llama-b13368-bin-win-cpu-x64.zip'
+        Sha256 = '6DDC1B22F4D41C191097CB1474E6CCC64D76F006C2B178CB04C61E64CDDC103F'
     }
 }
 
@@ -58,9 +59,16 @@ $LlamaRuntimeFiles = @(
 
 # THIRD_PARTY_NOTICES へ転記するライセンス (並べる順)
 # Archive: 配布アーカイブ内のファイル / Source: 同じ版のソースのファイル (配布アーカイブに含まれないため取得する)
+# Url: llama.cpp のビルドが別のリポジトリから取り込むもののファイル
+# (BoringSSL の版は同じ版の vendor/cpp-httplib/CMakeLists.txt の BORINGSSL_VERSION)
 $LlamaLicenses = @(
     @{ Name = 'LICENSE-llama.cpp'; Title = 'llama.cpp と ggml'; Source = 'LICENSE'; Sha256 = '94F29BBED6A22C35B992C5C6EBF0E7C92F13B836B90F36F461C9CF2F0F1D010D' }
     @{ Name = 'LICENSE-jsonhpp'; Title = 'nlohmann/json (llama.cpp に組み込み)'; Source = 'licenses/LICENSE-jsonhpp'; Sha256 = 'C0D068392EA65358B798B8C165103560F06E9E3B38C4AB4E2D8810A7B931AF86' }
+    @{ Name = 'LICENSE-Wuffs'; Title = 'Wuffs (llama.cpp に組み込み)'; Source = 'vendor/wuffs/LICENSE'; Sha256 = 'F8AC2C75E7F629A87565C80D61FF9FE5AA15CDEA0BDA997D52A4DC13FDBD19CB' }
+    @{ Name = 'LICENSE-cpp-httplib'; Title = 'cpp-httplib (llama.cpp に組み込み)'; Source = 'vendor/cpp-httplib/LICENSE'; Sha256 = '4B45CBE16D7B71B89AE6127E26E0D90A029198CA5E958AD8E3D0B8BBED364D8B' }
+    @{ Name = 'LICENSE-BoringSSL'; Title = 'BoringSSL (llama.cpp に組み込み)'; Url = 'https://raw.githubusercontent.com/google/boringssl/0.20261208.0/LICENSE'; Sha256 = '827C8D8FC207C2392794EEF9E00FE246F9F61FDCC132556C275BE3DD8C3CD97F' }
+    @{ Name = 'LICENSE-xxHash'; Title = 'xxHash (llama.cpp に組み込み)'; Source = 'vendor/hash/xxhash/LICENSE'; Sha256 = '6FFEDBC0F7878612D2B23589F1FF2AB15633E1DF7963A5D9FC750EC5500C7E7A' }
+    @{ Name = 'LICENSE-rotate-bits'; Title = 'rotate-bits (llama.cpp に組み込み)'; Source = 'vendor/hash/rotate-bits/LICENSE.md'; Sha256 = 'CA0B44AEC101AFB6B46F4C39B23369FA06A64FB9C0ADD37C2689D702156FEE55' }
     @{ Name = 'LICENSE-LLVM-OpenMP'; Title = 'LLVM OpenMP (libomp.dll)'; Archive = 'LICENSE-LLVM-OpenMP' }
 )
 
@@ -172,10 +180,14 @@ function Get-LlamaPackage {
             }
             Copy-Item -LiteralPath $source -Destination $dest -Force
         } else {
-            $url = "https://raw.githubusercontent.com/ggml-org/llama.cpp/$LlamaRelease/$($license.Source)"
+            $url = if ($license.ContainsKey('Url')) {
+                $license.Url
+            } else {
+                "https://raw.githubusercontent.com/ggml-org/llama.cpp/$LlamaRelease/$($license.Source)"
+            }
             Write-Host "llama.cpp のライセンスを取得しています: $url"
             Invoke-WebRequest -Uri $url -OutFile $dest -UseBasicParsing
-            Assert-LlamaDownloadHash -Path $dest -Sha256 $license.Sha256 -Label $license.Source
+            Assert-LlamaDownloadHash -Path $dest -Sha256 $license.Sha256 -Label $license.Name
         }
     }
     Remove-Item -LiteralPath $extractDir -Recurse -Force

@@ -3,7 +3,7 @@
 //! 一般・表示・モデル・途中経過・ホットキー・更新・情報を変える
 //! ここは値の変更と保存、ホットキーのキー入力待ちを扱う
 
-use std::path::Path;
+use std::sync::Arc;
 
 use lokutrans::documents::{self, BundledDocument};
 use lokutrans::hotkey::{HotkeyConfig, HotkeySpec};
@@ -16,7 +16,7 @@ use crate::desktop::hotkey_change::{apply_hotkey_config, hotkeys_with_assignment
 use crate::desktop::notify;
 use crate::desktop::status::StatusTone;
 use crate::webui::view::{
-    ExternalLink, SettingToggle, SettingsContext, SettingsView, settings_view,
+    ExternalLink, ScanState, SettingToggle, SettingsContext, SettingsView, settings_view,
 };
 
 // ======================================================================
@@ -46,6 +46,11 @@ impl Controller {
                 model_blocker: self.model_switch_blocker(),
                 fetching,
                 checkpoints: &self.file.checkpoints,
+                checkpoint_scan: if self.file.checkpoint_scan.is_running() {
+                    ScanState::Running
+                } else {
+                    ScanState::Idle
+                },
                 file_running: self.file.is_running(),
                 capturing: self.hotkeys.capturing,
                 now_unix: current_unix_secs(),
@@ -147,10 +152,21 @@ impl Controller {
 
     /// 残っている途中経過を読み直す
     ///
+    /// 一覧は別スレッドで読み、`handle_checkpoint_scan` で受け取る
     /// 選んだファイルのうち途中経過が残っているものも調べ直す
     pub(super) fn refresh_checkpoints(&mut self) {
-        self.file.checkpoints = resume::list_checkpoints(&resume::default_dir());
+        let wake = Arc::clone(&self.wake);
+        self.file
+            .checkpoint_scan
+            .request(resume::default_dir(), move || wake());
         self.file.refresh_resumable();
+    }
+
+    /// 読み終えた途中経過の一覧を受け取る
+    pub(super) fn handle_checkpoint_scan(&mut self) {
+        if let Some(list) = self.file.checkpoint_scan.poll() {
+            self.file.checkpoints = list;
+        }
     }
 
     /// 途中経過を 1 つ消す
@@ -176,7 +192,16 @@ impl Controller {
             self.refresh_checkpoints();
             return;
         };
-        self.settings_message = Some(remove_one_checkpoint(&path));
+        match resume::remove_checkpoint(&resume::default_dir(), &path) {
+            Ok(()) => {
+                self.file.forget_checkpoint(&path);
+                self.settings_message = Some("途中経過を消しました".to_owned());
+            }
+            Err(error) => {
+                log::warn!("途中経過を消せませんでした: {error}");
+                self.settings_message = Some(format!("途中経過を消せませんでした: {error}"));
+            }
+        }
         self.refresh_checkpoints();
     }
 
@@ -189,7 +214,10 @@ impl Controller {
             return;
         }
         let message = match resume::remove_all_checkpoints(&resume::default_dir()) {
-            Ok(count) => format!("途中経過を {count} 件消しました"),
+            Ok(count) => {
+                self.file.forget_all_checkpoints();
+                format!("途中経過を {count} 件消しました")
+            }
             Err(error) => {
                 log::warn!("途中経過を消せませんでした: {error}");
                 format!("途中経過の一部を消せませんでした: {error}")
@@ -320,27 +348,6 @@ impl Controller {
         if let Err(error) = documents::open_web_page(&url) {
             log::warn!("ページを開けません ({url}): {error}");
             self.settings_message = Some(format!("ページを開けませんでした: {error}"));
-        }
-    }
-}
-
-// ======================================================================
-// プライベート関数
-// ======================================================================
-
-/// 途中経過を 1 つ消し、結果の文言を返す
-///
-/// # Arguments
-/// * `path` - 消す途中経過
-///
-/// # Returns
-/// * `String` - 設定画面へ出す結果
-fn remove_one_checkpoint(path: &Path) -> String {
-    match resume::remove_checkpoint(&resume::default_dir(), path) {
-        Ok(()) => "途中経過を消しました".to_owned(),
-        Err(error) => {
-            log::warn!("途中経過を消せませんでした: {error}");
-            format!("途中経過を消せませんでした: {error}")
         }
     }
 }

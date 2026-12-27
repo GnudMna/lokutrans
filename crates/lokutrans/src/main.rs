@@ -23,7 +23,7 @@ fn main() {
     let log_file = paths::log_file();
     if let Err(error) = run(&log_file) {
         log::error!("{error}");
-        desktop::notify::show(APP_NAME, &error);
+        desktop::notify::show_now(APP_NAME, &error);
         std::process::exit(1);
     }
 }
@@ -39,7 +39,7 @@ fn run(log_file: &Path) -> Result<(), String> {
     let instance = instance.map_err(|error| format!("多重起動の検出に失敗しました: {error}"))?;
     let Some(instance) = instance else {
         if !desktop::wakeup::request_show() {
-            desktop::notify::show(APP_NAME, "すでに起動しています");
+            desktop::notify::show_now(APP_NAME, "すでに起動しています");
         }
         return Ok(());
     };

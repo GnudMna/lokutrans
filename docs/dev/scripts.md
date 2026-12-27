@@ -140,7 +140,7 @@ cargo-about は Rust の依存 (クレート) だけを扱います。それ以�
 | mdBook のテーマ (ページの雛形・`book.js`・`toc.js`・CSS・favicon) | `user-docs-notices.txt` | MPL-2.0。改変せずに同梱し、ライセンス全文とソースの入手先を表示する |
 | highlight.js / clipboard.js / Font Awesome Free のアイコン | `user-docs-notices.txt` | BSD-3-Clause / MIT / CC BY 4.0 |
 | PDFium と同梱ライブラリ (FreeType・libjpeg-turbo・libpng・zlib・OpenJPEG・lcms・ICU・Abseil など) | `pdfium-notices.txt` + アーカイブのライセンス | `pdfium.dll` として改変せずに同梱する。FreeType は FTL と GPLv2 の二重ライセンスで、FTL を選ぶ |
-| llama.cpp・ggml・nlohmann/json・LLVM OpenMP (`libomp.dll`) | `llama-notices.txt` + 配布物とソースのライセンス | MIT / MIT / Apache-2.0 WITH LLVM-exception。`llama\` に改変せずに同梱する |
+| llama.cpp・ggml・nlohmann/json・Wuffs・cpp-httplib・BoringSSL・xxHash・rotate-bits・llamafile の sgemm・YaRN・LLVM OpenMP (`libomp.dll`) | `llama-notices.txt` + 配布物とソースのライセンス | Wuffs は MIT OR Apache-2.0、BoringSSL は Apache-2.0、xxHash は BSD-2-Clause、LLVM OpenMP は Apache-2.0 WITH LLVM-exception、ほかは MIT。`llama\` に改変せずに同梱する |
 | Open Sans / Source Code Pro (mdBook 既定の Web フォント) | なし | 同梱しない。[`docs/user/theme/fonts/fonts.css`](../user/theme/fonts/fonts.css) を空にして外している |
 
 - **版の検証:** `check.ps1` と `generate-third-party-notices.ps1` は、`Cargo.lock` の `ct2rs-sys` / `sentencepiece-sys` / `onednn-src` の版が `native-notices.txt` に書かれていなければ失敗します (`scripts/common/check-native-notices.ps1`)。これらの版を上げたら、組み込まれるライブラリ (ビルド時の CMake 設定) とライセンスを確認して表示を更新してください。`build-user-docs.ps1` は、出力にフォントが含まれないことと、mdBook・highlight.js・clipboard.js・Font Awesome の版が `user-docs-notices.txt` に書かれていることを確かめます

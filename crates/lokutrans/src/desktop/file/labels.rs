@@ -204,5 +204,17 @@ pub(crate) fn summary_warnings(summary: &FileSummary) -> Vec<String> {
             summary.truncated_sentences()
         ));
     }
+    if summary.glossary_missed_sentences() > 0 {
+        warnings.push(format!(
+            "{} 文は用語集の指定訳を適用できませんでした",
+            summary.glossary_missed_sentences()
+        ));
+    }
+    if summary.changed_literal_sentences() > 0 {
+        warnings.push(format!(
+            "{} 文は URL やメールアドレスが変わった可能性があります",
+            summary.changed_literal_sentences()
+        ));
+    }
     warnings
 }

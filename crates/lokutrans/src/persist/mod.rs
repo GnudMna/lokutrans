@@ -70,6 +70,18 @@ const REPLACE_RETRY_DELAYS: [Duration; 4] = [
     Duration::from_millis(400),
 ];
 
+/// フォルダ内のファイルが開かれていて改名できなかったときの、やり直しまでの待ち時間 (合計 6.3 秒)
+///
+/// ウイルス対策が取得直後の大きな重みを走査し終えるまで待つため、ファイルの差し替えより長くする
+const DIR_RENAME_RETRY_DELAYS: [Duration; 6] = [
+    Duration::from_millis(100),
+    Duration::from_millis(200),
+    Duration::from_millis(400),
+    Duration::from_millis(800),
+    Duration::from_millis(1600),
+    Duration::from_millis(3200),
+];
+
 /// 書き込み記録を置くフォルダ。`cleanup_stale_tmp_files` を呼ぶまでは記録しない
 static JOURNAL_DIR: OnceLock<PathBuf> = OnceLock::new();
 
@@ -509,7 +521,26 @@ fn write_tmp_file(mut file: fs::File, bytes: &[u8]) -> io::Result<()> {
 /// # Errors
 /// 差し替えに失敗した場合 (やり直しても開かれたままのときを含む。OS のエラーコードは保つ)
 pub(crate) fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
-    let mut delays = REPLACE_RETRY_DELAYS.iter();
+    rename_with_retry(from, to, &REPLACE_RETRY_DELAYS)
+}
+
+/// フォルダを改名する
+///
+/// 中のファイルをウイルス対策などが一時的に開いているための失敗は、間を空けて数回やり直す
+///
+/// # Arguments
+/// * `from` - 改名するフォルダ
+/// * `to` - 改名後のパス
+///
+/// # Errors
+/// 改名に失敗した場合 (やり直しても開かれたままのときを含む。OS のエラーコードは保つ)
+pub(crate) fn rename_dir(from: &Path, to: &Path) -> io::Result<()> {
+    rename_with_retry(from, to, &DIR_RENAME_RETRY_DELAYS)
+}
+
+/// 開かれているための一時的な失敗なら、`delays` の間を空けて改名をやり直す
+fn rename_with_retry(from: &Path, to: &Path, delays: &[Duration]) -> io::Result<()> {
+    let mut delays = delays.iter();
     loop {
         match fs::rename(from, to) {
             Err(error) if is_transient_lock(&error) => {
@@ -525,7 +556,7 @@ pub(crate) fn replace_file(from: &Path, to: &Path) -> io::Result<()> {
 
 /// ほかのプロセスがファイルを開いているための一時的な失敗か
 ///
-/// 読み取り専用の本ファイルもアクセス拒否になるが、やり直しは 1 秒未満で終わるため区別しない
+/// 読み取り専用などの一時的でないアクセス拒否も区別せずやり直す。諦めるまでの待ちはファイルが 0.75 秒、フォルダが 6.3 秒
 ///
 /// # Arguments
 /// * `error` - 差し替えの失敗
@@ -725,6 +756,28 @@ mod tests {
         assert!(is_transient_lock(&error), "想定外: {error:?}");
         assert_eq!(fs::read(&path).expect("read"), b"old-config");
         assert_eq!(fs::read(&tmp).expect("read tmp"), b"new-config");
+    }
+
+    /// フォルダ内のファイルが一瞬開かれているだけなら、閉じられたあとで改名すること
+    #[test]
+    fn rename_dir_retries_while_file_inside_is_briefly_locked() {
+        let dir = TempDir::new("persist-rename-dir");
+        let from = dir.join("staging");
+        let to = dir.join("model");
+        fs::create_dir(&from).expect("mkdir");
+        fs::write(from.join("model.bin"), b"weights").expect("seed");
+        let lock = open_exclusive(&from.join("model.bin"));
+        // 前提: 開かれている間はフォルダを改名できない
+        let error = fs::rename(&from, &to).expect_err("locked");
+        assert!(is_transient_lock(&error), "想定外: {error:?}");
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(250));
+            drop(lock);
+        });
+        rename_dir(&from, &to).expect("rename after release");
+        release.join().expect("join");
+        assert_eq!(fs::read(to.join("model.bin")).expect("read"), b"weights");
+        assert!(!from.exists());
     }
 
     /// 利用者が `<名前>.tmp` を持っていても消さずに書けること

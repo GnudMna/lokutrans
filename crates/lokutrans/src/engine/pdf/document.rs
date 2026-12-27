@@ -43,6 +43,9 @@ const OUTLINE_MAX_DEPTH: usize = 16;
 /// しおりを読む項目数の上限
 const OUTLINE_MAX_ITEMS: usize = 100_000;
 
+/// `PDFium` が行をまたぐハイフンの代わりに返す制御文字
+const LINE_END_HYPHEN: char = '\u{2}';
+
 /// 左右に並べるとき 1 回に処理するページ数
 const SIDE_BY_SIDE_CHUNK: i32 = 50;
 
@@ -335,7 +338,7 @@ impl Reader<'_, '_> {
                                 return None;
                             }
                             Some(Glyph {
-                                ch: ch.unicode_char()?,
+                                ch: restore_hyphen(ch.unicode_char()?),
                                 rect: frame.rect_from_page(rect),
                             })
                         })
@@ -346,18 +349,24 @@ impl Reader<'_, '_> {
             g: color.green(),
             b: color.blue(),
         });
-        for (text, rect) in split_glyphs(&glyphs, size) {
+        for piece in split_glyphs(&glyphs, size) {
             self.out.runs.push(TextRun {
-                text,
-                rect,
+                text: piece.text,
+                rect: piece.rect,
                 size,
                 bold,
                 color,
                 object: id,
                 orientation,
+                glyphs: piece.glyphs,
             });
         }
     }
+}
+
+/// 行末のハイフンを `-` に戻す (行をつなぐ処理は `-` を手掛かりにする)
+fn restore_hyphen(ch: char) -> char {
+    if ch == LINE_END_HYPHEN { '-' } else { ch }
 }
 
 fn weight_is_bold(weight: PdfFontWeight) -> bool {
@@ -810,6 +819,13 @@ pub(crate) fn save_bytes(document: &PdfDocument<'_>) -> Result<Vec<u8>, String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 行末のハイフンを表す制御文字だけを `-` に戻すこと
+    #[test]
+    fn restore_hyphen_replaces_only_line_end_marker() {
+        assert_eq!(restore_hyphen('\u{2}'), '-');
+        assert_eq!(restore_hyphen('a'), 'a');
+    }
 
     /// 対応する書体が無い番号はエラーにし、文字を黙って捨てないこと
     #[test]

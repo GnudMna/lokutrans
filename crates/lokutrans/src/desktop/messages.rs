@@ -5,8 +5,9 @@ use std::fmt::Write as _;
 use lokutrans::models::{self, ModelFamily};
 use lokutrans::resume::CheckpointInfo;
 use lokutrans::{
-    DEFAULT_BEAM_SIZE, DirectionMode, MAX_BEAM_SIZE, MIN_BEAM_SIZE, TranslationDirection,
-    TranslationOutput, count_long_sentences, resolve_direction_in, resolve_language_in,
+    DEFAULT_BEAM_SIZE, DirectionMode, MAX_BEAM_SIZE, MIN_BEAM_SIZE, TextLayout,
+    TranslationDirection, TranslationOutput, count_long_sentences, resolve_direction_in,
+    resolve_language_in, resolve_lines_into,
 };
 
 use super::status::StatusTone;
@@ -39,12 +40,22 @@ pub(crate) fn auto_detection_hint(
         return None;
     }
     let guess = resolve_language_in(mode, trimmed, multilingual);
-    let mut hint = format!(
-        "判定: {} → {}",
-        guess.language.label(),
-        resolve_direction_in(mode, trimmed, multilingual).label()
-    );
-    if guess.confidence.is_low() {
+    let whole = resolve_direction_in(mode, trimmed, multilingual);
+    let (language, direction) = match mode {
+        // 訳し先の言語の行は残すので、実際に訳す行の方向を出す
+        DirectionMode::Into(target) if multilingual => {
+            let layout = TextLayout::parse_lines(trimmed);
+            let (primary, lines) = resolve_lines_into(target, &layout.sentences(), whole);
+            if lines.iter().any(Option::is_some) && primary != whole {
+                (primary.source_language(), primary)
+            } else {
+                (guess.language, whole)
+            }
+        }
+        _ => (guess.language, whole),
+    };
+    let mut hint = format!("判定: {} → {}", language.label(), direction.label());
+    if guess.confidence.is_low() && language == guess.language {
         hint.push_str(" · 不確か");
     }
     Some(hint)
@@ -79,7 +90,7 @@ pub(crate) fn input_length_risk_hint(input: &str, multilingual: bool) -> Option<
 /// * `copied` - クリップボードへ書き戻したか
 ///
 /// # Returns
-/// * `(String, StatusTone)` - 文言と色。切り捨て疑いなら注意色
+/// * `(String, StatusTone)` - 文言と色。切り捨て疑いか、用語を適用できない文があれば注意色
 pub(crate) fn translation_done_status(
     output: &TranslationOutput,
     copied: bool,
@@ -89,20 +100,29 @@ pub(crate) fn translation_done_status(
     } else {
         format!("{}で翻訳しました", output.direction_label())
     };
-    if !output.is_truncated() {
-        return (text, StatusTone::Ok);
+    let mut tone = StatusTone::Ok;
+    if output.is_truncated() {
+        text.push('。');
+        if output.truncated_sentences == 1 {
+            text.push_str("長い文や段落の後半が切れている可能性");
+        } else {
+            let _ = write!(
+                text,
+                "長い文や段落 {} 件の後半が切れている可能性",
+                output.truncated_sentences
+            );
+        }
+        tone = StatusTone::Warn;
     }
-    text.push('。');
-    if output.truncated_sentences == 1 {
-        text.push_str("長い文や段落の後半が切れている可能性");
-    } else {
-        let _ = write!(
-            text,
-            "長い文や段落 {} 件の後半が切れている可能性",
-            output.truncated_sentences
-        );
+    if output.glossary_missed_sentences > 0 {
+        push_glossary_missed(&mut text, output.glossary_missed_sentences);
+        tone = StatusTone::Warn;
     }
-    (text, StatusTone::Warn)
+    if output.changed_literal_sentences > 0 {
+        push_changed_literals(&mut text, output.changed_literal_sentences);
+        tone = StatusTone::Warn;
+    }
+    (text, tone)
 }
 
 /// ホットキー翻訳を書き戻したときのトースト見出しを返す
@@ -111,16 +131,19 @@ pub(crate) fn translation_done_status(
 /// * `output` - 翻訳結果
 ///
 /// # Returns
-/// * `String` - 方向と、切り捨て疑いがあればその旨
+/// * `String` - 方向と、切り捨て疑いや用語を適用できない文や URL が変わった文があればその旨
 pub(crate) fn hotkey_done_toast_title(output: &TranslationOutput) -> String {
+    let mut title = format!("翻訳完了 · {}", output.direction_label());
     if output.is_truncated() {
-        format!(
-            "翻訳完了 · {} · 長い文が切れています",
-            output.direction_label()
-        )
-    } else {
-        format!("翻訳完了 · {}", output.direction_label())
+        title.push_str(" · 長い文が切れています");
     }
+    if output.glossary_missed_sentences > 0 {
+        title.push_str(" · 用語集を適用できない文あり");
+    }
+    if output.changed_literal_sentences > 0 {
+        title.push_str(" · URL が変わった可能性");
+    }
+    title
 }
 
 /// クリップボードが変わって書き戻さなかったときのステータス文言を返す
@@ -137,6 +160,12 @@ pub(crate) fn skipped_write_back_status(output: &TranslationOutput) -> String {
     );
     if output.is_truncated() {
         message.push_str("。長い文や段落の後半が切れている可能性");
+    }
+    if output.glossary_missed_sentences > 0 {
+        push_glossary_missed(&mut message, output.glossary_missed_sentences);
+    }
+    if output.changed_literal_sentences > 0 {
+        push_changed_literals(&mut message, output.changed_literal_sentences);
     }
     message
 }
@@ -307,6 +336,23 @@ pub(crate) fn checkpoint_detail(info: &CheckpointInfo, now_unix: u64) -> String 
 }
 
 // ======================================================================
+// プライベート関数
+// ======================================================================
+
+/// 用語集の指定訳を適用できなかった文の数を文言の末尾へ足す
+fn push_glossary_missed(text: &mut String, count: usize) {
+    let _ = write!(text, "。{count} 文は用語集の指定訳を適用できていません");
+}
+
+/// URL やメールアドレスが変わった可能性のある文の数を文言の末尾へ足す
+fn push_changed_literals(text: &mut String, count: usize) {
+    let _ = write!(
+        text,
+        "。{count} 文は URL やメールアドレスが変わった可能性があります"
+    );
+}
+
+// ======================================================================
 // テスト
 // ======================================================================
 
@@ -439,5 +485,53 @@ mod tests {
     fn history_empty_label_depends_on_recording() {
         assert_eq!(history_empty_label(true), "まだ履歴はありません");
         assert_eq!(history_empty_label(false), "履歴の記録はオフです");
+    }
+
+    /// 訳し先の言語が多い文章では、残さず訳す行の方向をヒントに出すこと
+    #[test]
+    fn detection_hint_follows_translated_lines() {
+        let input = "Il fait beau aujourd'hui, allons nous promener dans le parc.
+Il fait très froid ce matin, mais le soleil brille sur la ville.
+The weather is nice today, so let's go for a walk.";
+        let hint = auto_detection_hint(DirectionMode::Into(Language::Fr), input, true);
+        assert_eq!(hint.as_deref(), Some("判定: 英語 → 英語→フランス語"));
+    }
+
+    /// 指定訳を適用できなかった文があれば、件数を知らせて注意色にすること
+    #[test]
+    fn glossary_missed_sentences_are_reported() {
+        let output = TranslationOutput {
+            text: "訳".to_owned(),
+            direction: TranslationDirection::EnJa,
+            other_directions: Vec::new(),
+            truncated_sentences: 0,
+            glossary_missed_sentences: 2,
+            changed_literal_sentences: 0,
+        };
+        let note = "2 文は用語集の指定訳を適用できていません";
+        let (status, tone) = translation_done_status(&output, false);
+        assert!(status.ends_with(note), "{status}");
+        assert_eq!(tone, StatusTone::Warn);
+        assert!(skipped_write_back_status(&output).ends_with(note));
+        assert!(hotkey_done_toast_title(&output).ends_with("用語集を適用できない文あり"));
+    }
+
+    /// URL が変わった可能性のある文があれば、件数を知らせて注意色にすること
+    #[test]
+    fn changed_literal_sentences_are_reported() {
+        let output = TranslationOutput {
+            text: "訳".to_owned(),
+            direction: TranslationDirection::EnJa,
+            other_directions: Vec::new(),
+            truncated_sentences: 0,
+            glossary_missed_sentences: 0,
+            changed_literal_sentences: 1,
+        };
+        let note = "1 文は URL やメールアドレスが変わった可能性があります";
+        let (status, tone) = translation_done_status(&output, false);
+        assert!(status.ends_with(note), "{status}");
+        assert_eq!(tone, StatusTone::Warn);
+        assert!(skipped_write_back_status(&output).ends_with(note));
+        assert!(hotkey_done_toast_title(&output).ends_with("URL が変わった可能性"));
     }
 }

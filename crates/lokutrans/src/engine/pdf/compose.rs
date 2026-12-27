@@ -26,6 +26,10 @@ const BELOW_GAP: f32 = 2.0;
 const BOTTOM_MARGIN_RATIO: f32 = 0.06;
 /// 右端・中央がそろっているとみなす差 (pt)
 const ALIGN_TOLERANCE: f32 = 3.0;
+/// 同じ列とみなす、右から左の箇条書きの右端のずれ (フォントサイズ比)
+///
+/// 入れ子の項目は右端が字下げされるので、その分を見込む
+const RTL_INDENT_RATIO: f32 = 4.0;
 /// 元の段落の高さに収めるときの縮小の下限 (元のサイズ比)
 const SNUG_SCALE: f32 = 0.85;
 
@@ -75,6 +79,16 @@ impl<M> Measures<'_, M> {
     pub(crate) const fn get(&self, bold: bool) -> &M {
         if bold { self.bold } else { self.regular }
     }
+}
+
+/// 訳文を流し込む範囲を決める材料
+struct Layout<'a> {
+    /// ページの段落ブロック
+    blocks: &'a [Block],
+    /// 本文が並ぶ範囲
+    frame: Rect,
+    /// ページの高さ (pt)
+    page_height: f32,
 }
 
 /// 行の揃え
@@ -166,7 +180,12 @@ fn compose_upright<M: Measure>(
         .iter()
         .flat_map(|&index| blocks[index].objects.iter().copied())
         .collect();
-    let frame = text_frame(blocks, page_width);
+    let layout = Layout {
+        blocks,
+        frame: text_frame(blocks, page_width),
+        page_height,
+    };
+    let lefts = block_lefts(blocks);
     let mut edit = PageEdit {
         remove: remove.iter().copied().collect(),
         ..PageEdit::default()
@@ -175,7 +194,7 @@ fn compose_upright<M: Measure>(
     for (index, block) in blocks.iter().enumerate() {
         if translated.contains(&index) {
             let text = translations[index].as_deref().unwrap_or_default();
-            place_block(block, text, blocks, frame, page_height, measures, &mut edit);
+            place_block(block, text, lefts[index], &layout, measures, &mut edit);
         } else if !block.objects.is_disjoint(&remove) {
             redraw_block(block, &mut edit);
         }
@@ -183,24 +202,100 @@ fn compose_upright<M: Measure>(
     edit
 }
 
+/// 訳文を置き始める左端をブロックごとに返す
+///
+/// 右から左の箇条書きは右端でそろい、左端は項目の長さによって変わる
+/// 訳文は左から右へ書くので、列の左端にそろえ、右端の字下げを左端へ写す
+/// 左寄せで組まれた箇条書きと、それ以外のブロックは元の左端のままにする
+fn block_lefts(blocks: &[Block]) -> Vec<f32> {
+    let is_item = |block: &Block| block.marker.is_some() && block.lines[0].rtl;
+    let same_column = |a: &Block, b: &Block| {
+        a.orientation == b.orientation
+            && is_item(a) == is_item(b)
+            && (a.rect.right - b.rect.right).abs() < a.size.max(b.size) * RTL_INDENT_RATIO
+    };
+    let mut lefts: Vec<f32> = blocks.iter().map(|block| block.rect.left).collect();
+    let mut start = 0;
+    for items in blocks.chunk_by(same_column) {
+        let range = start..start + items.len();
+        start = range.end;
+        if !is_item(&items[0]) {
+            continue;
+        }
+        let list = items
+            .iter()
+            .map(|item| item.rect)
+            .reduce(Rect::union)
+            .unwrap_or(items[0].rect);
+        let count = |edge: fn(Rect) -> f32| {
+            blocks
+                .iter()
+                .filter(|block| block.lines[0].rtl && block.orientation == items[0].orientation)
+                .filter(|block| (edge(block.rect) - edge(list)).abs() < ALIGN_TOLERANCE)
+                .count()
+        };
+        if count(|rect| rect.left) > count(|rect| rect.right) {
+            continue;
+        }
+        // 項目がどれも短いときに訳文の幅が狭くならないよう、同じ列の段落の幅も使う
+        let column = blocks
+            .iter()
+            .filter(|block| {
+                block.lines[0].rtl
+                    && block.orientation == items[0].orientation
+                    && (block.rect.right - list.right).abs() < items[0].size * RTL_INDENT_RATIO
+            })
+            .map(|block| block.rect)
+            .fold(list, Rect::union);
+        let column_left = column.left.max(left_limit(list, blocks));
+        for (left, item) in lefts[range].iter_mut().zip(items) {
+            let indent = column.right - item.rect.right;
+            *left = (column_left + indent).max(left_limit(item.rect, blocks));
+        }
+    }
+    lefts
+}
+
+/// 左へ広げてよい端を返す
+///
+/// 左隣に縦が重なるブロックがあればその手前で止める。無ければ制限しない
+fn left_limit(rect: Rect, blocks: &[Block]) -> f32 {
+    blocks
+        .iter()
+        .map(|block| block.rect)
+        .filter(|other| other.vertical_overlap(rect) > 1.0 && other.right <= rect.left + 1.0)
+        .map(|other| (other.right + SIDE_GAP).min(rect.left))
+        .fold(f32::MIN, f32::max)
+}
+
 /// 訳したブロックを流し込む
+///
+/// `block_left` は記号 (無ければ本文) を置く左端
 fn place_block<M: Measure>(
     block: &Block,
     text: &str,
-    blocks: &[Block],
-    frame: Rect,
-    page_height: f32,
+    block_left: f32,
+    layout: &Layout<'_>,
     measures: &Measures<'_, M>,
     edit: &mut PageEdit,
 ) {
+    let &Layout {
+        blocks,
+        frame,
+        page_height,
+    } = layout;
     let measure = measures.get(block.bold);
     let align = alignment(block, frame);
     let (left, right) = match align {
-        Align::Left => (block.body_left, right_limit(block, blocks, frame)),
+        Align::Left => (
+            block_left + (block.body_left - block.rect.left),
+            right_limit(block, blocks, frame),
+        ),
         Align::Center | Align::Right => (frame.left.min(block.rect.left), block.rect.right),
     };
     let width = (right - left).max(block.size * 2.0);
-    let height = (block.rect.top - bottom_limit(block, blocks, right, page_height)).max(block.size);
+    let height = (block.rect.top - bottom_limit(block, blocks, block_left, right, page_height))
+        .max(block.size);
     // まず元の段落の高さに少しの縮小で収め、無理なときだけ下の空きへ広げる
     let own_height = (block.rect.top - block.rect.bottom).max(block.size);
     let snug = fit_within(text, measure, width, own_height, block.size, SNUG_SCALE);
@@ -219,7 +314,7 @@ fn place_block<M: Measure>(
             bold: block.bold,
             color: block.color,
             size: fitted.size,
-            x: block.rect.left,
+            x: block_left,
             y: first_baseline,
             orientation: block.orientation,
             text: marker.clone(),
@@ -313,9 +408,10 @@ fn right_limit(block: &Block, blocks: &[Block], frame: Rect) -> f32 {
 /// 下へ広げてよい端を返す
 ///
 /// 左右が重なる下のブロックの上端の少し上で止める
-fn bottom_limit(block: &Block, blocks: &[Block], right: f32, page_height: f32) -> f32 {
+fn bottom_limit(block: &Block, blocks: &[Block], left: f32, right: f32, page_height: f32) -> f32 {
     let mut bottom = page_height * BOTTOM_MARGIN_RATIO;
     let span = Rect {
+        left: block.rect.left.min(left),
         right,
         ..block.rect
     };
@@ -336,7 +432,7 @@ fn bottom_limit(block: &Block, blocks: &[Block], right: f32, page_height: f32) -
 
 #[cfg(test)]
 mod tests {
-    use super::super::extract::{TextRun, build_blocks, build_page_blocks};
+    use super::super::extract::{Glyph, TextRun, build_blocks, build_page_blocks};
     use super::*;
 
     const PAGE: PageBox = PageBox(Rect {
@@ -369,6 +465,7 @@ mod tests {
             color: Rgb::BLACK,
             object,
             orientation: Orientation::Deg0,
+            glyphs: Vec::new(),
         }
     }
 
@@ -413,6 +510,80 @@ mod tests {
         assert_eq!(edit.placements[0].text, "•");
         assert!((edit.placements[0].x - 95.0).abs() < f32::EPSILON);
         assert!((edit.placements[1].x - 119.0).abs() < f32::EPSILON);
+    }
+
+    /// 左から順の文字列 `visual` を、右端 `right` から幅 5pt ずつ並べた片
+    fn rtl_run(visual: &str, bottom: f32, right: f32, object: usize) -> TextRun {
+        let mut edge = right;
+        let mut glyphs = Vec::new();
+        for ch in visual.chars().rev() {
+            glyphs.push(Glyph {
+                ch,
+                rect: Rect {
+                    left: edge - 5.0,
+                    bottom,
+                    right: edge,
+                    top: bottom + 9.0,
+                },
+            });
+            edge -= 5.0;
+        }
+        TextRun {
+            glyphs,
+            ..run(visual, edge, bottom, right, object)
+        }
+    }
+
+    /// 訳文を `訳` としたときの、記号と本文の左端
+    fn item_lefts(runs: &[TextRun]) -> Vec<(f32, f32)> {
+        let blocks = build_blocks(runs, 648.0);
+        let edit = compose(&blocks, &vec![Some("訳".to_owned()); blocks.len()]);
+        edit.placements
+            .windows(2)
+            .filter(|pair| pair[0].text == "•")
+            .map(|pair| (pair[0].x, pair[1].x))
+            .collect()
+    }
+
+    /// 右から左の箇条書きは、項目の長さによらず左端をそろえること
+    #[test]
+    fn compose_aligns_rtl_list_to_column_left() {
+        let items = [
+            rtl_run("•", 400.0, 400.0, 0),
+            rtl_run("דואמ ךורא ןושאר טירפ", 400.0, 380.0, 1),
+            rtl_run("•", 380.0, 400.0, 2),
+            rtl_run("רצק", 380.0, 380.0, 3),
+            // 入れ子の項目
+            rtl_run("•", 360.0, 380.0, 4),
+            rtl_run("ימינפ", 360.0, 360.0, 5),
+        ];
+        // 最も長い項目の左端 (280pt) にそろえ、入れ子は右端の字下げ (20pt) を左端へ写す
+        assert_eq!(
+            item_lefts(&items),
+            [(280.0, 300.0), (280.0, 300.0), (300.0, 320.0)]
+        );
+
+        // 同じ列に広い段落があれば、その左端にそろえる
+        let paragraph = "םילימ ".repeat(10);
+        let mut runs = vec![rtl_run(paragraph.trim_end(), 440.0, 400.0, 6)];
+        runs.extend(items.iter().cloned());
+        assert_eq!(item_lefts(&runs)[1], (105.0, 125.0));
+
+        // 左の列には重ねない
+        runs.push(run("Left column of the page", 60.0, 380.0, 200.0, 7));
+        assert_eq!(item_lefts(&runs)[1], (204.0, 224.0));
+    }
+
+    /// 左寄せで組まれた右から左の箇条書きは、元の左端のまま置くこと
+    #[test]
+    fn compose_keeps_left_aligned_rtl_list() {
+        let items = [
+            rtl_run("ךורא טירפ •", 400.0, 155.0, 0),
+            rtl_run("רצק •", 380.0, 125.0, 1),
+            rtl_run("ףסונ טירפ •", 360.0, 155.0, 2),
+        ];
+        assert!(item_lefts(&items).iter().all(|item| item.0 <= 100.0));
+        assert_eq!(item_lefts(&items).len(), 3);
     }
 
     /// 消すオブジェクトを共有する訳さないブロックは描き直すこと

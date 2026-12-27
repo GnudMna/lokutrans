@@ -1,6 +1,7 @@
 //! `replace` のテスト
 
 use std::os::windows::fs::OpenOptionsExt;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use super::payload::{
     PORTABLE_BACKUP_DIR_NAME, PORTABLE_CREATED_LIST_FILE_NAME, PORTABLE_DISCARDED_BACKUP_DIR_NAME,
@@ -10,15 +11,18 @@ use super::*;
 use crate::paths::PORTABLE_DATA_DIR_NAME;
 use crate::test_support::TempDir;
 
+/// 更新作業フォルダと一時フォルダに使う一意な名前を返す
+///
+/// 並列テストは同じ時刻を取得し得るため、プロセス内の連番で区別する
+/// 時刻は、中断した過去の実行が残したフォルダを避けるために付ける
 fn unique_name(prefix: &str) -> String {
-    format!(
-        "{prefix}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .expect("clock")
-            .as_nanos()
-    )
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let seq = COUNTER.fetch_add(1, Ordering::Relaxed);
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    format!("{prefix}-{}-{seq}-{nanos}", std::process::id())
 }
 
 /// スコープを抜けると指定したディレクトリを消すガード

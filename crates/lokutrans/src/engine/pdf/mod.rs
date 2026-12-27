@@ -11,6 +11,7 @@ mod font;
 mod forms;
 mod orient;
 mod outline;
+mod rtl;
 mod typeset;
 
 use std::path::{Path, PathBuf};
@@ -34,6 +35,7 @@ use forms::{FormDocument, FormText};
 use orient::PageBox;
 
 pub use document::{PDFIUM_DLL, library_path};
+pub(crate) use extract::{is_japanese_or_chinese, is_unspaced, joins_without_space};
 
 // ======================================================================
 // 定数
@@ -139,6 +141,10 @@ pub struct PdfSummary {
     pub overflow_blocks: usize,
     /// 入力または出力の上限で切れた疑いがある文の数
     pub truncated_sentences: usize,
+    /// 用語集の指定訳を適用できなかった文の数
+    pub glossary_missed_sentences: usize,
+    /// URL やメールアドレスが原文のまま残らなかった文の数
+    pub changed_literal_sentences: usize,
 }
 
 /// 読み取ったページ
@@ -221,7 +227,8 @@ pub fn translate_pdf(
                 .iter()
                 .map(|block| {
                     if block.translates() {
-                        texts.next()
+                        // 原文のまま残ったブロックは、書き直さずに元の見た目を保つ
+                        texts.next().filter(|text| *text != block.body)
                     } else {
                         None
                     }
@@ -287,6 +294,8 @@ pub fn translate_pdf(
         direction,
         overflow_blocks,
         truncated_sentences: translated.truncated_sentences,
+        glossary_missed_sentences: translated.glossary_missed.iter().sum(),
+        changed_literal_sentences: translated.changed_literals.iter().sum(),
     })
 }
 

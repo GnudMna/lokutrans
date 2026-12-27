@@ -17,6 +17,8 @@ fn summary(overflow_blocks: usize) -> FileSummary {
         direction: TranslationDirection::EnJa,
         overflow_blocks,
         truncated_sentences: 0,
+        glossary_missed_sentences: 0,
+        changed_literal_sentences: 0,
     })
 }
 
@@ -26,6 +28,8 @@ fn text_summary(kept_original_blocks: usize) -> FileSummary {
         translated_blocks: 3,
         direction: TranslationDirection::EnJa,
         truncated_sentences: 0,
+        glossary_missed_sentences: 0,
+        changed_literal_sentences: 0,
         kept_original_blocks,
         simplified_blocks: 0,
     })
@@ -406,6 +410,8 @@ fn resume_note_follows_status_and_start() {
         direction: TranslationDirection::EnJa,
         overflow_blocks: 0,
         truncated_sentences: 0,
+        glossary_missed_sentences: 0,
+        changed_literal_sentences: 0,
     }));
     // 続きから訳し終えた
     assert!(
@@ -461,4 +467,66 @@ fn resume_note_follows_status_and_start() {
         )
         .is_some_and(|text| text.contains("条件を戻す"))
     );
+}
+
+/// 消した途中経過だけを一覧から外し、すべて消したら空にすること
+#[test]
+fn forgotten_checkpoints_leave_the_list() {
+    let info = |name: &str| CheckpointInfo {
+        path: PathBuf::from(name),
+        input: None,
+        sentences: 0,
+        saved_unix_secs: 0,
+    };
+    let mut session = FileSession {
+        checkpoints: vec![info("a.dat"), info("b.dat"), info("c.dat")],
+        ..FileSession::default()
+    };
+
+    // 指定した 1 件だけが外れ、残りの順は変わらない
+    session.forget_checkpoint(Path::new("b.dat"));
+    assert_eq!(session.checkpoints, [info("a.dat"), info("c.dat")]);
+
+    session.forget_all_checkpoints();
+    assert_eq!(session.checkpoints, []);
+}
+
+/// 用語を適用できなかった文があれば、ファイルの結果に注意を出すこと
+#[test]
+fn glossary_missed_sentences_warn_on_file_summary() {
+    let mut pdf = summary(0);
+    let mut text = text_summary(0);
+    if let FileSummary::Pdf(pdf) = &mut pdf {
+        pdf.glossary_missed_sentences = 3;
+    }
+    if let FileSummary::Text(text) = &mut text {
+        text.glossary_missed_sentences = 3;
+    }
+    for summary in [pdf, text] {
+        assert!(summary.has_warning());
+        assert_eq!(
+            summary_warnings(&summary),
+            ["3 文は用語集の指定訳を適用できませんでした"]
+        );
+    }
+}
+
+/// URL が変わった可能性のある文があれば、ファイルの結果に注意を出すこと
+#[test]
+fn changed_literal_sentences_warn_on_file_summary() {
+    let mut pdf = summary(0);
+    let mut text = text_summary(0);
+    if let FileSummary::Pdf(pdf) = &mut pdf {
+        pdf.changed_literal_sentences = 2;
+    }
+    if let FileSummary::Text(text) = &mut text {
+        text.changed_literal_sentences = 2;
+    }
+    for summary in [pdf, text] {
+        assert!(summary.has_warning());
+        assert_eq!(
+            summary_warnings(&summary),
+            ["2 文は URL やメールアドレスが変わった可能性があります"]
+        );
+    }
 }

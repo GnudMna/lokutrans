@@ -58,6 +58,10 @@ pub struct TranslationOutput {
     pub other_directions: Vec<TranslationDirection>,
     /// 入力または出力の上限で切れた疑いがある文の数
     pub truncated_sentences: usize,
+    /// 用語集の指定訳を適用できなかった文の数
+    pub glossary_missed_sentences: usize,
+    /// URL やメールアドレスが原文のまま残らなかった文の数
+    pub changed_literal_sentences: usize,
 }
 
 impl TranslationOutput {
@@ -151,6 +155,10 @@ pub struct SegmentsOutput {
     pub direction: Option<TranslationDirection>,
     /// 入力または出力の上限で切れた疑いがある文の数
     pub truncated_sentences: usize,
+    /// 段落ごとの、用語集の指定訳を適用できなかった文の数 (`texts` と同じ順)
+    pub glossary_missed: Vec<usize>,
+    /// 段落ごとの、URL やメールアドレスが原文のまま残らなかった文の数 (`texts` と同じ順)
+    pub changed_literals: Vec<usize>,
 }
 
 /// 段落翻訳の進み具合
@@ -402,6 +410,8 @@ pub(super) struct EventSink {
 
 pub(super) struct FetchClient {
     tx: Sender<FetchCommand>,
+    /// 取得スレッドと共有する取り消し印
+    fetch_cancel: Arc<AtomicBool>,
 }
 
 impl TranslatorService {
@@ -444,7 +454,10 @@ impl TranslatorService {
         let mut infer_worker = InferWorker::new(
             resident,
             DEFAULT_BEAM_SIZE,
-            FetchClient { tx: fetch_tx },
+            FetchClient {
+                tx: fetch_tx,
+                fetch_cancel: Arc::clone(&fetch_cancel),
+            },
             sink,
             Arc::clone(&fetch_cancel),
         );
@@ -757,6 +770,9 @@ impl EventSink {
 }
 
 impl FetchClient {
+    /// 取得スレッドにモデルを確保させ、応答を待つ
+    ///
+    /// 待つあいだに `cancel` が立ったら取得も中止させ、止まるのを待ってから返す。部分ファイルは残る
     pub(super) fn ensure(
         &self,
         family: ModelFamily,
@@ -777,7 +793,17 @@ impl FetchClient {
                 reply,
             })
             .map_err(|_| TranslateError::EngineStopped)?;
-        recv_result_cancellable(&rx, cancel)?
+        match recv_result_cancellable(&rx, cancel) {
+            Ok(result) => result,
+            Err(error) => {
+                if error.is_cancelled() {
+                    // 取得を残すと後続の依頼が待たされる。次の依頼が印を戻す前に、止まったことを確かめる
+                    self.fetch_cancel.store(true, Ordering::Relaxed);
+                    let _ = rx.recv();
+                }
+                Err(error)
+            }
+        }
     }
 }
 
@@ -809,7 +835,7 @@ pub(super) fn emit_fetch_failed(sink: &EventSink, error: &Error) {
 
 /// 取得スレッドからの応答を待ち、取り消し印があれば打ち切る
 ///
-/// 打ち切っても取得スレッド側の処理は続く
+/// 打ち切るのは待ちだけで、取得スレッドの中止は呼び出し側が指示する
 ///
 /// # Arguments
 /// * `rx` - 取得結果

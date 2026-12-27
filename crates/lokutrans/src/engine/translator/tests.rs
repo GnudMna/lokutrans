@@ -104,6 +104,8 @@ fn translation_output_is_truncated_follows_count() {
         direction: TranslationDirection::JaEn,
         other_directions: Vec::new(),
         truncated_sentences: 0,
+        glossary_missed_sentences: 0,
+        changed_literal_sentences: 0,
     };
     assert!(!clear.is_truncated());
     let flagged = TranslationOutput {
@@ -111,6 +113,8 @@ fn translation_output_is_truncated_follows_count() {
         direction: TranslationDirection::EnJa,
         other_directions: Vec::new(),
         truncated_sentences: 2,
+        glossary_missed_sentences: 0,
+        changed_literal_sentences: 0,
     };
     assert!(flagged.is_truncated());
 }
@@ -123,6 +127,8 @@ fn direction_label_lists_both_when_mixed() {
         direction: TranslationDirection::JaEn,
         other_directions: Vec::new(),
         truncated_sentences: 0,
+        glossary_missed_sentences: 0,
+        changed_literal_sentences: 0,
     };
     assert_eq!(output.direction_label(), "日→英");
     output.other_directions = vec![TranslationDirection::EnJa];
@@ -347,7 +353,10 @@ fn recv_result_cancellable_returns_late_value() {
 #[test]
 fn fetch_client_ensure_forwards_request_and_reply() {
     let (tx, rx) = mpsc::channel();
-    let client = FetchClient { tx };
+    let client = FetchClient {
+        tx,
+        fetch_cancel: Arc::new(AtomicBool::new(false)),
+    };
     let worker = thread::spawn(move || {
         let Ok(FetchCommand::Ensure {
             family,
@@ -383,12 +392,54 @@ fn fetch_client_ensure_forwards_request_and_reply() {
     );
 }
 
+/// 翻訳を取り消したら取得も中止させ、止まってから返すこと
+#[test]
+fn fetch_client_ensure_stops_fetch_on_cancel() {
+    let (tx, rx) = mpsc::channel();
+    let fetch_cancel = Arc::new(AtomicBool::new(false));
+    let client = FetchClient {
+        tx,
+        fetch_cancel: Arc::clone(&fetch_cancel),
+    };
+    let stopped = Arc::new(AtomicBool::new(false));
+    let worker_stopped = Arc::clone(&stopped);
+    let worker = thread::spawn(move || {
+        let Ok(FetchCommand::Ensure { reply, .. }) = rx.recv() else {
+            panic!("expected Ensure");
+        };
+        // 取得は取り消し印が立つまで終わらない
+        while !is_cancel_requested(&fetch_cancel) {
+            thread::sleep(FETCH_WAIT_POLL);
+        }
+        worker_stopped.store(true, Ordering::Relaxed);
+        reply.send(Err(Error::FetchCancelled)).expect("reply");
+    });
+
+    let cancel = AtomicBool::new(true);
+    let error = client
+        .ensure(
+            ModelFamily::HyMt3,
+            TranslationDirection::EnJa,
+            false,
+            1,
+            1,
+            Some(&cancel),
+        )
+        .expect_err("cancelled");
+    assert!(matches!(error, Error::Cancelled));
+    assert!(stopped.load(Ordering::Relaxed));
+    worker.join().expect("join");
+}
+
 /// 取得スレッドがいなければエンジン停止を返すこと
 #[test]
 fn fetch_client_ensure_reports_stopped_worker() {
     let (tx, rx) = mpsc::channel();
     drop(rx);
-    let client = FetchClient { tx };
+    let client = FetchClient {
+        tx,
+        fetch_cancel: Arc::new(AtomicBool::new(false)),
+    };
     let error = client
         .ensure(
             ModelFamily::FuguMt,

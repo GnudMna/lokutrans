@@ -27,7 +27,8 @@ fn texts(body: &str) -> Vec<String> {
     let names = Names::of(&part.root);
     collect(&part.root, &names)
         .iter()
-        .map(|unit| unit.text().to_owned())
+        .flat_map(Unit::texts)
+        .map(str::to_owned)
         .collect()
 }
 
@@ -40,8 +41,9 @@ fn translate(body: &str, answer: impl Fn(&str) -> String) -> (String, String, Ve
     let mut bilingual = Replacements::new();
     let mut outcomes = Vec::new();
     for unit in &units {
-        let (outcome, rewrite) = unit.apply(&answer(unit.text()));
-        outcomes.push(outcome);
+        let answers: Vec<String> = unit.texts().map(&answer).collect();
+        let (unit_outcomes, rewrite) = unit.apply(&answers);
+        outcomes.extend(unit_outcomes);
         if let Some(rewrite) = rewrite {
             let key = Rc::as_ptr(&rewrite.paragraph);
             translated.insert(key, rewrite.translated);
@@ -264,7 +266,57 @@ fn follows_declared_prefix() {
     let names = Names::of(&part.root);
     let texts: Vec<String> = collect(&part.root, &names)
         .iter()
-        .map(|unit| unit.text().to_owned())
+        .flat_map(Unit::texts)
+        .map(str::to_owned)
         .collect();
     assert_eq!(texts, ["Main text"]);
+}
+
+/// 段落内の改行の前後を別々に訳し、改行と書式を元の位置に残すこと
+#[test]
+fn splits_at_line_breaks() {
+    let body = "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>First line</w:t><w:br/><w:t>Second</w:t></w:r><w:r><w:t xml:space=\"preserve\"> line is longer.</w:t><w:cr/><w:t>Third one.</w:t></w:r></w:p>";
+    assert_eq!(
+        texts(body),
+        [
+            "First line",
+            "Zxqa Second Zxqb line is longer.",
+            "Third one."
+        ]
+    );
+
+    let (translated, bilingual, outcomes) = translate(body, |text| match text {
+        "First line" => "1 行目".to_owned(),
+        "Third one." => "3 行目。".to_owned(),
+        _ => "Zxqa次の行Zxqbは長いです。".to_owned(),
+    });
+    assert_eq!(outcomes, [Outcome::Translated; 3]);
+    assert_eq!(
+        translated,
+        "<w:p><w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">1 行目</w:t></w:r><w:r><w:rPr><w:b/></w:rPr><w:br/></w:r><w:r><w:rPr><w:b/></w:rPr><w:t xml:space=\"preserve\">次の行</w:t></w:r><w:r><w:t xml:space=\"preserve\">は長いです。</w:t></w:r><w:r><w:cr/></w:r><w:r><w:t xml:space=\"preserve\">3 行目。</w:t></w:r></w:p>"
+    );
+    // 対訳の原文の写しにも改行を残す
+    assert!(bilingual.contains("<w:br/>"), "{bilingual}");
+    assert!(bilingual.contains("3 行目。"), "{bilingual}");
+}
+
+/// 訳を戻せない部分だけを原文のまま残し、ほかの行は訳すこと
+#[test]
+fn keeps_only_the_failed_line() {
+    let body =
+        "<w:p><w:r><w:t>Name:</w:t><w:tab/><w:t>Value</w:t><w:br/><w:t>Next line</w:t></w:r></w:p>";
+    let (translated, _, outcomes) = translate(body, |text| match text {
+        "Next line" => "次の行".to_owned(),
+        _ => "名前: 値".to_owned(),
+    });
+    assert_eq!(outcomes, [Outcome::Kept, Outcome::Translated]);
+    assert!(translated.contains(">Name:</w:t>"), "{translated}");
+    assert!(translated.contains(">次の行</w:t>"), "{translated}");
+}
+
+/// 改ページと段区切りでは段落を分けないこと
+#[test]
+fn page_breaks_do_not_split() {
+    let body = "<w:p><w:r><w:t>Before</w:t><w:br w:type=\"page\"/><w:t>after</w:t></w:r></w:p>";
+    assert_eq!(texts(body), ["Before Zxqa after"]);
 }

@@ -182,6 +182,17 @@ struct Job<'a> {
     cancel: &'a Arc<AtomicBool>,
 }
 
+/// 語句ごとの訳し直しで出た注意の件数
+#[derive(Default)]
+struct RetryCounts {
+    /// 切れた疑いがある文の数
+    truncated: usize,
+    /// 用語集の指定訳を適用できなかった文の数
+    glossary_missed: usize,
+    /// URL やメールアドレスが原文のまま残らなかった文の数
+    changed_literals: usize,
+}
+
 // ======================================================================
 // パブリック関数
 // ======================================================================
@@ -241,6 +252,9 @@ pub fn run<H: FileHandler>(
     })?;
     let direction = translated.direction.ok_or(TextFileError::NoText)?;
     let mut outcomes = file.apply(&translated.texts);
+    // 訳し直しで結果が置き換わる前に、訳を使う単位の件数を数える
+    let missed = used_count(&outcomes, &translated.glossary_missed);
+    let changed = used_count(&outcomes, &translated.changed_literals);
     let retried = retry_by_phrase(&mut file, &mut outcomes, &job, |done, total| {
         on_progress(TextProgress::Translating {
             done: first_total + done,
@@ -281,7 +295,9 @@ pub fn run<H: FileHandler>(
         outputs,
         translated_blocks: tally.translated,
         direction,
-        truncated_sentences: translated.truncated_sentences + retried,
+        truncated_sentences: translated.truncated_sentences + retried.truncated,
+        glossary_missed_sentences: missed + retried.glossary_missed,
+        changed_literal_sentences: changed + retried.changed_literals,
         kept_original_blocks: tally.kept_original,
         simplified_blocks: tally.simplified,
     })
@@ -349,13 +365,13 @@ impl Job<'_> {
 /// 訳し直す単位が無ければエンジンを呼ばない
 ///
 /// # Returns
-/// * `Result<usize, Error>` - 上限で切れた疑いがある文の数
+/// * `Result<RetryCounts, Error>` - 訳し直した語句の注意の件数
 fn retry_by_phrase(
     file: &mut impl LoadedFile,
     outcomes: &mut [Outcome],
     job: &Job<'_>,
     on_progress: impl FnMut(usize, usize),
-) -> Result<usize, Error> {
+) -> Result<RetryCounts, Error> {
     let retry: Vec<(usize, Vec<String>)> = outcomes
         .iter()
         .enumerate()
@@ -363,7 +379,7 @@ fn retry_by_phrase(
         .map(|(index, _)| (index, file.retry_segments(index)))
         .collect();
     if retry.is_empty() {
-        return Ok(0);
+        return Ok(RetryCounts::default());
     }
     job.check_cancelled()?;
     let phrases = retry
@@ -372,15 +388,48 @@ fn retry_by_phrase(
         .collect();
     let translated = job.run(phrases, on_progress)?;
     let mut cursor = 0;
+    let mut glossary_missed = 0;
+    let mut changed_literals = 0;
     for (index, texts) in &retry {
         let end = cursor + texts.len();
         outcomes[*index] = file.apply_retry(
             *index,
             translated.texts.get(cursor..end).unwrap_or_default(),
         );
+        let used = vec![outcomes[*index]; texts.len()];
+        glossary_missed += used_count(
+            &used,
+            translated
+                .glossary_missed
+                .get(cursor..end)
+                .unwrap_or_default(),
+        );
+        changed_literals += used_count(
+            &used,
+            translated
+                .changed_literals
+                .get(cursor..end)
+                .unwrap_or_default(),
+        );
         cursor = end;
     }
-    Ok(translated.truncated_sentences)
+    Ok(RetryCounts {
+        truncated: translated.truncated_sentences,
+        glossary_missed,
+        changed_literals,
+    })
+}
+
+/// 訳を文書に使った単位の、注意が要る文の数を返す
+///
+/// 原文のまま残す単位と、訳し直す単位の訳は使わないので数えない
+fn used_count(outcomes: &[Outcome], counts: &[usize]) -> usize {
+    outcomes
+        .iter()
+        .zip(counts)
+        .filter(|(outcome, _)| matches!(outcome, Outcome::Translated | Outcome::Simplified))
+        .map(|(_, count)| count)
+        .sum()
 }
 
 // ======================================================================
@@ -410,5 +459,17 @@ mod tests {
                 kept_original: 2,
             }
         );
+    }
+
+    /// 訳を使った単位だけ、注意が要る文を数えること
+    #[test]
+    fn used_count_skips_unused_translations() {
+        let outcomes = [
+            Outcome::Translated,
+            Outcome::Simplified,
+            Outcome::Kept,
+            Outcome::Retry,
+        ];
+        assert_eq!(used_count(&outcomes, &[1, 2, 4, 8]), 3);
     }
 }

@@ -120,6 +120,8 @@ struct MockBackend {
     multilingual: bool,
     /// `Some(切れたか)` なら推論側が切れを返す推論として振る舞う
     reported_cut: Option<bool>,
+    /// 訳に含まれる綴りを壊す (置き換え前, 置き換え後)
+    mangle: Option<(&'static str, &'static str)>,
 }
 
 impl MockBackend {
@@ -134,6 +136,7 @@ impl MockBackend {
             replicas: 1,
             granularity: Granularity::Sentence,
             multilingual: false,
+            mangle: None,
         }
     }
 
@@ -148,6 +151,7 @@ impl MockBackend {
             replicas: 1,
             granularity: Granularity::Sentence,
             multilingual: false,
+            mangle: None,
         }
     }
 }
@@ -188,7 +192,13 @@ impl InferenceBackend for MockBackend {
                 }
                 Ok(batch
                     .iter()
-                    .map(|sentence| tag_sentence(direction, sentence))
+                    .map(|sentence| {
+                        let tagged = tag_sentence(direction, sentence);
+                        match self.mangle {
+                            Some((from, to)) => tagged.replace(from, to),
+                            None => tagged,
+                        }
+                    })
                     .collect())
             }
         }
@@ -481,7 +491,10 @@ fn inference_path_scales_batch_with_replicas() {
     let mut backend = MockBackend::new(MockFail::None);
     backend.replicas = 2;
     // 17 文は 8 x 2 = 16 文と残り 1 文に分かれる
-    let text = "あ。".repeat(2 * TRANSLATE_BATCH_SENTENCES + 1);
+    let text = (0..=2 * TRANSLATE_BATCH_SENTENCES)
+        .map(|index| format!("文{index}。"))
+        .collect::<Vec<_>>()
+        .concat();
     infer(&text, DirectionMode::EnJa, &mut backend).expect("ok");
     assert_eq!(backend.seen_batches.len(), 2);
     assert_eq!(
@@ -495,8 +508,9 @@ fn inference_path_scales_batch_with_replicas() {
 #[test]
 fn inference_path_scales_char_limit_with_replicas() {
     // 1 文 1000 字を 3 文: 1 つなら 2000 字で 2 文と 1 文、2 つなら 4000 字で 3 文
-    let sentence = format!("{}。", "あ".repeat(TRANSLATE_BATCH_CHARS / 2 - 1));
-    let text = sentence.repeat(3);
+    let text = ["あ", "い", "う"]
+        .map(|ch| format!("{}。", ch.repeat(TRANSLATE_BATCH_CHARS / 2 - 1)))
+        .concat();
     let mut single = MockBackend::new(MockFail::None);
     infer(&text, DirectionMode::EnJa, &mut single).expect("ok");
     assert_eq!(single.seen_batches.len(), 2);
@@ -611,7 +625,7 @@ fn inference_path_flags_unsplittable_long_sentence() {
 fn paragraph_granularity_force_splits_unsplittable_paragraph() {
     let mut backend = MockBackend::new(MockFail::None);
     backend.granularity = Granularity::Paragraph;
-    let text = "あ".repeat(2_500);
+    let text = ["あ", "い", "う"].map(|ch| ch.repeat(900)).concat();
     infer(&text, DirectionMode::JaEn, &mut backend).expect("ok");
 
     let sent: Vec<&String> = backend.seen_batches.iter().flat_map(|(_, b)| b).collect();
@@ -637,6 +651,50 @@ fn inference_path_counts_reported_truncation() {
     backend.reported_cut = Some(true);
     let output = infer("One. Two.", DirectionMode::EnJa, &mut backend).expect("ok");
     assert_eq!(output.truncated_sentences, 2);
+}
+
+/// 同じ文は 1 回だけ推論し、訳を現れた全箇所へ使うこと
+#[test]
+fn inference_path_translates_repeated_sentences_once() {
+    let mut backend = MockBackend::new(MockFail::None);
+    let output = infer("Yes.\nNo.\nYes.\nYes.", DirectionMode::EnJa, &mut backend).expect("ok");
+    assert_eq!(output.text, "日:Yes.\n日:No.\n日:Yes.\n日:Yes.");
+    assert_eq!(backend.seen_batches.len(), 1);
+    assert_eq!(backend.seen_batches[0].1, ["Yes.", "No."]);
+    // 重複する文は済んだものとして進捗を数える
+    assert_eq!(backend.progress, vec![(3, 4, 4)]);
+}
+
+/// 重複する文の切れは、現れた数だけ数えること
+#[test]
+fn inference_path_counts_truncation_for_each_repeated_sentence() {
+    let mut backend = MockBackend::new(MockFail::None);
+    backend.reported_cut = Some(true);
+    let output = infer("One. One. One.", DirectionMode::EnJa, &mut backend).expect("ok");
+    assert_eq!(output.truncated_sentences, 3);
+}
+
+/// 用語だけが違い退避後に同じになる文は、1 回の推論からそれぞれの指定訳へ戻すこと
+#[test]
+fn inference_path_restores_each_glossary_term_of_shared_inference() {
+    let mut glossary = Glossary::default();
+    glossary
+        .add("Rust", "ラスト", GlossaryScope::EnJa)
+        .expect("add");
+    glossary
+        .add("Java", "ジャバ", GlossaryScope::EnJa)
+        .expect("add");
+    let mut backend = MockBackend::new(MockFail::None);
+    let output = run_inference_path(
+        "Use Rust.\nUse Java.",
+        DirectionMode::EnJa,
+        &glossary,
+        &AtomicBool::new(false),
+        &mut backend,
+    )
+    .expect("ok");
+    assert_eq!(backend.seen_batches[0].1.len(), 1);
+    assert_eq!(output.text, "日:Use ラスト.\n日:Use ジャバ.");
 }
 
 // ------------------------------------------------------------------
@@ -680,6 +738,21 @@ fn segments_path_keeps_segment_order() {
     // 全段落の文を 1 回のバッチにまとめる
     assert_eq!(backend.seen_batches.len(), 1);
     assert_eq!(backend.seen_batches[0].1.len(), 3);
+}
+
+/// 段落をまたぐ同じ文も 1 回だけ推論すること
+#[test]
+fn segments_path_translates_repeated_sentences_once_across_segments() {
+    let mut backend = MockBackend::new(MockFail::None);
+    let output = infer_segments(
+        &["Total.", "Name.", "Total."],
+        DirectionMode::EnJa,
+        &mut backend,
+    )
+    .expect("ok");
+    assert_eq!(output.texts, vec!["日:Total.", "日:Name.", "日:Total."]);
+    assert_eq!(backend.seen_batches.len(), 1);
+    assert_eq!(backend.seen_batches[0].1, ["Total.", "Name."]);
 }
 
 /// 訳す文が無い段落は推論せずに記号を残すこと
@@ -808,6 +881,55 @@ fn segments_path_records_and_reuses_resume() {
     assert_eq!(second.seen_batches[0].1, vec!["Second one.".to_owned()]);
     // 覚えていた断片は済んだものとして進捗を数える
     assert_eq!(second.progress, vec![(3, 3, 3)]);
+}
+
+/// 覚えた断片と重複する未翻訳の断片が混ざっても、訳を元の位置へ返すこと
+///
+/// 進捗は、覚えた断片と重複分を済んだものとして数える
+#[test]
+fn segments_path_maps_parts_with_resume_and_repeated_sentences() {
+    let temp = crate::test_support::TempDir::new("pipeline-resume-repeated");
+    let store = resume_store(&temp);
+    // 推論の訳と区別できるよう、覚えた訳は別の接頭辞にする
+    store.record(
+        TranslationDirection::EnJa,
+        &["Known one."],
+        &["覚:Known one.".to_owned()],
+    );
+    let segments: Vec<String> = [
+        "Known one.",
+        "New two.",
+        "Known one.",
+        "New three.",
+        "New two.",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+
+    let mut backend = MockBackend::new(MockFail::None);
+    let output = run_segments_path(
+        &segments,
+        DirectionMode::EnJa,
+        &Glossary::default(),
+        &AtomicBool::new(false),
+        Some(&store),
+        &mut backend,
+    )
+    .expect("ok");
+
+    assert_eq!(
+        output.texts,
+        vec![
+            "覚:Known one.",
+            "日:New two.",
+            "覚:Known one.",
+            "日:New three.",
+            "日:New two.",
+        ]
+    );
+    assert_eq!(backend.seen_batches.len(), 1);
+    assert_eq!(backend.seen_batches[0].1, ["New two.", "New three."]);
+    assert_eq!(backend.progress, vec![(4, 5, 5)]);
 }
 
 /// 最初のバッチを訳したところで取り消し印を立てる推論バックエンド
@@ -944,6 +1066,19 @@ fn multilingual_backend_translates_each_line_by_guessed_language() {
     assert!(output.text.contains("ja:Heute"));
 }
 
+/// 多言語のバックエンドでも、日本語の文書中の漢字だけの行を日英で訳すこと
+#[test]
+fn multilingual_backend_translates_kanji_only_lines_with_document() {
+    let mut backend = MockBackend::new(MockFail::None);
+    backend.granularity = Granularity::Paragraph;
+    backend.multilingual = true;
+    let text = "目次\n第一章 総則\nこの規則は、社員の就業について定める。\n会社概要";
+    let output = infer(text, DirectionMode::Auto, &mut backend).expect("ok");
+    assert_eq!(output.direction, TranslationDirection::JaEn);
+    assert!(!output.is_mixed());
+    assert_eq!(backend.loaded, vec![TranslationDirection::JaEn]);
+}
+
 /// 多言語のバックエンドでも、英語と日本語は今までどおり英日・日英になること
 #[test]
 fn multilingual_backend_keeps_en_ja_directions() {
@@ -956,4 +1091,230 @@ fn multilingual_backend_keeps_en_ja_directions() {
     )
     .expect("ok");
     assert_eq!(output.direction, TranslationDirection::EnJa);
+}
+
+/// 多言語のバックエンドと行単位の推論を持つモックを作る
+fn multilingual_mock() -> MockBackend {
+    let mut backend = MockBackend::new(MockFail::None);
+    backend.granularity = Granularity::Paragraph;
+    backend.multilingual = true;
+    backend
+}
+
+/// 訳し先を固定したときは、訳し先の言語で書かれた行を原文のまま残すこと
+#[test]
+fn fixed_target_keeps_lines_already_in_target() {
+    let french = "Il fait beau aujourd'hui, allons nous promener dans le parc.";
+    let text = format!(
+        "The weather is nice today, so let's go for a walk.\n{french}\nWe will meet again tomorrow morning at the station."
+    );
+    let mut backend = multilingual_mock();
+    let output = infer(&text, DirectionMode::Into(Language::Fr), &mut backend).expect("ok");
+
+    let en_fr = TranslationDirection::between(Language::En, Language::Fr).expect("en-fr");
+    assert_eq!(output.direction, en_fr);
+    assert!(!output.is_mixed());
+    assert_eq!(backend.loaded, vec![en_fr]);
+    assert_eq!(output.text.lines().nth(1), Some(french));
+    assert!(
+        backend
+            .seen_batches
+            .iter()
+            .all(|(_, batch)| batch.iter().all(|line| line != french))
+    );
+}
+
+/// 文書の大半が訳し先の言語でも、ほかの言語の行だけを訳し先へ訳すこと
+#[test]
+fn fixed_target_translates_only_foreign_lines_in_target_document() {
+    let text = "Il fait beau aujourd'hui, allons nous promener dans le parc.
+Il fait très froid ce matin, mais le soleil brille sur la ville.
+The weather is nice today, so let's go for a walk.";
+    let mut backend = multilingual_mock();
+    let output = infer(text, DirectionMode::Into(Language::Fr), &mut backend).expect("ok");
+
+    let en_fr = TranslationDirection::between(Language::En, Language::Fr).expect("en-fr");
+    assert_eq!(output.direction, en_fr);
+    assert_eq!(backend.loaded, vec![en_fr]);
+    // 英文は推定の自信が低くても訳す
+    assert_eq!(backend.seen_batches.len(), 1);
+    assert!(output.text.contains("fr:The weather"));
+}
+
+/// 訳し先が中国語でも、日本語の文書中の漢字だけの行は残さず訳すこと
+#[test]
+fn fixed_target_translates_kanji_only_lines_of_japanese_document() {
+    let mut backend = multilingual_mock();
+    let text = "目次\nこの規則は、社員の就業について定める。";
+    infer(text, DirectionMode::Into(Language::ZhHans), &mut backend).expect("ok");
+    let ja_zh = TranslationDirection::between(Language::Ja, Language::ZhHans).expect("ja-zh");
+    assert_eq!(backend.loaded, vec![ja_zh]);
+    assert_eq!(backend.seen_batches.len(), 2);
+}
+
+/// 全文が訳し先の言語なら、自動の訳し先へ訳すこと
+#[test]
+fn fixed_target_falls_back_when_whole_text_is_in_target() {
+    let mut backend = multilingual_mock();
+    let output = infer(
+        "Il fait beau aujourd'hui, allons nous promener dans le parc.",
+        DirectionMode::Into(Language::Fr),
+        &mut backend,
+    )
+    .expect("ok");
+
+    let fr_ja = TranslationDirection::between(Language::Fr, Language::Ja).expect("fr-ja");
+    assert_eq!(output.direction, fr_ja);
+    assert_eq!(backend.loaded, vec![fr_ja]);
+}
+
+/// 段落の翻訳でも訳し先の言語の段落を残し、進捗は訳す文だけで数えること
+#[test]
+fn segments_path_keeps_segments_already_in_target() {
+    let french = "Il fait beau aujourd'hui, allons nous promener dans le parc.".to_owned();
+    let segments = vec![
+        french.clone(),
+        "The weather is nice today, so let's go for a walk.".to_owned(),
+    ];
+    let mut backend = multilingual_mock();
+    let output = run_segments_path(
+        &segments,
+        DirectionMode::Into(Language::Fr),
+        &Glossary::default(),
+        &AtomicBool::new(false),
+        None,
+        &mut backend,
+    )
+    .expect("ok");
+
+    assert_eq!(output.texts[0], french);
+    assert_ne!(output.texts[1], segments[1]);
+    assert_eq!(backend.progress, vec![(1, 1, 1)]);
+}
+
+/// プレースホルダが大きく崩れた文だけ、用語を退避せずに訳し直すこと
+#[test]
+fn inference_path_retranslates_sentence_with_broken_placeholder() {
+    let mut glossary = Glossary::default();
+    glossary
+        .add("Rust", "ラスト", GlossaryScope::EnJa)
+        .expect("add");
+    let mut backend = MockBackend::new(MockFail::None);
+    backend.mangle = Some(("Zxqa", "Zxqabc"));
+    let output = run_inference_path(
+        "Rust is new.",
+        DirectionMode::EnJa,
+        &glossary,
+        &AtomicBool::new(false),
+        &mut backend,
+    )
+    .expect("ok");
+
+    // 2 回目は原文を渡し、訳に残った原語を指定訳へ置き換える
+    assert_eq!(backend.seen_batches.len(), 2);
+    assert_eq!(backend.seen_batches[1].1, ["Rust is new."]);
+    assert_eq!(output.text, "日:ラスト is new.");
+    assert_eq!(output.glossary_missed_sentences, 0);
+}
+
+/// 訳し直しても指定訳が入らない文は件数に数えること
+#[test]
+fn inference_path_counts_sentences_missing_glossary_target() {
+    let mut glossary = Glossary::default();
+    glossary
+        .add("Rust", "ラスト", GlossaryScope::EnJa)
+        .expect("add");
+    let mut backend = MockBackend::new(MockFail::None);
+    backend.output_override = Some("錆は新しい。".to_owned());
+    let output = run_inference_path(
+        "Rust is new.",
+        DirectionMode::EnJa,
+        &glossary,
+        &AtomicBool::new(false),
+        &mut backend,
+    )
+    .expect("ok");
+
+    assert_eq!(output.text, "錆は新しい。");
+    assert_eq!(output.glossary_missed_sentences, 1);
+}
+
+/// 用語集が無くても URL とメールアドレスをモデルへ渡さず、原文のまま戻すこと
+#[test]
+fn literals_are_hidden_from_backend_without_glossary() {
+    let mut backend = MockBackend::new(MockFail::None);
+    let cancel = AtomicBool::new(false);
+    let output = run_inference_path(
+        "Visit www.example.com or mail a@example.com today.\nhttps://example.com/docs",
+        DirectionMode::EnJa,
+        &Glossary::default(),
+        &cancel,
+        &mut backend,
+    )
+    .expect("translate");
+
+    let sent: Vec<&String> = backend
+        .seen_batches
+        .iter()
+        .flat_map(|(_, batch)| batch)
+        .collect();
+    assert!(
+        sent.iter()
+            .all(|text| !text.contains("example.com") && !text.contains('@')),
+        "{sent:?}"
+    );
+    assert!(output.text.contains("www.example.com"), "{}", output.text);
+    assert!(output.text.contains("a@example.com"), "{}", output.text);
+    // URL だけの行は、モデルの出力を使わず原文のまま残す
+    assert_eq!(output.text.lines().last(), Some("https://example.com/docs"));
+    assert_eq!(output.glossary_missed_sentences, 0);
+}
+
+/// URL の目印が崩れた文は退避せずに訳し直し、URL が残れば注意を数えないこと
+#[test]
+fn broken_literal_placeholder_is_retranslated() {
+    let mut backend = MockBackend::new(MockFail::None);
+    backend.mangle = Some(("Zxqa", "Broken"));
+    let cancel = AtomicBool::new(false);
+    let text = "See https://example.com/docs today.";
+    let output = run_inference_path(
+        text,
+        DirectionMode::EnJa,
+        &Glossary::default(),
+        &cancel,
+        &mut backend,
+    )
+    .expect("translate");
+
+    // 2 回目は原文をそのまま渡す
+    assert_eq!(
+        backend.seen_batches.last().map(|(_, batch)| batch.clone()),
+        Some(vec![text.to_owned()])
+    );
+    assert!(
+        output.text.contains("https://example.com/docs"),
+        "{}",
+        output.text
+    );
+    assert_eq!(output.glossary_missed_sentences, 0);
+    assert_eq!(output.changed_literal_sentences, 0);
+}
+
+/// 訳し直した文に URL が残らなければ、その文の数を知らせること
+#[test]
+fn lost_literal_after_retranslation_is_counted() {
+    let mut backend = MockBackend::with_output("訳文");
+    let cancel = AtomicBool::new(false);
+    let output = run_inference_path(
+        "See https://example.com/docs today.",
+        DirectionMode::EnJa,
+        &Glossary::default(),
+        &cancel,
+        &mut backend,
+    )
+    .expect("translate");
+
+    assert_eq!(output.text, "訳文");
+    assert_eq!(output.glossary_missed_sentences, 0);
+    assert_eq!(output.changed_literal_sentences, 1);
 }

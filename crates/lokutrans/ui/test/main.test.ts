@@ -39,6 +39,8 @@ const view = (overrides: Partial<ViewState> = {}): ViewState => ({
   output: null,
   outputRev: 0,
   truncated: 0,
+  glossaryMissed: 0,
+  changedLiterals: 0,
   detectionHint: null,
   lengthHint: null,
   translating: false,
@@ -147,6 +149,20 @@ describe("render", () => {
     assert.equal(byId(dom, "truncated").textContent, "");
   });
 
+  it("用語集を適用できなかった文の件数を出す", () => {
+    dom.receive(view({ glossaryMissed: 2 }));
+    assert.match(byId(dom, "glossary-missed").textContent, /^2 文は用語集/);
+    dom.receive(view());
+    assert.equal(byId(dom, "glossary-missed").textContent, "");
+  });
+
+  it("URL が変わった可能性のある文の数を出し、無ければ消す", () => {
+    dom.receive(view({ changedLiterals: 1 }));
+    assert.match(byId(dom, "changed-literals").textContent, /^1 文は URL/);
+    dom.receive(view());
+    assert.equal(byId(dom, "changed-literals").textContent, "");
+  });
+
   it("コピー回数が増えたときだけ「コピー済み」を出す", () => {
     dom.receive(view({ copyCount: 1 }));
     assert.equal(byId(dom, "copy-label").textContent, "コピー済み");
@@ -204,6 +220,21 @@ describe("操作", () => {
     assert.deepEqual(dom.sent, [{ cmd: "set_input", text: "abcd", inputRev: 1 }, { cmd: "swap_sides" }]);
     await sleep(250);
     assert.equal(dom.sent.length, 2);
+  });
+
+  it("入力すると、状態が届かなくても消去ボタンを押せる", async () => {
+    dom.receive(view({ input: "", inputRev: 2, output: "", outputRev: 2 }));
+    const clear = byId<HTMLButtonElement>(dom, "clear");
+    const input = byId<HTMLTextAreaElement>(dom, "input");
+    assert.equal(clear.disabled, true);
+    input.value = "a";
+    fire(dom, input, "input");
+    assert.equal(clear.disabled, false);
+    input.value = "";
+    fire(dom, input, "input");
+    assert.equal(clear.disabled, true);
+    // 入力欄の送信待ちを次のテストへ残さない
+    await sleep(250);
   });
 
   it("各ボタンと選択欄は対応する操作を送る", () => {

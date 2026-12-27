@@ -111,19 +111,20 @@ fn embed_ui_assets() {
     });
 }
 
-/// 画面の入力 (`ui/` 配下のソース・設定) が `ui/dist` より新しければ警告する
+/// 画面の入力 (`ui/` 配下のソース・設定と、画面が参照するアイコン) が `ui/dist` より新しければ警告する
 ///
 /// 画面の自動再ビルドは Claude Code の Stop フックにしかなく、手で実行した cargo や
 /// ブランチの切り替えのあとでは古い画面が埋め込まれるため、気付けるようにする。
 /// 入力を `rerun-if-changed` に登録するので、画面を直すだけでも build.rs が再実行される
 fn warn_if_ui_dist_stale() {
-    const INPUTS: [&str; 6] = [
+    const INPUTS: [&str; 7] = [
         "ui/src",
         "ui/index.html",
         "ui/vite.config.ts",
         "ui/package.json",
         "ui/tsconfig.json",
         "ui/tsconfig.node.json",
+        "../../assets/icon.ico",
     ];
     // ロックファイルは pnpm ワークスペースのルート (リポジトリ直下) にある
     const LOCKFILE: &str = "../../pnpm-lock.yaml";

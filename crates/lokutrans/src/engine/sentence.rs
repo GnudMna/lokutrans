@@ -2,6 +2,7 @@
 //!
 //! 句点・ピリオドで文を分け、翻訳後は方向に応じた区切りで結合する
 //! 英語は略語・URL・省略記号・小数点では切らない
+//! 日本語は閉じ括弧や `！` `？` の直後に引用を受ける語が続けば切らない
 
 use crate::detect::TranslationDirection;
 
@@ -11,6 +12,41 @@ const JA_ENDERS: [char; 4] = ['。', '．', '！', '？'];
 const EN_ENDERS: [char; 3] = ['.', '!', '?'];
 /// 文末のあとに文へ含める閉じ記号
 const CLOSERS: [char; 10] = ['"', '\'', '”', '’', '」', '』', ')', ']', '）', '】'];
+
+/// 閉じ記号の直後にあれば、引用を受けて文が続くとみなす語
+///
+/// `は` `が` `で` などは、`はい` `でも` のような文頭の語と紛れるので含めない
+const QUOTATIVES: [&str; 6] = ["と", "って", "など", "なんて", "の", "を"];
+
+/// 閉じ記号の無い `！` `？` の直後の `と` に続けば、引用を受けるとみなすひらがなの語
+///
+/// `とても` `ところで` のような文頭の語と紛れるので、ひらがなが続く `と` はここにある語に限る
+const HIRAGANA_AFTER_TO: [&str; 9] = [
+    "いう",
+    "いった",
+    "は",
+    "ばかり",
+    "ぼく",
+    "わたし",
+    "つぶや",
+    "ささや",
+    "どな",
+];
+
+/// `と` の後ろがこれなら、引用を受けず次の文の接続語とみなす語
+const CONNECTIVES_AFTER_TO: [&str; 8] = [
+    "はいえ",
+    "はいっても",
+    "はいうものの",
+    "は言え",
+    "は言っても",
+    "は言うものの",
+    "いうわけで",
+    "いうことで",
+];
+
+/// `とはいえ` `とは言え` の後ろがこれなら、接続語でなく否定形 (`とは言えない`) とみなす語
+const NEGATIONS_AFTER_IE: [&str; 4] = ["ない", "なかっ", "なく", "ません"];
 
 /// 略語判定でトークン先頭から落とす開き括弧・引用符
 ///
@@ -181,6 +217,13 @@ fn is_initial_period(text: &str, idx: usize, after_end: usize) -> bool {
         && !next_word_starts_sentence(text, after_end)
 }
 
+/// 文の途中を示す小文字か
+///
+/// 全角の英字は和文の文頭に置くことがあり、ジョージア文字は大文字を使い分けないので除く
+pub(crate) fn starts_lowercase(ch: char) -> bool {
+    ch.is_lowercase() && !matches!(ch, '\u{10d0}'..='\u{10ff}' | '\u{ff41}'..='\u{ff5a}')
+}
+
 /// 半角・全角の数字か
 pub(crate) fn is_digit(ch: char) -> bool {
     ch.is_ascii_digit() || ('０'..='９').contains(&ch)
@@ -259,7 +302,7 @@ fn is_sentence_end(text: &str, idx: usize, ch: char) -> bool {
         if is_abbreviation_period(text, idx, after) || is_initial_period(text, idx, after) {
             return false;
         }
-        if next_non_ws(text, after).is_some_and(|next| next.is_ascii_lowercase()) {
+        if next_non_ws(text, after).is_some_and(starts_lowercase) {
             return false;
         }
     }
@@ -286,11 +329,49 @@ fn absorb_closers(text: &str, mut pos: usize) -> usize {
     pos
 }
 
+/// 閉じ記号の後ろが、引用を受ける語で始まるか
+pub(crate) fn continues_after_quote(rest: &str) -> bool {
+    QUOTATIVES.iter().any(|word| rest.starts_with(word))
+}
+
+fn is_hiragana(ch: char) -> bool {
+    matches!(ch, '\u{3041}'..='\u{309f}')
+}
+
+/// `とはいえ` `とは言え` の後ろが否定形で始まるか
+///
+/// `ず` は `ずっと` のような別の語と紛れるので、後ろが `に` `じ` `と` かひらがな以外のときに限る
+fn starts_with_negation(tail: &str) -> bool {
+    NEGATIONS_AFTER_IE.iter().any(|neg| tail.starts_with(neg))
+        || tail.strip_prefix('ず').is_some_and(|rest| {
+            rest.chars()
+                .next()
+                .is_none_or(|ch| matches!(ch, 'に' | 'じ' | 'と') || !is_hiragana(ch))
+        })
+}
+
+/// 閉じ記号の無い `！` `？` の後ろが、引用を受ける語で始まるか
+fn continues_after_exclamation(rest: &str) -> bool {
+    if rest.starts_with("って") || rest.starts_with("などと") {
+        return true;
+    }
+    rest.strip_prefix('と').is_some_and(|after| {
+        // `とはいえ` `ということで` などは文頭に置くので除く
+        !CONNECTIVES_AFTER_TO.iter().any(|word| {
+            after
+                .strip_prefix(word)
+                .is_some_and(|tail| !(word.ends_with('え') && starts_with_negation(tail)))
+        }) && (HIRAGANA_AFTER_TO.iter().any(|word| after.starts_with(word))
+            || after.chars().next().is_some_and(|ch| !is_hiragana(ch)))
+    })
+}
+
 /// 句点・ピリオドなどで文に分割する
 ///
 /// 空の入力は空の配列を返す
 /// 文末記号が無い場合は全体を 1 文とする
 /// 略語・URL・省略記号・小数点のピリオドでは切らない
+/// 閉じ記号や `！` `？` の直後に `と` などが続く引用でも切らない
 ///
 /// # Arguments
 /// * `text` - 分割する入力
@@ -315,7 +396,16 @@ pub fn split_sentences(text: &str) -> Vec<&str> {
             continue;
         }
 
-        let next = absorb_closers(text, idx + ch.len_utf8());
+        let after = idx + ch.len_utf8();
+        let next = absorb_closers(text, after);
+        let quoted = if next > after {
+            continues_after_quote(&text[next..])
+        } else {
+            matches!(ch, '！' | '？') && continues_after_exclamation(&text[next..])
+        };
+        if quoted {
+            continue;
+        }
         let piece = text[start..next].trim();
         if !piece.is_empty() {
             result.push(piece);
@@ -418,6 +508,18 @@ pub fn join_directed_translations(directions: &[TranslationDirection], parts: &[
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// ピリオドの次が ASCII 以外の小文字でも、文を区切らないこと
+    #[test]
+    fn does_not_split_before_non_ascii_lowercase() {
+        for text in ["Des pommes, etc. étaient là.", "Это т. е. пример."] {
+            assert_eq!(split_sentences(text).len(), 1, "{text}");
+        }
+        // 全角の英字や、大文字の別を持たないジョージア文字の前では区切る
+        for text in ["Done. ａ案にする。", "ეს არის. ეს არის."] {
+            assert_eq!(split_sentences(text).len(), 2, "{text}");
+        }
+    }
 
     /// 日本語の句点で文を分割すること
     #[test]
@@ -648,6 +750,67 @@ mod tests {
             split_sentences("「猫です。」次の文です。"),
             vec!["「猫です。」", "次の文です。"]
         );
+    }
+
+    /// 閉じ括弧の直後に引用を受ける語が続くときは分割しないこと
+    #[test]
+    fn does_not_split_before_quotative_after_closer() {
+        for text in [
+            "「そうです。」と彼は言った。",
+            "「行くの？」って聞かれた。",
+            "『走れ！』という声がした。",
+            "“無理です。”と断った。",
+            "（予定です。）とのことです。",
+            "「帰れ。」などと言われた。",
+            "「まさか。」なんて思わなかった。",
+            "「ありがとう。」の一言が嬉しい。",
+            "「やめて。」を繰り返した。",
+        ] {
+            assert_eq!(split_sentences(text), vec![text], "{text}");
+        }
+        // 閉じ括弧がないか、間に空白があれば分割する
+        for text in ["そうです。と彼は言った。", "「そうです。」 と彼は言った。"]
+        {
+            assert_eq!(split_sentences(text).len(), 2, "{text}");
+        }
+    }
+
+    /// `！` `？` の直後に引用を受ける語が続くときは分割しないこと
+    #[test]
+    fn does_not_split_before_quotative_after_exclamation() {
+        for text in [
+            "やった！と彼は叫んだ。",
+            "本当？と聞いた。",
+            "行くぞ！という声がした。",
+            "なぜ？とは思った。",
+            "無理！って断った。",
+            "本当？とは言えなかった。",
+            "本当？とはいえない。",
+            "最高！とは言えません。",
+            "本当？とは言えず、黙った。",
+            "本当？とはいえずに帰った。",
+            "本当？とは言えずとも近い。",
+            "やれ！などと言う。",
+        ] {
+            assert_eq!(split_sentences(text), vec![text], "{text}");
+        }
+        // `と` で始まる別の語、句点のあと、空白を挟むときは分割する
+        for text in [
+            "すごい！とても嬉しい。",
+            "本当？ところで次の件です。",
+            "無理？とはいえ続けます。",
+            "無理？とはいえずっと続けます。",
+            "無理？とはいえずいぶん進みました。",
+            "無理？とはいっても続けます。",
+            "無理？とはいうものの続けます。",
+            "無理？とは言え続けます。",
+            "完成！ということで解散です。",
+            "完成！というわけで解散です。",
+            "終わった。と彼は言った。",
+            "やった！ と彼は叫んだ。",
+        ] {
+            assert_eq!(split_sentences(text).len(), 2, "{text}");
+        }
     }
 
     /// 空文字は空の配列になること

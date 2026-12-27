@@ -41,7 +41,7 @@ pub use config::{
 pub use detect::{
     DetectionConfidence, DirectionMode, Language, LanguagePair, TranslationDirection,
     analyze_language, detect_language, guess_source_language, resolve_direction,
-    resolve_direction_in, resolve_language, resolve_language_in,
+    resolve_direction_in, resolve_language, resolve_language_in, resolve_lines_into,
 };
 pub use error::{
     ClipboardError, Error, HotkeyError, NotifyError, TextFileError, TranslateError, TrayError,
@@ -51,6 +51,7 @@ pub use history::{
     History, HistoryChange, HistoryEntry, HistoryLog, MAX_HISTORY_ENTRIES, current_unix_secs,
 };
 pub use hotkey::HotkeyConfig;
+pub use layout::TextLayout;
 pub use persist::{cleanup_stale_tmp_files, write_atomic_if_changed};
 pub use sentence::split_sentences;
 pub use translator::{

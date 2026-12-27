@@ -166,7 +166,12 @@ impl Controller {
         let Some(pending) = self.pending.take() else {
             return;
         };
-        match pending.job.try_recv() {
+        let received = pending.job.try_recv();
+        if !matches!(received, Err(TryRecvError::Empty)) {
+            // 結果より前に送られた通知を先に反映し、後から結果の表示を上書きさせない
+            self.handle_engine_events();
+        }
+        match received {
             Ok(Ok(output)) => {
                 if self.take_overriding_follow_up() {
                     return;
@@ -213,6 +218,8 @@ impl Controller {
         output: &TranslationOutput,
     ) {
         self.last_truncated = output.truncated_sentences;
+        self.last_glossary_missed = output.glossary_missed_sentences;
+        self.last_changed_literals = output.changed_literal_sentences;
         self.replace_output(&output.text);
         match kind {
             PendingKind::Gui => {

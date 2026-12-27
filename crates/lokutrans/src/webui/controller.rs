@@ -180,6 +180,10 @@ pub(super) struct Controller {
     status: String,
     status_tone: StatusTone,
     last_truncated: usize,
+    /// 直近の翻訳で用語を適用できなかった文の数
+    last_glossary_missed: usize,
+    /// 直近の翻訳で URL やメールアドレスが原文のまま残らなかった文の数
+    last_changed_literals: usize,
     /// モデルの強制再取得が進行中か
     model_refreshing: bool,
     /// Hugging Face 取得の全体パーセント。取得中のみ `Some`
@@ -271,6 +275,8 @@ impl Controller {
             status,
             status_tone,
             last_truncated: 0,
+            last_glossary_missed: 0,
+            last_changed_literals: 0,
             model_refreshing: false,
             fetch_percent: None,
             copy_count: 0,
@@ -323,6 +329,7 @@ impl Controller {
         self.handle_engine_events();
         self.handle_update_events();
         self.handle_file_job();
+        self.handle_checkpoint_scan();
         if self.shell.exiting {
             return;
         }
@@ -385,9 +392,14 @@ impl Controller {
             UiMessage::Translate { text } => self.translate_input(text),
             UiMessage::CancelTranslate => self.cancel_translate(),
             UiMessage::SetDirection { mode } => self.set_direction(mode),
-            UiMessage::SetLanguages { source, target } => self.set_direction(
-                DirectionMode::from_choices(parse_choice(&source), parse_choice(&target)),
-            ),
+            UiMessage::SetLanguages { source, target } => {
+                self.set_direction(DirectionMode::from_choices(
+                    parse_choice(&source),
+                    parse_choice(&target),
+                ));
+                // 選択が丸められて方向が変わらなくても、画面の選択欄を戻すために送り直す
+                self.published = None;
+            }
             UiMessage::SetBeamSize { beam_size } => self.set_beam_size(beam_size),
             UiMessage::SetModel { model } => self.set_model(model),
             UiMessage::SwapSides => self.swap_sides(),
@@ -516,6 +528,8 @@ impl Controller {
             self.output_rev += 1;
         }
         self.last_truncated = 0;
+        self.last_glossary_missed = 0;
+        self.last_changed_literals = 0;
     }
 
     /// 出力欄を書き換え、画面へ反映させる

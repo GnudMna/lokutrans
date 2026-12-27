@@ -214,6 +214,57 @@ fn weak_sentence_inherits_fallback_direction() {
     }
 }
 
+/// 多言語の解決でも、漢字だけの文は日本語・中国語の文書全体の方向に従うこと
+#[test]
+fn multilingual_kanji_only_sentence_inherits_fallback_direction() {
+    let zh_ja = TranslationDirection::between(Language::ZhHans, Language::Ja).expect("zh-ja");
+    for fallback in [TranslationDirection::JaEn, zh_ja] {
+        for sentence in ["目次", "第一章 総則", "会社概要"] {
+            assert_eq!(
+                resolve_sentence_direction_in(DirectionMode::Auto, sentence, fallback, true),
+                fallback,
+                "{sentence}"
+            );
+        }
+    }
+    // 日本語で使わない字を含む文は、日本語の文書の中でも中国語として訳す
+    assert_eq!(
+        resolve_sentence_direction_in(
+            DirectionMode::Auto,
+            "我们今天在这里说话。",
+            TranslationDirection::JaEn,
+            true
+        ),
+        zh_ja
+    );
+}
+
+/// 漢字を使わない言語の文書では、漢字だけの文を中国語として訳すこと
+#[test]
+fn multilingual_kanji_only_sentence_stays_chinese_in_other_documents() {
+    let between = |source, target| TranslationDirection::between(source, target).expect("pair");
+    // 訳し先が自動
+    for fallback in [
+        TranslationDirection::EnJa,
+        between(Language::Fr, Language::Ja),
+    ] {
+        assert_eq!(
+            resolve_sentence_direction_in(DirectionMode::Auto, "中国人民大学", fallback, true),
+            between(Language::ZhHans, Language::Ja)
+        );
+    }
+    // 訳し先を英語に固定した英語の文書。全体の方向は英日になるが、中国語の行は英語へ訳す
+    assert_eq!(
+        resolve_sentence_direction_in(
+            DirectionMode::Into(Language::En),
+            "中国人民大学",
+            TranslationDirection::EnJa,
+            true
+        ),
+        between(Language::ZhHans, Language::En)
+    );
+}
+
 /// 手動モードは文の内容によらず固定した方向にすること
 #[test]
 fn sentence_direction_ignores_text_in_manual_mode() {

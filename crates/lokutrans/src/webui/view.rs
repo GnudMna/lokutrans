@@ -21,7 +21,7 @@ use crate::desktop::messages::{
 use crate::desktop::status::StatusTone;
 pub(super) use file::{FileContext, FileView, file_footer_hint, file_view};
 pub(super) use settings::{
-    ExternalLink, SettingToggle, SettingsContext, SettingsView, settings_view,
+    ExternalLink, ScanState, SettingToggle, SettingsContext, SettingsView, settings_view,
 };
 
 // ======================================================================
@@ -76,6 +76,10 @@ pub(super) struct ViewState {
     pub output_rev: u64,
     /// 直近の翻訳で切り捨てが疑われる文の数
     pub truncated: usize,
+    /// 直近の翻訳で用語集の指定訳を適用できなかった文の数
+    pub glossary_missed: usize,
+    /// 直近の翻訳で URL やメールアドレスが原文のまま残らなかった文の数
+    pub changed_literals: usize,
     /// 自動判定の結果の案内
     pub detection_hint: Option<String>,
     /// 区切りの無い長い文の注意

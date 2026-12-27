@@ -83,6 +83,9 @@ git branch -m <prefix>/<kebab-case>
 | `crates/lokutrans/src/engine/models/spec.rs` の固定 revision・SHA-256 | [`docs/user/models.md`](../user/models.md) の表 (インストール済み環境で再取得が走る点にも注意) |
 | ディレクトリ構成・アーキテクチャ | [構成とアーキテクチャ](architecture.md) の「ディレクトリ構成」「アーキテクチャ」 (書いたパスの実在は `cargo test` が確かめる。[品質チェック](quality.md)) |
 | 画面へ送る Rust の型 (`webui/view*`) | `cargo test -p lokutrans --features ts-export --bin lokutrans export_bindings` で `crates/lokutrans/ui/src/generated/` を書き出し直してコミット |
+| 依存の追加・更新 | [重複バージョンの記録](quality.md#重複バージョンの記録) の時点・版・表 (`cargo deny --all-features check bans` と比べる) |
+| 同梱する第三者素材 (C / C++ ライブラリ・PDFium・llama.cpp・mdBook) の版や構成 | `scripts/templates/` の表示と、[同梱する第三者素材とライセンス](scripts.md#同梱する第三者素材とライセンス) の表 |
+| 前提のツールの版 (Rust・Node.js・pnpm など) | [環境構築とビルド](setup.md#前提環境)。Rust と Node.js は [README.md](../../README.md) の「ソースからビルド」、Rust は [CLAUDE.md](../../CLAUDE.md) も |
 | `unsafe` を許可するファイル | [品質チェック](quality.md#lint-方針) の「Lint 方針」 |
 | Git 運用 (ブランチ・コミット・PR・フック) | このページ |
 | `.claude/` の構成 | [構成とアーキテクチャ](architecture.md) のディレクトリ構成 |

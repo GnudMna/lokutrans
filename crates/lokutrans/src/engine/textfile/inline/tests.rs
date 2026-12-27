@@ -205,6 +205,29 @@ fn restore_fails_when_a_placeholder_is_missing() {
     );
 }
 
+/// 1 文字だけ崩れたプレースホルダも元の記法へ戻すこと
+///
+/// 正しい綴りで見つからなかったものに限って当てる
+#[test]
+fn restores_near_spelling_of_missing_placeholder() {
+    let protected = markdown("Use `a` with `b`.");
+    assert_eq!(
+        protected.restore("Xxqa と Zxqb を使う。").as_deref(),
+        Some("`a` と `b` を使う。")
+    );
+    // 2 文字以上違う綴りは当てない
+    assert_eq!(protected.restore("Xyqa と Zxqb を使う。"), None);
+    // 崩れた綴りが 2 つとも同じ側に寄るときは、取り違えを避けて戻さない
+    assert_eq!(protected.restore("Zxqx と Zxqy を使う。"), None);
+    // リンクの宛先も、前の空白を詰めて戻す
+    assert_eq!(
+        markdown("[Rust](https://www.rust-lang.org/)")
+            .restore("[Rust] ( Zxpa )")
+            .as_deref(),
+        Some("[Rust](https://www.rust-lang.org/)")
+    );
+}
+
 /// コードを表すタグは中身ごと、記号だけを挟んで並ぶ退避箇所は 1 つにまとめること
 #[test]
 fn merges_code_elements_and_close_spans() {
@@ -242,4 +265,14 @@ fn subtitle_markup_round_trips() {
     let source = "<c.yellow>Hello</c> <v Bob>there &lt;you&gt;";
     let protected = subtitle(source);
     assert_eq!(protected.restore(protected.text()).as_deref(), Some(source));
+}
+
+/// `www.` で始まる URL とメールアドレスを退避すること
+#[test]
+fn protects_www_urls_and_emails() {
+    let protected = markdown("Visit www.example.com. Mail <a@example.com> or b@example.com.");
+    assert_eq!(
+        originals(&protected),
+        vec!["www.example.com", "<a@example.com>", "b@example.com"]
+    );
 }

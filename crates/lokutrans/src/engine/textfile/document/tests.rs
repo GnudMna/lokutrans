@@ -72,6 +72,80 @@ fn markdown_keeps_fenced_code() {
     assert_eq!(markdown("``` not a `fence`").segments().len(), 1);
 }
 
+/// 箇条書きの記号と同じ行から始まるコードブロックは、閉じフェンスまで訳さずに残すこと
+#[test]
+fn markdown_keeps_fenced_code_opened_on_list_marker_line() {
+    for marker in ["- ", "* ", "+ ", "1. ", "12) ", "- - "] {
+        let pad = " ".repeat(marker.len());
+        let code = format!("{marker}```sh\n{pad}echo hello\n\n{pad}ls\n{pad}```");
+        let document = markdown(&format!("Intro.\n{code}\n\nAfter."));
+        assert_eq!(document.segments(), ["Intro.", "After."], "{marker}");
+        assert!(tagged(&document, RenderStyle::Translated).contains(&code));
+    }
+}
+
+/// 箇条書きの中のコードブロックは、閉じていなくても項目の終わりで終えること
+#[test]
+fn markdown_ends_unclosed_fence_with_its_list_item() {
+    let document = markdown("- ```sh\n  echo hello\n- Next item.\n\nAfter.");
+    assert_eq!(document.segments(), ["- Next item.", "After."]);
+}
+
+/// 記号のあとの空白が 5 つ以上の行は、フェンスの開始とみなさないこと
+///
+/// 項目の中の字下げコードになるため
+#[test]
+fn markdown_ignores_fence_indented_after_list_marker() {
+    let document = markdown("-     ```\n\nAfter.");
+    assert_eq!(document.segments(), ["After."]);
+}
+
+/// 引用の中のコードブロックは、閉じフェンスまで訳さずに残すこと
+#[test]
+fn markdown_keeps_fenced_code_in_quotes() {
+    for code in [
+        "> ```sh\n> echo hello\n>\n> ls\n> ```",
+        ">```\n>echo hello\n>```",
+        "> > ~~~\n> > echo hello\n> > ~~~",
+        "> - ```sh\n>   echo hello\n>   ```",
+        "- > ```sh\n  > echo hello\n  > ```",
+    ] {
+        let document = markdown(&format!("> Intro.\n{code}\n> After."));
+        assert_eq!(document.segments(), ["> Intro.", "> After."], "{code}");
+        assert!(tagged(&document, RenderStyle::Translated).contains(code));
+    }
+}
+
+/// 引用の中のコードブロックは、閉じていなくても引用の終わりで終えること
+#[test]
+fn markdown_ends_unclosed_fence_with_its_quote() {
+    let document = markdown("> ```\n> echo hello\n\nAfter.");
+    assert_eq!(document.segments(), ["After."]);
+    let document = markdown("> ```\n> echo hello\nAfter.");
+    assert_eq!(document.segments(), ["After."]);
+}
+
+/// 箇条書きの続きの行に深く字下げした引用でも、コードブロックを訳さずに残すこと
+#[test]
+fn markdown_keeps_fenced_code_in_quotes_indented_under_lists() {
+    let code = "    > ```sh\n    > echo hello\n    > ```";
+    for head in ["10. Item.\n", "10. Item.\n\n", "- Item.\n  - Nested.\n"] {
+        let document = markdown(&format!("{head}{code}\n\nAfter."));
+        assert!(
+            document.segments().iter().all(|s| !s.contains("echo")),
+            "{head}"
+        );
+        assert_eq!(
+            document.segments().last().map(String::as_str),
+            Some("After.")
+        );
+        assert!(tagged(&document, RenderStyle::Translated).contains(code));
+    }
+    // 箇条書きの外では字下げコードのままで、後ろの行を巻き込まない
+    let document = markdown("Para.\n\n    > ```\n    code\n\nAfter.");
+    assert_eq!(document.segments(), ["Para.", "After."]);
+}
+
 /// フロントマターは先頭にあるときだけ訳さずに残すこと
 #[test]
 fn markdown_keeps_front_matter_only_at_start() {
@@ -91,6 +165,127 @@ fn markdown_keeps_html_blocks() {
         "<div align=\"center\">\n  <img src=\"a.png\">\n</div>\n\n<!-- note\nmore -->\nText.\n\n<b>Bold</b> start.",
     );
     assert_eq!(document.segments(), ["Text.", "<b>Bold</b> start."]);
+}
+
+/// `pre` などの HTML ブロックは、空行を挟んでも終了タグの行まで訳さずに残すこと
+#[test]
+fn markdown_keeps_verbatim_html_blocks_with_blank_lines() {
+    for code in [
+        "<pre>\nfirst line\n\nsecond line\n</pre>",
+        "<pre class=\"x\"><code>a\n\nb</code></pre>",
+        "<SCRIPT>\nvar a;\n\nvar text;\n</Script>",
+        "<style>\np {}\n\nq {}\n</style>",
+        "<textarea>\none\n\ntwo\n</textarea>",
+    ] {
+        let document = markdown(&format!("Intro.\n{code}\nAfter."));
+        assert_eq!(document.segments(), ["Intro.", "After."], "{code}");
+        assert!(tagged(&document, RenderStyle::Translated).contains(code));
+    }
+    // 閉じていなければ末尾まで残す
+    let document = markdown("<pre>\na\n\nb");
+    assert_eq!(document.segments(), [""; 0]);
+}
+
+/// 引用の中の字下げコードブロックは訳さずに残すこと
+#[test]
+fn markdown_keeps_indented_code_in_quotes() {
+    for (head, code) in [
+        ("", ">     let a;\n>\n>     let b;"),
+        ("> Intro.\n>\n", ">     let a;"),
+        ("Intro.\n", ">     let a;"),
+        ("> Intro.\n", "> >     let a;"),
+        ("- Item.\n\n", ">     let a;"),
+        ("", ">\t\tlet a;\n>\t\tlet b;"),
+    ] {
+        let document = markdown(&format!("{head}{code}\n>\n> After."));
+        assert!(
+            document.segments().iter().all(|s| !s.contains("let")),
+            "{head}{code}"
+        );
+        assert!(
+            document.segments().iter().any(|s| s.contains("After.")),
+            "{head}{code}"
+        );
+        assert!(tagged(&document, RenderStyle::Translated).contains(code));
+    }
+}
+
+/// 引用の中でも、段落や箇条書きの続きの字下げはコードとみなさないこと
+#[test]
+fn markdown_translates_indented_continuation_in_quotes() {
+    for text in [
+        "> Para.\n>     continued",
+        "> > Para.\n>     continued",
+        "> - Item.\n>\n>     continued",
+        "> 1. Item.\n>\n>     continued\n>\n>     more",
+    ] {
+        let document = markdown(text);
+        assert!(
+            document.segments().iter().any(|s| s.contains("continued")),
+            "{text}"
+        );
+    }
+}
+
+/// 引用の中の HTML ブロックも訳さずに残すこと
+#[test]
+fn markdown_keeps_html_blocks_in_quotes() {
+    for code in [
+        "> <pre>\n> let a;\n>\n> let b;\n> </pre>",
+        "> > <script>\n> > let a;\n> > </script>",
+        "> <div>\n> let a;\n> </div>",
+        "> <!-- let a;\n>\n> let b; -->",
+    ] {
+        let document = markdown(&format!("> Intro.\n{code}\n>\n> After."));
+        assert!(
+            document.segments().iter().all(|s| !s.contains("let")),
+            "{code}"
+        );
+        assert!(tagged(&document, RenderStyle::Translated).contains(code));
+    }
+    // 閉じていなくても引用の終わりで終える
+    let document = markdown("> <pre>\n> let a;\n\nAfter.");
+    assert_eq!(document.segments(), ["After."]);
+}
+
+/// 引用の中の `img` や `br` などで始まる行は、HTML ブロックとみなさずに訳すこと
+#[test]
+fn markdown_translates_quoted_lines_starting_with_inline_like_tags() {
+    for text in [
+        "> <img src=\"a.png\"> This is the logo.",
+        "> <source> This is the logo.",
+        "> <picture> This is the logo.",
+        "> First.\n> <br>\n> logo.",
+        "> First.\n> <BR/> logo.",
+    ] {
+        let document = markdown(text);
+        assert_eq!(document.segments(), [text], "{text}");
+    }
+}
+
+/// 箇条書きの下に深く字下げした引用でも、字下げコードと HTML ブロックを残すこと
+#[test]
+fn markdown_keeps_code_in_quotes_indented_under_lists() {
+    for code in [
+        "    >     let a;\n    >\n    >     let b;",
+        "    > <pre>\n    > let a;\n    >\n    > let b;\n    > </pre>",
+    ] {
+        for head in ["10. Item.\n\n", "- Item.\n  - Nested.\n\n"] {
+            let document = markdown(&format!("{head}{code}\n\nAfter."));
+            assert!(
+                document.segments().iter().all(|s| !s.contains("let")),
+                "{head}{code}"
+            );
+            assert_eq!(
+                document.segments().last().map(String::as_str),
+                Some("After.")
+            );
+            assert!(tagged(&document, RenderStyle::Translated).contains(code));
+        }
+    }
+    // 引用の中の段落の続きは訳す
+    let document = markdown("- Item.\n\n    > Para.\n    >     continued");
+    assert!(document.segments().iter().any(|s| s.contains("continued")));
 }
 
 /// 字下げコードは直前が空行で箇条書きの外にあるときだけ訳さずに残すこと
@@ -262,4 +457,28 @@ fn subtitle_splits_cues_without_blank_line() {
     assert_eq!(document.segments(), ["Hello.", "Bye.", "See you."]);
     let none = vec![None; 3];
     assert_eq!(document.render(&none, RenderStyle::Translated), text);
+}
+
+/// 引用の中の表は、引用の記号と区切りを残してセルごとに訳すこと
+#[test]
+fn splits_quoted_table_into_cells() {
+    let text = "> Intro.\n> | foo | A short text |\n> |---|---|\n> | bar | Next |\n> > a | b";
+    let document = markdown(text);
+    assert_eq!(
+        document.segments(),
+        [
+            "> Intro.",
+            "foo",
+            "A short text",
+            "bar",
+            "Next",
+            "> > a | b"
+        ]
+    );
+    // 訳が無ければ元のまま組み直す
+    let untranslated = vec![None; document.segments().len()];
+    assert_eq!(
+        document.render(&untranslated, RenderStyle::Translated),
+        text
+    );
 }
