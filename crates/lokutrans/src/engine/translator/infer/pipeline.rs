@@ -5,6 +5,7 @@
 //! 自動判定は文ごとに行い、方向ごとにまとめて訳す。訳し先の言語で書かれた文は訳さずに残す
 //! 長い文は `SegmentPlan` で節に分けて訳し、文ごとにまとめ直す
 
+use std::collections::HashMap;
 use std::sync::atomic::AtomicBool;
 
 use super::super::segment::SegmentPlan;
@@ -682,7 +683,8 @@ fn translate_group(
 
 /// 文の並びを分割してバッチで推論し、文ごとの訳と切り捨て疑いを返す
 ///
-/// 進捗の番号はこの呼び出しの断片だけで数え、途中経過にあった断片は済んだものとして先に数える
+/// 同じ断片は 1 回だけ推論し、訳と切れたかを現れた全箇所へ使う
+/// 進捗の番号はこの呼び出しの断片だけで数え、途中経過にあった断片と重複する断片は済んだものとして先に数える
 ///
 /// # Arguments
 /// * `direction` - 翻訳方向 (モデルは読み込み済み)
@@ -713,16 +715,11 @@ fn infer_sentences(
         |sentence| backend.count_tokens(direction, sentence),
     );
     let pieces = plan.pieces();
-    let mut known: Vec<Option<String>> = pieces
+    let known: Vec<Option<String>> = pieces
         .iter()
         .map(|piece| resume.and_then(|store| store.lookup(direction, piece)))
         .collect();
-    let missing: Vec<&str> = pieces
-        .iter()
-        .zip(&known)
-        .filter(|(_, part)| part.is_none())
-        .map(|(piece, _)| *piece)
-        .collect();
+    let (missing, slots) = unique_missing(pieces, &known);
     let reused = pieces.len() - missing.len();
     let replicas = backend.replicas(direction).max(1);
     let (batch_sentences, batch_chars) = granularity.batch_limits();
@@ -747,18 +744,15 @@ fn infer_sentences(
             }
             Ok(flagged)
         })?;
-    let mut translated = translated.into_iter();
-    let mut piece_parts: Vec<String> = Vec::with_capacity(known.len());
-    let mut piece_cut: Vec<bool> = Vec::with_capacity(known.len());
-    for part in &mut known {
-        let (text, cut) = part
-            .take()
-            .map(|text| (text, false))
-            .or_else(|| translated.next())
-            .unwrap_or_default();
-        piece_parts.push(text);
-        piece_cut.push(cut);
-    }
+    let (piece_parts, piece_cut): (Vec<String>, Vec<bool>) = known
+        .into_iter()
+        .zip(slots)
+        .map(|(part, slot)| {
+            part.map(|text| (text, false))
+                .or_else(|| slot.and_then(|slot| translated.get(slot).cloned()))
+                .unwrap_or_default()
+        })
+        .unzip();
     let truncated = if backend.reports_truncation() {
         plan.flagged_sentences(&piece_cut)
     } else {
@@ -769,6 +763,35 @@ fn infer_sentences(
         )
     };
     Ok((plan.merge(direction, &piece_parts), truncated))
+}
+
+/// 推論が要る断片を、重複を除いて現れた順に集める
+///
+/// # Arguments
+/// * `pieces` - モデルへ渡す断片
+/// * `known` - `pieces` と同じ順の、途中経過にあった訳
+///
+/// # Returns
+/// * `(Vec<&str>, Vec<Option<usize>>)` - 推論する断片と、`pieces` と同じ順のその中の番号 (訳がある断片は `None`)
+fn unique_missing<'a>(
+    pieces: &[&'a str],
+    known: &[Option<String>],
+) -> (Vec<&'a str>, Vec<Option<usize>>) {
+    let mut unique = Vec::new();
+    let mut seen: HashMap<&str, usize> = HashMap::new();
+    let slots = pieces
+        .iter()
+        .zip(known)
+        .map(|(&piece, part)| {
+            part.is_none().then(|| {
+                *seen.entry(piece).or_insert_with(|| {
+                    unique.push(piece);
+                    unique.len() - 1
+                })
+            })
+        })
+        .collect();
+    (unique, slots)
 }
 
 /// 文を件数と文字数でバッチに分ける

@@ -491,7 +491,10 @@ fn inference_path_scales_batch_with_replicas() {
     let mut backend = MockBackend::new(MockFail::None);
     backend.replicas = 2;
     // 17 文は 8 x 2 = 16 文と残り 1 文に分かれる
-    let text = "あ。".repeat(2 * TRANSLATE_BATCH_SENTENCES + 1);
+    let text = (0..=2 * TRANSLATE_BATCH_SENTENCES)
+        .map(|index| format!("文{index}。"))
+        .collect::<Vec<_>>()
+        .concat();
     infer(&text, DirectionMode::EnJa, &mut backend).expect("ok");
     assert_eq!(backend.seen_batches.len(), 2);
     assert_eq!(
@@ -505,8 +508,9 @@ fn inference_path_scales_batch_with_replicas() {
 #[test]
 fn inference_path_scales_char_limit_with_replicas() {
     // 1 文 1000 字を 3 文: 1 つなら 2000 字で 2 文と 1 文、2 つなら 4000 字で 3 文
-    let sentence = format!("{}。", "あ".repeat(TRANSLATE_BATCH_CHARS / 2 - 1));
-    let text = sentence.repeat(3);
+    let text = ["あ", "い", "う"]
+        .map(|ch| format!("{}。", ch.repeat(TRANSLATE_BATCH_CHARS / 2 - 1)))
+        .concat();
     let mut single = MockBackend::new(MockFail::None);
     infer(&text, DirectionMode::EnJa, &mut single).expect("ok");
     assert_eq!(single.seen_batches.len(), 2);
@@ -621,7 +625,7 @@ fn inference_path_flags_unsplittable_long_sentence() {
 fn paragraph_granularity_force_splits_unsplittable_paragraph() {
     let mut backend = MockBackend::new(MockFail::None);
     backend.granularity = Granularity::Paragraph;
-    let text = "あ".repeat(2_500);
+    let text = ["あ", "い", "う"].map(|ch| ch.repeat(900)).concat();
     infer(&text, DirectionMode::JaEn, &mut backend).expect("ok");
 
     let sent: Vec<&String> = backend.seen_batches.iter().flat_map(|(_, b)| b).collect();
@@ -647,6 +651,50 @@ fn inference_path_counts_reported_truncation() {
     backend.reported_cut = Some(true);
     let output = infer("One. Two.", DirectionMode::EnJa, &mut backend).expect("ok");
     assert_eq!(output.truncated_sentences, 2);
+}
+
+/// 同じ文は 1 回だけ推論し、訳を現れた全箇所へ使うこと
+#[test]
+fn inference_path_translates_repeated_sentences_once() {
+    let mut backend = MockBackend::new(MockFail::None);
+    let output = infer("Yes.\nNo.\nYes.\nYes.", DirectionMode::EnJa, &mut backend).expect("ok");
+    assert_eq!(output.text, "日:Yes.\n日:No.\n日:Yes.\n日:Yes.");
+    assert_eq!(backend.seen_batches.len(), 1);
+    assert_eq!(backend.seen_batches[0].1, ["Yes.", "No."]);
+    // 重複する文は済んだものとして進捗を数える
+    assert_eq!(backend.progress, vec![(3, 4, 4)]);
+}
+
+/// 重複する文の切れは、現れた数だけ数えること
+#[test]
+fn inference_path_counts_truncation_for_each_repeated_sentence() {
+    let mut backend = MockBackend::new(MockFail::None);
+    backend.reported_cut = Some(true);
+    let output = infer("One. One. One.", DirectionMode::EnJa, &mut backend).expect("ok");
+    assert_eq!(output.truncated_sentences, 3);
+}
+
+/// 用語だけが違い退避後に同じになる文は、1 回の推論からそれぞれの指定訳へ戻すこと
+#[test]
+fn inference_path_restores_each_glossary_term_of_shared_inference() {
+    let mut glossary = Glossary::default();
+    glossary
+        .add("Rust", "ラスト", GlossaryScope::EnJa)
+        .expect("add");
+    glossary
+        .add("Java", "ジャバ", GlossaryScope::EnJa)
+        .expect("add");
+    let mut backend = MockBackend::new(MockFail::None);
+    let output = run_inference_path(
+        "Use Rust.\nUse Java.",
+        DirectionMode::EnJa,
+        &glossary,
+        &AtomicBool::new(false),
+        &mut backend,
+    )
+    .expect("ok");
+    assert_eq!(backend.seen_batches[0].1.len(), 1);
+    assert_eq!(output.text, "日:Use ラスト.\n日:Use ジャバ.");
 }
 
 // ------------------------------------------------------------------
@@ -690,6 +738,21 @@ fn segments_path_keeps_segment_order() {
     // 全段落の文を 1 回のバッチにまとめる
     assert_eq!(backend.seen_batches.len(), 1);
     assert_eq!(backend.seen_batches[0].1.len(), 3);
+}
+
+/// 段落をまたぐ同じ文も 1 回だけ推論すること
+#[test]
+fn segments_path_translates_repeated_sentences_once_across_segments() {
+    let mut backend = MockBackend::new(MockFail::None);
+    let output = infer_segments(
+        &["Total.", "Name.", "Total."],
+        DirectionMode::EnJa,
+        &mut backend,
+    )
+    .expect("ok");
+    assert_eq!(output.texts, vec!["日:Total.", "日:Name.", "日:Total."]);
+    assert_eq!(backend.seen_batches.len(), 1);
+    assert_eq!(backend.seen_batches[0].1, ["Total.", "Name."]);
 }
 
 /// 訳す文が無い段落は推論せずに記号を残すこと
@@ -818,6 +881,55 @@ fn segments_path_records_and_reuses_resume() {
     assert_eq!(second.seen_batches[0].1, vec!["Second one.".to_owned()]);
     // 覚えていた断片は済んだものとして進捗を数える
     assert_eq!(second.progress, vec![(3, 3, 3)]);
+}
+
+/// 覚えた断片と重複する未翻訳の断片が混ざっても、訳を元の位置へ返すこと
+///
+/// 進捗は、覚えた断片と重複分を済んだものとして数える
+#[test]
+fn segments_path_maps_parts_with_resume_and_repeated_sentences() {
+    let temp = crate::test_support::TempDir::new("pipeline-resume-repeated");
+    let store = resume_store(&temp);
+    // 推論の訳と区別できるよう、覚えた訳は別の接頭辞にする
+    store.record(
+        TranslationDirection::EnJa,
+        &["Known one."],
+        &["覚:Known one.".to_owned()],
+    );
+    let segments: Vec<String> = [
+        "Known one.",
+        "New two.",
+        "Known one.",
+        "New three.",
+        "New two.",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+
+    let mut backend = MockBackend::new(MockFail::None);
+    let output = run_segments_path(
+        &segments,
+        DirectionMode::EnJa,
+        &Glossary::default(),
+        &AtomicBool::new(false),
+        Some(&store),
+        &mut backend,
+    )
+    .expect("ok");
+
+    assert_eq!(
+        output.texts,
+        vec![
+            "覚:Known one.",
+            "日:New two.",
+            "覚:Known one.",
+            "日:New three.",
+            "日:New two.",
+        ]
+    );
+    assert_eq!(backend.seen_batches.len(), 1);
+    assert_eq!(backend.seen_batches[0].1, ["New two.", "New three."]);
+    assert_eq!(backend.progress, vec![(4, 5, 5)]);
 }
 
 /// 最初のバッチを訳したところで取り消し印を立てる推論バックエンド
