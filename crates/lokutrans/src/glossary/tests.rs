@@ -519,17 +519,30 @@ fn protect_keeps_urls_and_emails() {
         "www.rust-lang.org",
         "rust@example.com",
         "dev.rust+news@mail.rust-lang.org",
-        "mailto:rust@example.com",
     ] {
         let text = format!("Rust: ({literal}), rust.");
         let (protected, restore) = book.protect(&text, TranslationDirection::EnJa);
         assert_eq!(
             protected,
-            format!("{}: ({literal}), {}.", ph(0), ph(1)),
+            format!("{}: ({}), {}.", ph(0), ph(1), ph(2)),
             "{literal}"
         );
         assert_eq!(restore.count(), 2, "{literal}");
+        assert_eq!(
+            restore.restore(&protected),
+            Some(format!("ラスト: ({literal}), ラスト.")),
+            "{literal}"
+        );
     }
+}
+
+/// `mailto:` の後ろのメールアドレスの中の語句は置き換えないこと
+#[test]
+fn protect_keeps_email_after_mailto() {
+    let book = glossary(&[("rust", "ラスト", GlossaryScope::Both)]);
+    let (protected, restore) = book.protect("mailto:rust@example.com", TranslationDirection::EnJa);
+    assert_eq!(protected, format!("mailto:{}", ph(0)));
+    assert_eq!(restore.count(), 0);
 }
 
 /// `_` で強調した URL とメールアドレスの中の語句は置き換えないこと
@@ -597,6 +610,20 @@ fn protect_replaces_term_covering_whole_literal() {
     assert_eq!(restore.count(), 1);
 }
 
+/// URL やメールアドレスが一部だけ一致する訳は、残っていないとみなすこと
+#[test]
+fn keeps_literals_compares_whole_literals() {
+    let book = Glossary::default();
+    let (_, restore) = book.protect(
+        "See https://a.com and https://a.com/b.",
+        TranslationDirection::EnJa,
+    );
+    assert!(restore.keeps_literals("https://a.com/b と https://a.com を参照。"));
+    // 末尾に足された文字や、別の URL の一部は数えない
+    assert!(!restore.keeps_literals("https://a.com/b と https://a.comm を参照。"));
+    assert!(!restore.keeps_literals("https://a.com/b を参照。"));
+}
+
 /// 取りこぼし補正でも URL とメールアドレスを書き換えないこと
 #[test]
 fn leftover_keeps_urls_and_emails() {
@@ -606,6 +633,23 @@ fn leftover_keeps_urls_and_emails() {
         restore.apply("rust https://rust-lang.org rust@example.com"),
         "ラスト https://rust-lang.org rust@example.com"
     );
+}
+
+/// 用語が無くても URL とメールアドレスを退避し、原文のまま戻すこと
+#[test]
+fn protect_keeps_literals_without_terms() {
+    let book = Glossary::default();
+    let text = "Mail a@example.com or see www.example.com.";
+    let (protected, restore) = book.protect(text, TranslationDirection::EnJa);
+    assert_eq!(protected, format!("Mail {} or see {}.", ph(0), ph(1)));
+    assert_eq!(restore.count(), 0);
+    assert!(!restore.is_literal_only());
+    assert_eq!(restore.restore(&protected).as_deref(), Some(text));
+    // 目印が消えた訳は戻せない
+    assert_eq!(restore.restore("メールしてください"), None);
+    // URL だけの文は訳す文字が無い
+    let (_, restore) = book.protect("<https://example.com>.", TranslationDirection::EnJa);
+    assert!(restore.is_literal_only());
 }
 
 /// 壊れた TOML は退避し、空の用語集で起動できること

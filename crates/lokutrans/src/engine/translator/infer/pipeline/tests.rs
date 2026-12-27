@@ -1238,3 +1238,83 @@ fn inference_path_counts_sentences_missing_glossary_target() {
     assert_eq!(output.text, "錆は新しい。");
     assert_eq!(output.glossary_missed_sentences, 1);
 }
+
+/// 用語集が無くても URL とメールアドレスをモデルへ渡さず、原文のまま戻すこと
+#[test]
+fn literals_are_hidden_from_backend_without_glossary() {
+    let mut backend = MockBackend::new(MockFail::None);
+    let cancel = AtomicBool::new(false);
+    let output = run_inference_path(
+        "Visit www.example.com or mail a@example.com today.\nhttps://example.com/docs",
+        DirectionMode::EnJa,
+        &Glossary::default(),
+        &cancel,
+        &mut backend,
+    )
+    .expect("translate");
+
+    let sent: Vec<&String> = backend
+        .seen_batches
+        .iter()
+        .flat_map(|(_, batch)| batch)
+        .collect();
+    assert!(
+        sent.iter()
+            .all(|text| !text.contains("example.com") && !text.contains('@')),
+        "{sent:?}"
+    );
+    assert!(output.text.contains("www.example.com"), "{}", output.text);
+    assert!(output.text.contains("a@example.com"), "{}", output.text);
+    // URL だけの行は、モデルの出力を使わず原文のまま残す
+    assert_eq!(output.text.lines().last(), Some("https://example.com/docs"));
+    assert_eq!(output.glossary_missed_sentences, 0);
+}
+
+/// URL の目印が崩れた文は退避せずに訳し直し、URL が残れば注意を数えないこと
+#[test]
+fn broken_literal_placeholder_is_retranslated() {
+    let mut backend = MockBackend::new(MockFail::None);
+    backend.mangle = Some(("Zxqa", "Broken"));
+    let cancel = AtomicBool::new(false);
+    let text = "See https://example.com/docs today.";
+    let output = run_inference_path(
+        text,
+        DirectionMode::EnJa,
+        &Glossary::default(),
+        &cancel,
+        &mut backend,
+    )
+    .expect("translate");
+
+    // 2 回目は原文をそのまま渡す
+    assert_eq!(
+        backend.seen_batches.last().map(|(_, batch)| batch.clone()),
+        Some(vec![text.to_owned()])
+    );
+    assert!(
+        output.text.contains("https://example.com/docs"),
+        "{}",
+        output.text
+    );
+    assert_eq!(output.glossary_missed_sentences, 0);
+    assert_eq!(output.changed_literal_sentences, 0);
+}
+
+/// 訳し直した文に URL が残らなければ、その文の数を知らせること
+#[test]
+fn lost_literal_after_retranslation_is_counted() {
+    let mut backend = MockBackend::with_output("訳文");
+    let cancel = AtomicBool::new(false);
+    let output = run_inference_path(
+        "See https://example.com/docs today.",
+        DirectionMode::EnJa,
+        &Glossary::default(),
+        &cancel,
+        &mut backend,
+    )
+    .expect("translate");
+
+    assert_eq!(output.text, "訳文");
+    assert_eq!(output.glossary_missed_sentences, 0);
+    assert_eq!(output.changed_literal_sentences, 1);
+}

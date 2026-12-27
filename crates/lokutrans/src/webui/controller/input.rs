@@ -175,6 +175,7 @@ impl Controller {
         }
         self.last_truncated = 0;
         self.last_glossary_missed = 0;
+        self.last_changed_literals = 0;
         self.set_status("入力と出力を入れ替えました", StatusTone::Neutral);
     }
 

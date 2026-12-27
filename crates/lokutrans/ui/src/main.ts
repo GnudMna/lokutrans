@@ -41,6 +41,7 @@ const ui = {
   length: element<HTMLSpanElement>("length"),
   truncated: element<HTMLSpanElement>("truncated"),
   glossaryMissed: element<HTMLSpanElement>("glossary-missed"),
+  changedLiterals: element<HTMLSpanElement>("changed-literals"),
   inputCount: element<HTMLSpanElement>("input-count"),
   outputCount: element<HTMLSpanElement>("output-count"),
   clear: element<HTMLButtonElement>("clear"),
@@ -140,6 +141,8 @@ function renderText(state: ViewState) {
         : `長い文や段落 ${state.truncated} 件の後半が切れている可能性があります`;
   ui.glossaryMissed.textContent =
     state.glossaryMissed === 0 ? "" : `${state.glossaryMissed} 文は用語集の指定訳を適用できていません`;
+  ui.changedLiterals.textContent =
+    state.changedLiterals === 0 ? "" : `${state.changedLiterals} 文は URL やメールアドレスが変わった可能性があります`;
   ui.inputCount.textContent = charCount(ui.input.value);
   ui.outputCount.textContent = charCount(outputText);
 

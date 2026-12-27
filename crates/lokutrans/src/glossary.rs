@@ -2,7 +2,7 @@
 //!
 //! 翻訳前に元の語句をプレースホルダへ退避し、翻訳後に指定した訳へ戻す
 //! 長い語句を先に当て、語を空白で区切る言語は単語境界、日本語・中国語・タイ語などは部分一致で探す
-//! URL とメールアドレスの一部には当てない
+//! URL とメールアドレスの一部には当てず、用語と同じように退避して訳文へそのまま戻す
 //! プレースホルダは架空の固有名詞 (`Zxqa` など) にする。モデルが訳さずに写しやすい
 //! 用語ごとに元の言語と訳の言語を持ち、その組 (両方向なら逆の組も) で訳すときだけ使う
 
@@ -12,6 +12,7 @@ use serde::{Deserialize, Serialize};
 use unicode_general_category::{GeneralCategory, get_general_category};
 
 use crate::detect::{Language, TranslationDirection, is_hangul};
+use crate::engine::literal::literal_ranges;
 use crate::engine::pdf::is_unspaced;
 use crate::error::Error;
 use crate::paths;
@@ -29,14 +30,6 @@ pub const MAX_GLOSSARY_ENTRIES: usize = 200;
 /// 原文に (大文字小文字を問わず) 含まれない最初の候補を使う
 /// 私用領域の文字や `G0` はモデルが落とす・崩すため、固有名詞に見える綴りにする
 const PLACEHOLDER_PREFIXES: [&str; 4] = ["Zxq", "Qzv", "Vxk", "Jqz"];
-/// URL の末尾から外す記号 (文末の句読点、閉じ記号、Markdown の強調やコードの記号)
-const URL_TRAILING: [char; 15] = [
-    '.', ',', ';', ':', '!', '?', '\'', '"', ')', ']', '}', '`', '*', '_', '~',
-];
-/// URL の途中に現れない ASCII の記号
-const URL_STOPS: [char; 3] = ['<', '>', '"'];
-/// メールアドレスの `@` より前に使う、単語を作る文字以外の記号
-const EMAIL_LOCAL_SYMBOLS: [char; 4] = ['.', '%', '+', '-'];
 
 // ======================================================================
 // 型
@@ -192,6 +185,10 @@ pub struct GlossaryRestore {
     replacements: Vec<(String, String)>,
     /// プレースホルダが消えたときに使う元語句と訳
     leftovers: Vec<(String, String)>,
+    /// `replacements` と同じ順の、用語でなく URL・メールアドレスを退避したものか
+    literals: Vec<bool>,
+    /// 退避した URL・メールアドレスのほかに訳す文字が無いか
+    literal_only: bool,
 }
 
 /// 用語集
@@ -436,7 +433,9 @@ impl Glossary {
         }
     }
 
-    /// 入力から用語を退避し、戻し情報を返す
+    /// 入力から用語と URL・メールアドレスを退避し、戻し情報を返す
+    ///
+    /// URL とメールアドレスは、用語が無くても退避して原文のまま戻す
     ///
     /// # Arguments
     /// * `self` - 用語集
@@ -502,7 +501,9 @@ impl GlossaryRestore {
         let mut terms: Vec<(&str, &str)> = self
             .leftovers
             .iter()
-            .map(|(find, target)| (find.as_str(), target.as_str()))
+            .zip(&self.literals)
+            .filter(|&(_, &literal)| !literal)
+            .map(|((find, target), _)| (find.as_str(), target.as_str()))
             .collect();
         terms.sort_by_key(|(find, _)| std::cmp::Reverse(find.len()));
         let out = replace_terms(translated, &terms).0;
@@ -512,6 +513,36 @@ impl GlossaryRestore {
             .iter()
             .all(|(_, target)| lower.contains(&folded(target)));
         (out, applied)
+    }
+
+    /// 退避した URL とメールアドレスがすべて原文のまま文に含まれるか
+    ///
+    /// 退避せずに訳し直した文で、モデルが書き換えていないかを調べる
+    ///
+    /// # Arguments
+    /// * `self` - 戻し情報
+    /// * `translated` - 訳文
+    ///
+    /// # Returns
+    /// * `bool` - 訳文の URL・メールアドレスに、退避した回数以上ずつ同じものがあれば `true`
+    #[must_use]
+    pub fn keeps_literals(&self, translated: &str) -> bool {
+        let literals: Vec<&str> = self
+            .leftovers
+            .iter()
+            .zip(&self.literals)
+            .filter(|&(_, &literal)| literal)
+            .map(|((find, _), _)| find.as_str())
+            .collect();
+        // 部分一致では `https://a.com/b` を `https://a.com` と数えるので、訳文からも切り出して比べる
+        let kept: Vec<&str> = literal_ranges(translated)
+            .into_iter()
+            .map(|(start, end)| &translated[start..end])
+            .collect();
+        literals.iter().all(|&literal| {
+            let expected = literals.iter().filter(|&&other| other == literal).count();
+            kept.iter().filter(|&&other| other == literal).count() >= expected
+        })
     }
 
     /// プレースホルダを置き換えた文と、すべての用語を戻せたかを返す
@@ -649,7 +680,19 @@ impl GlossaryRestore {
         candidates.next().is_none().then_some((index, pos + length))
     }
 
-    /// 何件退避したか
+    /// URL とメールアドレスのほかに訳す文字が無いか
+    ///
+    /// # Arguments
+    /// * `self` - 戻し情報
+    ///
+    /// # Returns
+    /// * `bool` - URL かメールアドレスを退避し、残りが記号と空白だけなら `true`
+    #[must_use]
+    pub const fn is_literal_only(&self) -> bool {
+        self.literal_only
+    }
+
+    /// 用語を何件退避したか (URL とメールアドレスは数えない)
     ///
     /// # Arguments
     /// * `self` - 戻し情報
@@ -658,7 +701,7 @@ impl GlossaryRestore {
     /// * `usize` - 件数
     #[must_use]
     pub fn count(&self) -> usize {
-        self.replacements.len()
+        self.literals.iter().filter(|&&literal| !literal).count()
     }
 }
 
@@ -856,7 +899,7 @@ fn protect_text(
     text: &str,
     direction: TranslationDirection,
 ) -> (String, GlossaryRestore) {
-    if text.is_empty() || entries.is_empty() {
+    if text.is_empty() {
         return (text.to_owned(), GlossaryRestore::default());
     }
 
@@ -899,7 +942,7 @@ fn protect_text(
                 });
             if let Some(end) = end {
                 mark_used(&mut used, start, end);
-                spans.push((start, end, replace));
+                spans.push((start, end, Some(replace)));
                 start = end;
             } else {
                 // 1 バイトずつ進めると多バイト文字の途中を指して panic するため 1 文字進める
@@ -907,28 +950,46 @@ fn protect_text(
             }
         }
     }
+    // 語句に含まれない URL とメールアドレスは、原文のまま戻すよう退避する
+    spans.extend(
+        literals
+            .iter()
+            .filter(|&&(start, end)| range_free(&used, start, end))
+            .map(|&(start, end)| (start, end, None)),
+    );
     spans.sort_by_key(|(start, _, _)| *start);
 
     let prefix = choose_prefix(text);
     let mut out = String::with_capacity(text.len());
     let mut replacements = Vec::with_capacity(spans.len());
     let mut leftovers = Vec::with_capacity(spans.len());
+    let mut literal_flags = Vec::with_capacity(spans.len());
+    let mut has_text = false;
     let mut cursor = 0;
     for (start, end, replace) in spans {
+        has_text |= text[cursor..start].chars().any(char::is_alphanumeric);
         out.push_str(&text[cursor..start]);
         let find = text[start..end].to_owned();
+        literal_flags.push(replace.is_none());
+        let replace = replace.unwrap_or(&text[start..end]);
         let token = placeholder(prefix, replacements.len());
         out.push_str(&token);
         replacements.push((token, replace.to_owned()));
         leftovers.push((find, replace.to_owned()));
         cursor = end;
     }
-    out.push_str(&text[cursor..]);
+    let rest = &text[cursor..];
+    has_text |= rest.chars().any(char::is_alphanumeric);
+    out.push_str(rest);
+    let literal_only =
+        !has_text && !literal_flags.is_empty() && literal_flags.iter().all(|&literal| literal);
     (
         out,
         GlossaryRestore {
             replacements,
             leftovers,
+            literals: literal_flags,
+            literal_only,
         },
     )
 }
@@ -944,7 +1005,7 @@ fn mark_used(used: &mut [bool], start: usize, end: usize) {
 }
 
 /// 前の文字に付く結合文字 (アクセント記号・母音記号など) か
-fn is_mark(ch: char) -> bool {
+pub(crate) fn is_mark(ch: char) -> bool {
     matches!(
         get_general_category(ch),
         GeneralCategory::NonspacingMark
@@ -957,7 +1018,7 @@ fn is_mark(ch: char) -> bool {
 ///
 /// 日本語・中国語・タイ語などは語を空白で区切らないので含めない
 /// ハングルは助詞が語の後ろに付くので別に扱う (`at_word_boundary`)
-fn is_word_char(ch: char) -> bool {
+pub(crate) fn is_word_char(ch: char) -> bool {
     ch == '_' || (ch.is_alphanumeric() && !is_unspaced(ch) && !is_hangul(ch))
 }
 
@@ -1058,82 +1119,6 @@ fn replace_terms(text: &str, terms: &[(&str, &str)]) -> (String, Vec<bool>) {
         }
     }
     (out, used)
-}
-
-/// 書き換えてはいけない URL とメールアドレスの範囲 (開始, 終了のバイト位置) を返す
-///
-/// URL は `://` を含むものと `www.` で始まるもの。範囲どうしは重なることがある
-fn literal_ranges(text: &str) -> Vec<(usize, usize)> {
-    let schemes = text.match_indices("://").filter_map(|(at, separator)| {
-        url_range(text, scheme_start(text, at)?, at + separator.len())
-    });
-    let hosts = text.char_indices().filter_map(|(at, _)| {
-        let head = text.as_bytes().get(at..at + 4)?;
-        let starts_host = head.eq_ignore_ascii_case(b"www.")
-            && !text[..at]
-                .chars()
-                .next_back()
-                .is_some_and(|ch| ch != '_' && is_word_char(ch));
-        starts_host.then(|| url_range(text, at, at + 4))?
-    });
-    let emails = text
-        .match_indices('@')
-        .filter_map(|(at, _)| email_range(text, at));
-    schemes.chain(hosts).chain(emails).collect()
-}
-
-/// `://` の位置 `end` で終わるスキームの先頭を返す
-fn scheme_start(text: &str, end: usize) -> Option<usize> {
-    let head = text[..end]
-        .trim_end_matches(|ch: char| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '.' | '-'));
-    let scheme = &text[head.len()..end];
-    let first = scheme.find(|ch: char| ch.is_ascii_alphabetic())?;
-    Some(head.len() + first)
-}
-
-/// `start` から始まる URL の範囲を返す
-///
-/// 空白と、日本語などの語を空白で区切らない文字の手前で終える。アクセント付きの文字などは URL に含める
-///
-/// # Arguments
-/// * `text` - 調べる文
-/// * `start` - URL の先頭のバイト位置
-/// * `body` - `://` や `www.` の次のバイト位置
-///
-/// # Returns
-/// * `Option<(usize, usize)>` - URL の範囲。`body` より後ろが無ければ `None`
-fn url_range(text: &str, start: usize, body: usize) -> Option<(usize, usize)> {
-    let rest = &text[body..];
-    let length = rest
-        .find(|ch: char| {
-            let part = if ch.is_ascii() {
-                ch.is_ascii_graphic() && !URL_STOPS.contains(&ch)
-            } else {
-                is_word_char(ch) || is_mark(ch)
-            };
-            !part
-        })
-        .unwrap_or(rest.len());
-    let length = rest[..length].trim_end_matches(URL_TRAILING).len();
-    (length > 0).then_some((start, body + length))
-}
-
-/// `at` の `@` を含むメールアドレスの範囲を返す
-///
-/// ドメインは `.` を含み、末尾が 2 文字以上の文字であること
-fn email_range(text: &str, at: usize) -> Option<(usize, usize)> {
-    let local = text[..at].trim_end_matches(|ch: char| {
-        is_word_char(ch) || is_mark(ch) || EMAIL_LOCAL_SYMBOLS.contains(&ch)
-    });
-    let rest = &text[at + 1..];
-    let length = rest
-        .find(|ch: char| !(is_word_char(ch) || is_mark(ch) || matches!(ch, '.' | '-')))
-        .unwrap_or(rest.len());
-    let domain = rest[..length].trim_end_matches(['.', '-', '_']);
-    let (_, top) = domain.rsplit_once('.')?;
-    let valid =
-        local.len() < at && top.chars().count() >= 2 && top.chars().all(char::is_alphabetic);
-    valid.then_some((local.len(), at + 1 + domain.len()))
 }
 
 /// `start..end` が URL やメールアドレスの一部だけに掛かるか

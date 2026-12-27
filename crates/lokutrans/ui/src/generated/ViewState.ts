@@ -68,6 +68,10 @@ truncated: number,
  */
 glossaryMissed: number, 
 /**
+ * 直近の翻訳で URL やメールアドレスが原文のまま残らなかった文の数
+ */
+changedLiterals: number, 
+/**
  * 自動判定の結果の案内
  */
 detectionHint: string | null, 

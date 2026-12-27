@@ -60,6 +60,8 @@ pub struct TranslationOutput {
     pub truncated_sentences: usize,
     /// 用語集の指定訳を適用できなかった文の数
     pub glossary_missed_sentences: usize,
+    /// URL やメールアドレスが原文のまま残らなかった文の数
+    pub changed_literal_sentences: usize,
 }
 
 impl TranslationOutput {
@@ -155,6 +157,8 @@ pub struct SegmentsOutput {
     pub truncated_sentences: usize,
     /// 段落ごとの、用語集の指定訳を適用できなかった文の数 (`texts` と同じ順)
     pub glossary_missed: Vec<usize>,
+    /// 段落ごとの、URL やメールアドレスが原文のまま残らなかった文の数 (`texts` と同じ順)
+    pub changed_literals: Vec<usize>,
 }
 
 /// 段落翻訳の進み具合

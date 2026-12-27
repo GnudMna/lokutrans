@@ -118,6 +118,10 @@ pub(crate) fn translation_done_status(
         push_glossary_missed(&mut text, output.glossary_missed_sentences);
         tone = StatusTone::Warn;
     }
+    if output.changed_literal_sentences > 0 {
+        push_changed_literals(&mut text, output.changed_literal_sentences);
+        tone = StatusTone::Warn;
+    }
     (text, tone)
 }
 
@@ -127,7 +131,7 @@ pub(crate) fn translation_done_status(
 /// * `output` - 翻訳結果
 ///
 /// # Returns
-/// * `String` - 方向と、切り捨て疑いや用語を適用できない文があればその旨
+/// * `String` - 方向と、切り捨て疑いや用語を適用できない文や URL が変わった文があればその旨
 pub(crate) fn hotkey_done_toast_title(output: &TranslationOutput) -> String {
     let mut title = format!("翻訳完了 · {}", output.direction_label());
     if output.is_truncated() {
@@ -135,6 +139,9 @@ pub(crate) fn hotkey_done_toast_title(output: &TranslationOutput) -> String {
     }
     if output.glossary_missed_sentences > 0 {
         title.push_str(" · 用語集を適用できない文あり");
+    }
+    if output.changed_literal_sentences > 0 {
+        title.push_str(" · URL が変わった可能性");
     }
     title
 }
@@ -156,6 +163,9 @@ pub(crate) fn skipped_write_back_status(output: &TranslationOutput) -> String {
     }
     if output.glossary_missed_sentences > 0 {
         push_glossary_missed(&mut message, output.glossary_missed_sentences);
+    }
+    if output.changed_literal_sentences > 0 {
+        push_changed_literals(&mut message, output.changed_literal_sentences);
     }
     message
 }
@@ -334,6 +344,14 @@ fn push_glossary_missed(text: &mut String, count: usize) {
     let _ = write!(text, "。{count} 文は用語集の指定訳を適用できていません");
 }
 
+/// URL やメールアドレスが変わった可能性のある文の数を文言の末尾へ足す
+fn push_changed_literals(text: &mut String, count: usize) {
+    let _ = write!(
+        text,
+        "。{count} 文は URL やメールアドレスが変わった可能性があります"
+    );
+}
+
 // ======================================================================
 // テスト
 // ======================================================================
@@ -488,6 +506,7 @@ The weather is nice today, so let's go for a walk.";
             other_directions: Vec::new(),
             truncated_sentences: 0,
             glossary_missed_sentences: 2,
+            changed_literal_sentences: 0,
         };
         let note = "2 文は用語集の指定訳を適用できていません";
         let (status, tone) = translation_done_status(&output, false);
@@ -495,5 +514,24 @@ The weather is nice today, so let's go for a walk.";
         assert_eq!(tone, StatusTone::Warn);
         assert!(skipped_write_back_status(&output).ends_with(note));
         assert!(hotkey_done_toast_title(&output).ends_with("用語集を適用できない文あり"));
+    }
+
+    /// URL が変わった可能性のある文があれば、件数を知らせて注意色にすること
+    #[test]
+    fn changed_literal_sentences_are_reported() {
+        let output = TranslationOutput {
+            text: "訳".to_owned(),
+            direction: TranslationDirection::EnJa,
+            other_directions: Vec::new(),
+            truncated_sentences: 0,
+            glossary_missed_sentences: 0,
+            changed_literal_sentences: 1,
+        };
+        let note = "1 文は URL やメールアドレスが変わった可能性があります";
+        let (status, tone) = translation_done_status(&output, false);
+        assert!(status.ends_with(note), "{status}");
+        assert_eq!(tone, StatusTone::Warn);
+        assert!(skipped_write_back_status(&output).ends_with(note));
+        assert!(hotkey_done_toast_title(&output).ends_with("URL が変わった可能性"));
     }
 }

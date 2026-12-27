@@ -114,6 +114,7 @@ impl Controller {
             output_rev: self.output_rev,
             truncated: self.last_truncated,
             glossary_missed: self.last_glossary_missed,
+            changed_literals: self.last_changed_literals,
             detection_hint: self.hints.detection.clone(),
             length_hint: self.hints.length.clone(),
             translating,

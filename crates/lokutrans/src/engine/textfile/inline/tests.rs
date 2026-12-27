@@ -266,3 +266,13 @@ fn subtitle_markup_round_trips() {
     let protected = subtitle(source);
     assert_eq!(protected.restore(protected.text()).as_deref(), Some(source));
 }
+
+/// `www.` で始まる URL とメールアドレスを退避すること
+#[test]
+fn protects_www_urls_and_emails() {
+    let protected = markdown("Visit www.example.com. Mail <a@example.com> or b@example.com.");
+    assert_eq!(
+        originals(&protected),
+        vec!["www.example.com", "<a@example.com>", "b@example.com"]
+    );
+}

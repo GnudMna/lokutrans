@@ -1,7 +1,7 @@
 //! 訳文に混ぜない記法の保護
 //!
 //! Markdown のインラインコード・リンク先・画像のパス・インライン HTML・脚注の参照・参照リンクの名前と、
-//! URL をプレースホルダへ退避し、訳したあとに元へ戻す
+//! URL・メールアドレスをプレースホルダへ退避し、訳したあとに元へ戻す
 //! 字幕では、装飾のタグ (`<i>` `<v 名前>` `<00:01.000>`)・`{\an8}` の指定・`&amp;` などの文字参照を退避する
 //! 近くに並ぶ退避箇所は 1 つにまとめる。プレースホルダが多いほどモデルが崩しやすいため
 //! プレースホルダは用語集と同じ綴りの流儀 (`Zxqa` など) で、モデルが訳さずに写しやすい
@@ -10,6 +10,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::TextFormat;
+use crate::engine::literal::literal_ranges;
 use crate::glossary::{choose_prefix, match_placeholder_at, near_placeholder_at, placeholder};
 
 // ======================================================================
@@ -22,14 +23,6 @@ use crate::glossary::{choose_prefix, match_placeholder_at, near_placeholder_at, 
 const MAX_BRACKET_SCAN: usize = 2_000;
 /// 文字参照の名前・数値の長さの上限 (`&` と `;` を除く)
 const MAX_REFERENCE_LEN: usize = 8;
-/// 退避する URL の先頭
-const URL_SCHEMES: [&str; 2] = ["http://", "https://"];
-/// URL の末尾から落とす記号 (文末の句読点や閉じ記号)
-const URL_TRAILING: [char; 14] = [
-    '.', ',', ';', ':', '!', '?', '\'', '"', '*', '_', '~', ')', ']', '}',
-];
-/// URL の途中に現れない文字
-const URL_STOPS: [char; 5] = ['<', '>', '"', '[', ']'];
 /// 中身も含めて丸ごと退避する、コードを表すインライン HTML のタグ
 const CODE_TAGS: [&str; 5] = ["kbd", "code", "samp", "var", "tt"];
 /// 退避箇所の間に挟まっていても、1 つにまとめる記号 (`Ctrl`+`C` のような並び)
@@ -86,7 +79,7 @@ pub struct Protected {
 
 /// 訳さない記法をプレースホルダへ退避する
 ///
-/// Markdown 以外 (プレーンテキスト) では URL だけを、字幕では URL とタグ・文字参照を退避する
+/// Markdown 以外 (プレーンテキスト) では URL とメールアドレスだけを、字幕ではそれらとタグ・文字参照を退避する
 ///
 /// # Arguments
 /// * `source` - 段落の原文
@@ -152,15 +145,15 @@ pub fn protect(source: &str, format: TextFormat, labels: &HashSet<String>) -> Pr
     }
 }
 
-/// 文中の URL の範囲 (開始, 終了のバイト位置) を、重ならない昇順で返す
+/// 文中の URL とメールアドレスの範囲 (開始, 終了のバイト位置) を、重ならない昇順で返す
 ///
-/// 近くに並ぶ URL は 1 つにまとめる。HTML の本文で URL を訳さずに残すために使う
+/// 近くに並ぶものは 1 つにまとめる。HTML と Word の本文で訳さずに残すために使う
 ///
 /// # Arguments
 /// * `source` - 調べる文字列
 ///
 /// # Returns
-/// * `Vec<(usize, usize)>` - URL の範囲
+/// * `Vec<(usize, usize)>` - URL とメールアドレスの範囲
 #[must_use]
 pub(crate) fn url_ranges(source: &str) -> Vec<(usize, usize)> {
     find_ranges(source, TextFormat::Plain, &HashSet::new())
@@ -405,6 +398,7 @@ fn find_ranges(source: &str, format: TextFormat, labels: &HashSet<String>) -> Ve
     let mut ranges: Vec<(usize, usize)> = Vec::new();
     // 先で見つけた範囲 (リンク先・参照リンクの名前)。位置に着いたら退避する
     let mut ahead: BTreeMap<usize, usize> = BTreeMap::new();
+    let literals: BTreeMap<usize, usize> = literal_ranges(source).into_iter().collect();
     let mut index = 0;
     while index < bytes.len() {
         if let Some(&end) = ahead.get(&index) {
@@ -417,7 +411,7 @@ fn find_ranges(source: &str, format: TextFormat, labels: &HashSet<String>) -> Ve
             TextFormat::Subtitle => subtitle_markup_at(bytes, index),
             TextFormat::Plain => None,
         };
-        let step = step.or_else(|| url_at(source, index));
+        let step = step.or_else(|| literals.get(&index).copied());
         match step {
             Some(end) => {
                 ranges.push((index, end));
@@ -670,42 +664,6 @@ fn matching_close(bytes: &[u8], open_at: usize, open: u8, close: u8) -> Option<u
         index += 1;
     }
     None
-}
-
-/// `index` から始まる URL の終端を返す
-///
-/// 英数字に続く位置と、日本語など ASCII 以外の文字・空白の手前までを URL とし、
-/// 末尾の句読点や対にならない閉じ括弧は含めない
-fn url_at(source: &str, index: usize) -> Option<usize> {
-    if !source.is_char_boundary(index) {
-        return None;
-    }
-    let rest = &source[index..];
-    let scheme = URL_SCHEMES.iter().find(|scheme| {
-        rest.as_bytes()
-            .get(..scheme.len())
-            .is_some_and(|head| head.eq_ignore_ascii_case(scheme.as_bytes()))
-    })?;
-    if source[..index]
-        .chars()
-        .next_back()
-        .is_some_and(|ch| ch.is_ascii_alphanumeric())
-    {
-        return None;
-    }
-    let mut end = rest
-        .char_indices()
-        .find(|&(_, ch)| !ch.is_ascii() || ch.is_whitespace() || URL_STOPS.contains(&ch))
-        .map_or(rest.len(), |(offset, _)| offset);
-    while let Some(last) = rest[..end].chars().next_back() {
-        let unbalanced_paren =
-            last == ')' && rest[..end].matches('(').count() >= rest[..end].matches(')').count();
-        if !URL_TRAILING.contains(&last) || unbalanced_paren || end <= scheme.len() {
-            break;
-        }
-        end -= last.len_utf8();
-    }
-    (end > scheme.len()).then_some(index + end)
 }
 
 // ======================================================================

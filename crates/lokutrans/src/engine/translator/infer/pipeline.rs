@@ -297,6 +297,7 @@ pub(super) fn run_inference_path(
     let mut parts = plan.initial_parts(&sentences);
     let mut truncated_sentences = 0_usize;
     let mut glossary_missed_sentences = 0_usize;
+    let mut changed_literal_sentences = 0_usize;
     for &direction in &order {
         let indices = plan.indices(direction);
         if indices.is_empty() {
@@ -308,7 +309,8 @@ pub(super) fn run_inference_path(
         let group: Vec<&str> = indices.iter().map(|&index| sentences[index]).collect();
         let translated = translate_group(direction, &group, glossary, cancel, None, backend)?;
         truncated_sentences += translated.truncated;
-        glossary_missed_sentences += translated.missed.iter().filter(|&&missed| missed).count();
+        glossary_missed_sentences += count_flags(&translated.missed);
+        changed_literal_sentences += count_flags(&translated.changed);
         for (index, part) in indices.into_iter().zip(translated.parts) {
             parts[index] = part;
         }
@@ -320,6 +322,7 @@ pub(super) fn run_inference_path(
         other_directions: order[..order.len() - 1].to_vec(),
         truncated_sentences,
         glossary_missed_sentences,
+        changed_literal_sentences,
     })
 }
 
@@ -370,6 +373,7 @@ pub(super) fn run_segments_path(
             direction: None,
             truncated_sentences: 0,
             glossary_missed: vec![0; layouts.len()],
+            changed_literals: vec![0; layouts.len()],
         });
     }
 
@@ -385,6 +389,7 @@ pub(super) fn run_segments_path(
     let total = plan.translated_count();
     let mut truncated_sentences = 0_usize;
     let mut missed = vec![false; sentences.len()];
+    let mut changed = vec![false; sentences.len()];
     let mut offset = 0_usize;
     for direction in plan.order() {
         let indices = plan.indices(direction);
@@ -404,22 +409,26 @@ pub(super) fn run_segments_path(
             translate_group(direction, &group, glossary, cancel, resume, &mut shifted)?;
         offset += group.len();
         truncated_sentences += translated.truncated;
-        for ((index, part), miss) in indices
+        for (((index, part), miss), change) in indices
             .into_iter()
             .zip(translated.parts)
             .zip(translated.missed)
+            .zip(translated.changed)
         {
             parts[index] = part;
             missed[index] = miss;
+            changed[index] = change;
         }
     }
 
     let mut texts = Vec::with_capacity(layouts.len());
     let mut glossary_missed = Vec::with_capacity(layouts.len());
+    let mut changed_literals = Vec::with_capacity(layouts.len());
     let mut start = 0_usize;
     for (layout, own) in layouts.iter().zip(&per_segment) {
         let end = start + own.len();
-        glossary_missed.push(missed[start..end].iter().filter(|&&missed| missed).count());
+        glossary_missed.push(count_flags(&missed[start..end]));
+        changed_literals.push(count_flags(&changed[start..end]));
         texts.push(layout.render_directed(&plan.directions[start..end], &parts[start..end]));
         start = end;
     }
@@ -428,6 +437,7 @@ pub(super) fn run_segments_path(
         direction: Some(primary),
         truncated_sentences,
         glossary_missed,
+        changed_literals,
     })
 }
 
@@ -608,11 +618,18 @@ struct GroupOutput {
     truncated: usize,
     /// 文ごとの、用語集の指定訳を適用できなかったか
     missed: Vec<bool>,
+    /// 文ごとの、URL やメールアドレスが原文のまま残らなかったか
+    changed: Vec<bool>,
+}
+
+/// 立っている印の数を返す
+fn count_flags(flags: &[bool]) -> usize {
+    flags.iter().filter(|&&flag| flag).count()
 }
 
 /// 同じ方向の文をまとめて訳す
 ///
-/// 方向のモデルを読み込み、用語集を退避してから訳して戻す
+/// 方向のモデルを読み込み、用語と URL・メールアドレスを退避してから訳して戻す
 /// プレースホルダが崩れて戻せない文は、用語を退避せずに訳し直す
 ///
 /// # Arguments
@@ -655,6 +672,12 @@ fn translate_group(
     let mut broken = Vec::new();
     let mut parts: Vec<String> = Vec::with_capacity(translated.len());
     for (index, (part, (_, restore))) in translated.iter().zip(&protected).enumerate() {
+        // URL とメールアドレスだけの文は、モデルの出力を使わず原文のまま残す
+        if restore.is_literal_only() {
+            truncated[index] = false;
+            parts.push(sentences[index].to_owned());
+            continue;
+        }
         parts.push(restore.restore(part).unwrap_or_else(|| {
             broken.push(index);
             String::new()
@@ -662,6 +685,7 @@ fn translate_group(
     }
 
     let mut missed = vec![false; sentences.len()];
+    let mut changed = vec![false; sentences.len()];
     if !broken.is_empty() {
         let originals: Vec<&str> = broken.iter().map(|&index| sentences[index]).collect();
         // 文数の進捗は 1 回目で数え終えているので、訳し直しでは出さない
@@ -669,6 +693,7 @@ fn translate_group(
             infer_sentences(direction, &originals, cancel, resume, false, backend)?;
         for ((index, part), cut) in broken.into_iter().zip(retried).zip(retried_truncated) {
             let (text, applied) = protected[index].1.apply_unprotected(&part);
+            changed[index] = !protected[index].1.keeps_literals(&text);
             parts[index] = text;
             truncated[index] = cut;
             missed[index] = !applied;
@@ -678,6 +703,7 @@ fn translate_group(
         parts,
         truncated: truncated.into_iter().filter(|&hit| hit).count(),
         missed,
+        changed,
     })
 }
 

@@ -40,6 +40,7 @@ const view = (overrides: Partial<ViewState> = {}): ViewState => ({
   outputRev: 0,
   truncated: 0,
   glossaryMissed: 0,
+  changedLiterals: 0,
   detectionHint: null,
   lengthHint: null,
   translating: false,
@@ -153,6 +154,13 @@ describe("render", () => {
     assert.match(byId(dom, "glossary-missed").textContent, /^2 文は用語集/);
     dom.receive(view());
     assert.equal(byId(dom, "glossary-missed").textContent, "");
+  });
+
+  it("URL が変わった可能性のある文の数を出し、無ければ消す", () => {
+    dom.receive(view({ changedLiterals: 1 }));
+    assert.match(byId(dom, "changed-literals").textContent, /^1 文は URL/);
+    dom.receive(view());
+    assert.equal(byId(dom, "changed-literals").textContent, "");
   });
 
   it("コピー回数が増えたときだけ「コピー済み」を出す", () => {

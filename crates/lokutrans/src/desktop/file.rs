@@ -256,15 +256,33 @@ impl FileSummary {
         }
     }
 
+    /// URL やメールアドレスが原文のまま残らなかった文の数を返す
+    ///
+    /// # Arguments
+    /// * `self` - 結果
+    ///
+    /// # Returns
+    /// * `usize` - 文の数
+    #[must_use]
+    pub(crate) const fn changed_literal_sentences(&self) -> usize {
+        match self {
+            Self::Pdf(summary) => summary.changed_literal_sentences,
+            Self::Text(summary) => summary.changed_literal_sentences,
+        }
+    }
+
     /// 利用者に注意を促す点があるか
     ///
     /// # Arguments
     /// * `self` - 結果
     ///
     /// # Returns
-    /// * `bool` - 枠に収まらない段落・切れた疑いのある文・用語を適用できなかった文・原文のまま残した段落があれば `true`
+    /// * `bool` - 枠に収まらない段落・切れた疑いのある文・用語を適用できなかった文・URL が変わった文・原文のまま残した段落があれば `true`
     #[must_use]
     pub(crate) const fn has_warning(&self) -> bool {
+        if self.changed_literal_sentences() > 0 {
+            return true;
+        }
         match self {
             Self::Pdf(summary) => {
                 summary.overflow_blocks > 0

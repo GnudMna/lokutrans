@@ -155,6 +155,8 @@ pub struct TextSummary {
     pub truncated_sentences: usize,
     /// 用語集の指定訳を適用できなかった文の数
     pub glossary_missed_sentences: usize,
+    /// URL やメールアドレスが原文のまま残らなかった文の数
+    pub changed_literal_sentences: usize,
     /// 記法を保てなかったため、原文のまま残した段落の数
     pub kept_original_blocks: usize,
     /// リンクや書式を保てず、書式を外して訳した段落の数 (HTML・Word のみ)

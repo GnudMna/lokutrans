@@ -189,6 +189,8 @@ struct RetryCounts {
     truncated: usize,
     /// 用語集の指定訳を適用できなかった文の数
     glossary_missed: usize,
+    /// URL やメールアドレスが原文のまま残らなかった文の数
+    changed_literals: usize,
 }
 
 // ======================================================================
@@ -251,7 +253,8 @@ pub fn run<H: FileHandler>(
     let direction = translated.direction.ok_or(TextFileError::NoText)?;
     let mut outcomes = file.apply(&translated.texts);
     // 訳し直しで結果が置き換わる前に、訳を使う単位の件数を数える
-    let missed = used_glossary_missed(&outcomes, &translated.glossary_missed);
+    let missed = used_count(&outcomes, &translated.glossary_missed);
+    let changed = used_count(&outcomes, &translated.changed_literals);
     let retried = retry_by_phrase(&mut file, &mut outcomes, &job, |done, total| {
         on_progress(TextProgress::Translating {
             done: first_total + done,
@@ -294,6 +297,7 @@ pub fn run<H: FileHandler>(
         direction,
         truncated_sentences: translated.truncated_sentences + retried.truncated,
         glossary_missed_sentences: missed + retried.glossary_missed,
+        changed_literal_sentences: changed + retried.changed_literals,
         kept_original_blocks: tally.kept_original,
         simplified_blocks: tally.simplified,
     })
@@ -385,16 +389,25 @@ fn retry_by_phrase(
     let translated = job.run(phrases, on_progress)?;
     let mut cursor = 0;
     let mut glossary_missed = 0;
+    let mut changed_literals = 0;
     for (index, texts) in &retry {
         let end = cursor + texts.len();
         outcomes[*index] = file.apply_retry(
             *index,
             translated.texts.get(cursor..end).unwrap_or_default(),
         );
-        glossary_missed += used_glossary_missed(
-            &vec![outcomes[*index]; texts.len()],
+        let used = vec![outcomes[*index]; texts.len()];
+        glossary_missed += used_count(
+            &used,
             translated
                 .glossary_missed
+                .get(cursor..end)
+                .unwrap_or_default(),
+        );
+        changed_literals += used_count(
+            &used,
+            translated
+                .changed_literals
                 .get(cursor..end)
                 .unwrap_or_default(),
         );
@@ -403,16 +416,17 @@ fn retry_by_phrase(
     Ok(RetryCounts {
         truncated: translated.truncated_sentences,
         glossary_missed,
+        changed_literals,
     })
 }
 
-/// 訳を文書に使った単位の、用語集の指定訳を適用できなかった文の数を返す
+/// 訳を文書に使った単位の、注意が要る文の数を返す
 ///
 /// 原文のまま残す単位と、訳し直す単位の訳は使わないので数えない
-fn used_glossary_missed(outcomes: &[Outcome], missed: &[usize]) -> usize {
+fn used_count(outcomes: &[Outcome], counts: &[usize]) -> usize {
     outcomes
         .iter()
-        .zip(missed)
+        .zip(counts)
         .filter(|(outcome, _)| matches!(outcome, Outcome::Translated | Outcome::Simplified))
         .map(|(_, count)| count)
         .sum()
@@ -447,15 +461,15 @@ mod tests {
         );
     }
 
-    /// 訳を使った単位だけ、用語を適用できなかった文を数えること
+    /// 訳を使った単位だけ、注意が要る文を数えること
     #[test]
-    fn used_glossary_missed_skips_unused_translations() {
+    fn used_count_skips_unused_translations() {
         let outcomes = [
             Outcome::Translated,
             Outcome::Simplified,
             Outcome::Kept,
             Outcome::Retry,
         ];
-        assert_eq!(used_glossary_missed(&outcomes, &[1, 2, 4, 8]), 3);
+        assert_eq!(used_count(&outcomes, &[1, 2, 4, 8]), 3);
     }
 }

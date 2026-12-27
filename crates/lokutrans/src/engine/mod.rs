@@ -7,6 +7,7 @@ pub mod filesize;
 pub mod htmlfile;
 pub(crate) mod hyphen;
 pub mod layout;
+pub(crate) mod literal;
 pub mod models;
 pub mod output;
 pub mod pdf;

@@ -53,6 +53,7 @@ impl Controller {
         self.replace_output(&entry.output);
         self.last_truncated = 0;
         self.last_glossary_missed = 0;
+        self.last_changed_literals = 0;
         self.show_window();
         self.set_status(
             format!("{}の履歴を戻しました", entry.direction.label()),

@@ -219,6 +219,7 @@ impl Controller {
     ) {
         self.last_truncated = output.truncated_sentences;
         self.last_glossary_missed = output.glossary_missed_sentences;
+        self.last_changed_literals = output.changed_literal_sentences;
         self.replace_output(&output.text);
         match kind {
             PendingKind::Gui => {

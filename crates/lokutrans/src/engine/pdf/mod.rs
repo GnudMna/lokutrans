@@ -143,6 +143,8 @@ pub struct PdfSummary {
     pub truncated_sentences: usize,
     /// 用語集の指定訳を適用できなかった文の数
     pub glossary_missed_sentences: usize,
+    /// URL やメールアドレスが原文のまま残らなかった文の数
+    pub changed_literal_sentences: usize,
 }
 
 /// 読み取ったページ
@@ -293,6 +295,7 @@ pub fn translate_pdf(
         overflow_blocks,
         truncated_sentences: translated.truncated_sentences,
         glossary_missed_sentences: translated.glossary_missed.iter().sum(),
+        changed_literal_sentences: translated.changed_literals.iter().sum(),
     })
 }
 

@@ -78,6 +78,8 @@ pub(super) struct ViewState {
     pub truncated: usize,
     /// 直近の翻訳で用語集の指定訳を適用できなかった文の数
     pub glossary_missed: usize,
+    /// 直近の翻訳で URL やメールアドレスが原文のまま残らなかった文の数
+    pub changed_literals: usize,
     /// 自動判定の結果の案内
     pub detection_hint: Option<String>,
     /// 区切りの無い長い文の注意

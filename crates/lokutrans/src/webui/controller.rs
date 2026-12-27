@@ -182,6 +182,8 @@ pub(super) struct Controller {
     last_truncated: usize,
     /// 直近の翻訳で用語を適用できなかった文の数
     last_glossary_missed: usize,
+    /// 直近の翻訳で URL やメールアドレスが原文のまま残らなかった文の数
+    last_changed_literals: usize,
     /// モデルの強制再取得が進行中か
     model_refreshing: bool,
     /// Hugging Face 取得の全体パーセント。取得中のみ `Some`
@@ -274,6 +276,7 @@ impl Controller {
             status_tone,
             last_truncated: 0,
             last_glossary_missed: 0,
+            last_changed_literals: 0,
             model_refreshing: false,
             fetch_percent: None,
             copy_count: 0,
@@ -526,6 +529,7 @@ impl Controller {
         }
         self.last_truncated = 0;
         self.last_glossary_missed = 0;
+        self.last_changed_literals = 0;
     }
 
     /// 出力欄を書き換え、画面へ反映させる
