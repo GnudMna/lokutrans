@@ -29,7 +29,7 @@ paths:
 | :--- | :--- |
 | `README.md` / `docs/user/` / `docs/dev/` | です・ます調 |
 | `CHANGELOG.md` の項目 | 体言止め (書き方は `docs/dev/release.md` の「変更履歴の書き方」に従う) |
-| `CLAUDE.md` / `.claude/` / `CHANGELOG.md` の冒頭 (最初の見出しより前の説明) | 常体 (だ・である調) |
+| `CLAUDE.md` / `.claude/` / `keys/**/*.md` / `CHANGELOG.md` の冒頭 (最初の見出しより前の説明) | 常体 (だ・である調) |
 
 - 括弧・コロンは半角を使う
 - 新しく作る表の区切りは `| :--- | :--- |` の形式にする。既存の表は、その文書の形式に合わせる

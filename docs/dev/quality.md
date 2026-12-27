@@ -71,7 +71,7 @@ cargo deny --all-features check
 
 `multiple-versions = "warn"` は `check` を止めないため、重複が増えても見逃しやすくなります。ct2rs・allsorts・whatlang・WebView2 周りの重複は避けにくいので、現状を次に控えます。`cargo update` や依存の追加・更新のあとに `cargo deny --all-features check bans` を実行し、この表と比べて増減を確かめてください。増えた場合は、導入元の更新で解消できないかを先に調べます。
 
-2026-12-20 時点 (wry 0.58 / tao 0.38 / tray-icon 0.28 / ct2rs 0.11 / `x86_64-pc-windows-msvc`、`Cargo.lock` の版)。このターゲットで使わない依存だけが持ち込む版は、`Cargo.lock` にあっても載せません (`ring` が使う `getrandom` 0.2 など)。
+2026-12-27 時点 (wry 0.58 / tao 0.38 / tray-icon 0.28 / ct2rs 0.12 / `x86_64-pc-windows-msvc`、`Cargo.lock` の版)。このターゲットで使わない依存だけが持ち込む版は、`Cargo.lock` にあっても載せません (`ring` が使う `getrandom` 0.2 など)。
 
 | クレート | 版 | 主な導入元 |
 | :--- | :--- | :--- |
