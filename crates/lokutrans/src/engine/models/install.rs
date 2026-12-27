@@ -262,7 +262,7 @@ pub(super) fn recover_interrupted_swap(dest: &Path) {
     }
     if dest.exists() {
         crate::persist::remove_dir_best_effort(&old);
-    } else if let Err(error) = fs::rename(&old, dest) {
+    } else if let Err(error) = crate::persist::rename_dir(&old, dest) {
         log::warn!("モデルの退避を戻せません: {}: {error}", old.display());
     }
 }
@@ -276,10 +276,10 @@ pub(super) fn swap_into_place(tmp: &Path, dest: &Path) -> io::Result<()> {
     let old = backup_dir(dest);
     let had_dest = dest.exists();
     if had_dest {
-        fs::rename(dest, &old)?;
+        crate::persist::rename_dir(dest, &old)?;
     }
-    if let Err(error) = fs::rename(tmp, dest) {
-        if had_dest && let Err(rollback) = fs::rename(&old, dest) {
+    if let Err(error) = crate::persist::rename_dir(tmp, dest) {
+        if had_dest && let Err(rollback) = crate::persist::rename_dir(&old, dest) {
             log::warn!(
                 "モデルの差し替え失敗後に旧版を戻せません: {}: {rollback}",
                 old.display()
